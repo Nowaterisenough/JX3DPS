@@ -2,6 +2,22 @@ cmake_minimum_required(VERSION 3.16)
 
 project(JX3DPSDesktop LANGUAGES CXX)
 
+# Only the desktop application needs diagnostic logging. Keep the runtime,
+# CLI, and browser builds independent of Qt and BqLog.
+if(NOT EXISTS "${CMAKE_SOURCE_DIR}/3rd/bqlog/src/CMakeLists.txt")
+    message(FATAL_ERROR "Initialize desktop logging with: git submodule update --init 3rd/bqlog")
+endif()
+block()
+    set(BUILD_LIB_TYPE static_lib)
+    set(APPLE_LIB_FORMAT a)
+    set(BQ_WERROR OFF)
+    add_subdirectory("${CMAKE_SOURCE_DIR}/3rd/bqlog/src" "${CMAKE_BINARY_DIR}/3rd/bqlog" EXCLUDE_FROM_ALL)
+    # BqLog normally prints its platform banner before main(). Keep stdout
+    # machine-readable for --update-identity and --pgo-workload.
+    target_compile_definitions(BqLog PRIVATE BQ_TOOLS)
+    set_target_properties(BqLog PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+endblock()
+
 include(${CMAKE_SOURCE_DIR}/cmake/Version.cmake)
 VERSION()
 
@@ -76,6 +92,8 @@ set(SOURCE_FILES
 )
 
 add_library(DesktopWorkbench STATIC ${HEADER_FILES} ${SOURCE_FILES})
+target_sources(DesktopWorkbench PRIVATE application_log.cpp application_log.h)
+target_link_libraries(DesktopWorkbench PRIVATE BqLog)
 target_sources(DesktopWorkbench PRIVATE release_updater.cpp portable_update.cpp)
 set(_desktop_version "$ENV{JX3DPS_RELEASE_TAG}")
 if(NOT _desktop_version)
@@ -135,6 +153,9 @@ if(NOT JX3DPS_DESKTOP_PGO STREQUAL "OFF")
 endif()
 if(JX3DPS_DESKTOP_TESTS)
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
+    add_executable(application_log_tests ${CMAKE_SOURCE_DIR}/tests/desktop/application_log_tests.cpp)
+    target_link_libraries(application_log_tests PRIVATE DesktopWorkbench)
+    add_test(NAME desktop_logging COMMAND application_log_tests)
     add_executable(desktop_tests ${CMAKE_SOURCE_DIR}/tests/desktop/desktop_tests.cpp)
     target_link_libraries(desktop_tests PRIVATE DesktopWorkbench Qt${QT_VERSION_MAJOR}::Test)
     add_test(NAME desktop_tests COMMAND desktop_tests -platform offscreen)
@@ -163,6 +184,10 @@ if(JX3DPS_DESKTOP_WORKLOAD)
     target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/tests/performance/desktop_pgo_workload.cpp)
     target_compile_definitions(${PROJECT_NAME} PRIVATE JX3DPS_DESKTOP_WORKLOAD)
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/desktop-workload-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:${PROJECT_NAME}>")
+    if(JX3DPS_DESKTOP_TESTS)
+        add_test(NAME desktop_school_catalog COMMAND ${PROJECT_NAME} --pgo-workload --list-schools)
+        set_tests_properties(desktop_school_catalog PROPERTIES PASS_REGULAR_EXPRESSION "^[{]" FAIL_REGULAR_EXPRESSION "\\[Bq\\]")
+    endif()
 endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

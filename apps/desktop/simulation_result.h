@@ -9,6 +9,13 @@
 
 #include "attribute_gain_mode.h"
 
+inline QString FormatElapsed(double seconds)
+{
+    if (seconds < .001) return QStringLiteral("%1 µs").arg(seconds * 1000000, 0, 'f', 0);
+    if (seconds < 1.) return QStringLiteral("%1 ms").arg(seconds * 1000, 0, 'f', 1);
+    return QStringLiteral("%1 秒").arg(seconds, 0, 'f', 2);
+}
+
 // Emitted once after a run; no per-fight Qt objects are created by batch workers.
 struct AttributeGain
 {

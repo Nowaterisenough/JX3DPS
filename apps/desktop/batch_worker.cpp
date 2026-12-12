@@ -70,14 +70,14 @@ QString FormatStats(const runtime::BatchStats &stats, double seconds, double ela
     if (stats.count == 0u) {
         return QStringLiteral("没有已完成的模拟。");
     }
-    return QStringLiteral("%1 次模拟 | 平均秒伤 %2 | 秒伤标准差 %3\n最低秒伤 %4 | 最高秒伤 %5\n校验值 %6 | 耗时 %7 秒")
+    return QStringLiteral("%1 次模拟 | 平均秒伤 %2 | 秒伤标准差 %3\n最低秒伤 %4 | 最高秒伤 %5\n校验值 %6 | 耗时 %7")
         .arg(stats.count)
         .arg(stats.mean_damage / seconds, 0, 'f', 1)
         .arg(stats.PopulationDeviation() / seconds, 0, 'f', 1)
         .arg(stats.min_damage / seconds, 0, 'f', 1)
         .arg(stats.max_damage / seconds, 0, 'f', 1)
         .arg(stats.checksum)
-        .arg(elapsed, 0, 'f', 2);
+        .arg(FormatElapsed(elapsed));
 }
 
 } // namespace

@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "controls/theme/dark_style.h"
+#include "application_log.h"
 
 #include "resources.h"
 #include "release_updater.h"
@@ -34,6 +35,7 @@ int main(int argc, char *argv[])
     }
     if (QCoreApplication::arguments().value(1) == QStringLiteral("--replace-portable"))
         return desktop::ReplacePortable(QCoreApplication::arguments());
+    const desktop::ApplicationLog log;
     desktop::FinishPortableUpdate(QCoreApplication::arguments());
     QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
     QTranslator qt_chinese;

@@ -10,6 +10,8 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -53,6 +55,7 @@
 #include "controls/timeline/timeline.h"
 
 #include "batch_worker.h"
+#include "application_log.h"
 #include "buff_panel.h"
 #include "debug_session.h"
 #include "diagnostics.h"
@@ -1048,6 +1051,15 @@ struct Workbench::Impl
                 result->setText(QStringLiteral("已复制设置存储位置。"));
             });
             ADD(QStringLiteral("配置存储"), QStringLiteral("宏草稿、窗口设置与模拟配置通过 QSettings 保存在本机"), copy);
+            auto *logs = new QPushButton(QStringLiteral("打开日志目录"));
+            logs->setObjectName(QStringLiteral("openLogDirectory"));
+            logs->setToolTip(desktop::ApplicationLog::Directory());
+            QObject::connect(logs, &QPushButton::clicked, window, [this] {
+                const auto path = desktop::ApplicationLog::Directory();
+                if (path.isEmpty() || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+                    result->setText(QStringLiteral("无法打开日志目录 %1").arg(path));
+            });
+            ADD(QStringLiteral("程序日志"), QStringLiteral("BqLog · 本机保存，最多 14 天或 50 MiB"), logs);
             ADD(QStringLiteral("界面"),
                 QStringLiteral("按提供的 Magpie 截图还原视觉样式，功能为剑三模拟器"),
                 value(QStringLiteral("Qt 6.12")));
@@ -1437,12 +1449,17 @@ struct Workbench::Impl
                                            GAINS,
                                            options->GainMode(),
                                            hotspotAction->isChecked());
+            qInfo().noquote() << "Simulation started" << desktop::ClassName(documentClass)
+                              << "frames" << run.duration << "iterations" << run.iterations << "workers" << run.workers
+                              << "trace" << trace << "gains" << GAINS;
             auto *worker = batch.data();
             QObject::connect(worker,
                              &BatchWorker::StatisticsReady,
                              window,
                              [this, source = editor->toPlainText(), snapshot, trace, requested_report](const SimulationResult &stats) {
                                  results->AddResult(stats, source, snapshot);
+                                 qInfo().noquote() << (stats.Complete() ? "Simulation finished" : "Simulation cancelled")
+                                                   << "completed" << stats.stats.count << "elapsed" << FormatElapsed(stats.elapsedSeconds);
                                  UpdateOutput(stats);
                                  if (source == editor->toPlainText() && snapshot == options->Snapshot()) {
                                      options->SetAttributeGainResult(stats);
@@ -1466,6 +1483,7 @@ struct Workbench::Impl
                 result->setToolTip(text);
             });
             QObject::connect(worker, &BatchWorker::Failed, window, [this](const QString &message) {
+                qWarning().noquote() << "Simulation failed" << message;
                 progressTimer->stop();
                 result->setText(QStringLiteral("模拟失败：%1").arg(message));
             });

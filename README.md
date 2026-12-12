@@ -41,6 +41,9 @@ Web 版在浏览器 Worker 内执行相同的 C++ 引擎。用 Emscripten 构建
 ```git
 git clone --recurse-submodules git@github.com:Nowaterisenough/JX3DPS.git
 ```
+
+已有检出可执行 `git submodule update --init 3rd/bqlog` 补齐桌面日志依赖。运行时测试、CLI 独立构建和 Web 构建不需要 BqLog。桌面端可在「设置 → 关于 → 程序日志」打开本机日志目录。
+
 2. CMake编译
 
 桌面版可选用 GCC Release 的 PGO。运行 `python tools/desktop_pgo.py` 自动构建、训练并生成优化版，加上 `--benchmark` 可以与普通 Release 逐项对照。[桌面 PGO 构建与验证](docs/desktop_pgo.md)

@@ -199,9 +199,7 @@ public:
     QStackedWidget                      *pages;
     QVBoxLayout                         *bodyLayout;
     QHBoxLayout                         *headerLayout;
-    QLabel                              *breadcrumb;
     QLabel                              *engineStatus;
-    QToolButton                         *refresh;
     std::function<void(const QString &)> navigate;
 
     explicit MagpieShell(QWidget *parent = nullptr) : QWidget(parent)
@@ -214,6 +212,8 @@ public:
         navigation->setFixedHeight(theme::NavigationHeight);
         auto *navigation_layout = new QHBoxLayout(navigation);
         navigation_layout->setContentsMargins(18, 8, 18, 8);
+        navigation_layout->setSpacing(0);
+        navigation_layout->addSpacing(154);
         navigation_layout->addStretch();
         auto *items = new NavigationStrip(true, navigation);
         items->setObjectName(QStringLiteral("centeredNavigation"));
@@ -221,13 +221,18 @@ public:
         list->setContentsMargins(0, 0, 0, 0);
         list->setSpacing(4);
         AddItem(list, "simulation", QStringLiteral("模拟工作台"), ShellIcon::TERMINAL);
-        character_ = AddItem(list, "character", QStringLiteral("角色配置"), ShellIcon::SLIDERS);
-        AddItem(list, "macro", QStringLiteral("宏编辑与调试"), ShellIcon::FILE);
         analysis_ = AddItem(list, "analysis", QStringLiteral("结果分析"), ShellIcon::CHART);
+        replay_ = AddItem(list, "replay", QStringLiteral("战斗回放"), ShellIcon::TIMELINE);
         list->addSpacing(12);
         settings_ = AddItem(list, "settings", QStringLiteral("设置"), ShellIcon::SETTINGS);
         navigation_layout->addWidget(items);
         navigation_layout->addStretch();
+        engineStatus = new QLabel;
+        engineStatus->setObjectName(QStringLiteral("engineStatus"));
+        engineStatus->setProperty("sectionTitle", true);
+        engineStatus->setFixedWidth(154);
+        engineStatus->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        navigation_layout->addWidget(engineStatus);
         layout->addWidget(navigation);
 
         auto *body = new QWidget;
@@ -240,9 +245,6 @@ public:
         headerLayout = new QHBoxLayout(header);
         headerLayout->setContentsMargins(2, 0, 0, 0);
         headerLayout->setSpacing(10);
-        breadcrumb = new QLabel;
-        breadcrumb->setObjectName(QStringLiteral("breadcrumb"));
-        headerLayout->addWidget(breadcrumb);
         const auto CHILDREN = [this](QFrame *&frame, const char *name) {
             frame = new NavigationStrip(false);
             frame->setObjectName(QString::fromLatin1(name));
@@ -254,40 +256,19 @@ public:
             frame->hide();
             return row;
         };
-        auto *character_row = CHILDREN(characterChildren_, "characterChildren");
-        AddItem(character_row, "attributes", QStringLiteral("属性与配装"), ShellIcon::SLIDERS, true);
-        AddItem(character_row, "talents", QStringLiteral("奇穴与秘籍"), ShellIcon::NODES, true);
-        AddItem(character_row, "permanents", QStringLiteral("常驻增益"), ShellIcon::SHIELD, true);
-        AddItem(character_row, "profiles", QStringLiteral("配置方案"), ShellIcon::LIBRARY, true);
-        auto *analysis_row = CHILDREN(analysisChildren_, "analysisChildren");
-        for (auto [key, text] :
-             {
-                 std::pair{ "statistics", "模拟历史"   },
-                 { "skills",     "技能统计"   },
-                 { "gains",      "属性收益"   },
-                 { "hotspots",   "性能热点"   },
-                 { "timeline",   "战斗时间轴" },
-                 { "events",     "伤害事件"   },
-                 { "buffs",      "增益分析"   }
-        })
-        {
-            AddItem(analysis_row, key, QString::fromUtf8(text), ShellIcon::CHART, true);
-        }
+        auto *analysis = CHILDREN(analysisChildren_, "analysisChildren");
+        AddItem(analysis, "statistics", QStringLiteral("模拟历史"), ShellIcon::CHART, true);
+        AddItem(analysis, "skills", QStringLiteral("技能统计"), ShellIcon::CHART, true);
+        AddItem(analysis, "gains", QStringLiteral("属性收益"), ShellIcon::CHART, true);
+        AddItem(analysis, "hotspots", QStringLiteral("性能热点"), ShellIcon::CHART, true);
+        auto *replay = CHILDREN(replayChildren_, "replayChildren");
+        AddItem(replay, "timeline", QStringLiteral("战斗时间轴"), ShellIcon::TIMELINE, true);
+        AddItem(replay, "events", QStringLiteral("伤害事件"), ShellIcon::TIMELINE, true);
+        AddItem(replay, "buffs", QStringLiteral("增益分析"), ShellIcon::TIMELINE, true);
         auto *settings_row = CHILDREN(settingsChildren_, "settingsChildren");
         AddItem(settings_row, "general", QStringLiteral("常规"), ShellIcon::SETTINGS, true);
         AddItem(settings_row, "about", QStringLiteral("关于"), ShellIcon::SETTINGS, true);
         headerLayout->addStretch();
-        engineStatus = new QLabel(QStringLiteral("<span style='color:#6fd99b'>●</span> &nbsp;本地引擎 · 就绪"));
-        engineStatus->setObjectName(QStringLiteral("engineStatus"));
-        engineStatus->setProperty("sectionTitle", true);
-        headerLayout->addWidget(engineStatus);
-        refresh = new QToolButton;
-        refresh->setObjectName(QStringLiteral("checkWorkspace"));
-        refresh->setIcon(LineIcon(ShellIcon::REFRESH));
-        refresh->setToolTip(QStringLiteral("重新检查当前宏"));
-        refresh->setAccessibleName(refresh->toolTip());
-        refresh->setFixedSize(30, 30);
-        headerLayout->addWidget(refresh);
         bodyLayout->addWidget(header);
         pages = new QStackedWidget;
         pages->setObjectName(QStringLiteral("workspacePages"));
@@ -313,7 +294,7 @@ public:
         }
         for (auto [group, parent] :
              {
-                 std::pair{ characterChildren_, character_ },
+                 std::pair{ replayChildren_, replay_ },
                  { analysisChildren_,  analysis_  },
                  { settingsChildren_,  settings_  }
         })
@@ -322,21 +303,16 @@ public:
             parent->setChecked(ACTIVE);
             group->setVisible(ACTIVE);
         }
-        breadcrumb->setText(selected->text().toHtmlEscaped());
-        breadcrumb->setVisible(!selected->property("navChild").toBool());
-    }
-
-    void SetCompactHeader(bool compact)
-    {
-        header_->setFixedHeight(compact ? 34 : 44);
-        bodyLayout->setSpacing(compact ? 4 : 12);
+        header_->setVisible(selected->property("navChild").toBool());
+        bodyLayout->setContentsMargins(18, KEY == "simulation" ? 10 : 0, 18, 10);
+        bodyLayout->setSpacing(6);
     }
 
 private:
     static QString Destination(const QString &id)
     {
         return id == "settings"    ? QStringLiteral("general")
-               : id == "character" ? QStringLiteral("attributes")
+               : id == "replay"    ? QStringLiteral("timeline")
                : id == "analysis"  ? QStringLiteral("statistics")
                                    : id;
     }
@@ -360,7 +336,6 @@ private:
         static_cast<NavigationStrip *>(layout->parentWidget())->AddButton(button);
         buttons_.append(button);
         connect(button, &QPushButton::clicked, this, [this, key = QString::fromLatin1(id)] {
-            Select(key);
             if (navigate) {
                 navigate(Destination(key));
             }
@@ -368,12 +343,12 @@ private:
         return button;
     }
 
-    QFrame              *characterChildren_{};
+    QFrame              *replayChildren_{};
     QWidget             *header_;
     QFrame              *settingsChildren_{};
     QFrame              *analysisChildren_{};
     QPushButton         *analysis_;
-    QPushButton         *character_;
+    QPushButton         *replay_;
     QPushButton         *settings_;
     QList<QPushButton *> buttons_;
 };

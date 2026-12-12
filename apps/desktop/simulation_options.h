@@ -19,7 +19,7 @@ class QVBoxLayout;
 class QComboBox;
 class QTabWidget;
 class QDialog;
-class QToolButton;
+class QAction;
 class QTabBar;
 class QLabel;
 class CodeEditor;
@@ -51,6 +51,7 @@ public:
     desktop::Specialization         Specialization() const;
     JX3DPS::runtime::BatchOptions   Batch() const;
     void                            SaveSettings() const;
+    QString                         ProfileName() const;
     QJsonObject                     Snapshot() const;
     bool                            RestoreSnapshot(const QJsonObject &snapshot, QString &error);
     bool                            ExportConfiguration(const QString &path, QString &error) const;
@@ -58,8 +59,7 @@ public:
     bool                            ImportAttributes(const QJsonObject &attributes, QString &error);
     void                            SetInputsEnabled(bool enabled);
     void                            ShowAttributeGains();
-    void                            ShowSection(const QString &section);
-    QWidget                        *TakeOutputPanel();
+    QWidget                        *TakeProfileBar();
     void                            SetAttributeGainResult(const SimulationResult &result);
     void                            ClearAttributeGains();
     desktop::GainComparisonMode     GainMode() const;
@@ -69,14 +69,11 @@ public:
     bool                            CheckFlowMacro(QString &error) const;
     void                            FocusFlowMacro();
 
-    QVBoxLayout *RunActions() const { return m_runActions; }
-
-    QVBoxLayout *OutputLayout() const { return m_output; }
-
-    QToolButton *GainsButton() const;
+    QAction *GainsAction() const;
 
 signals:
     void SpecializationChanged();
+    void InputsChanged();
 
 private:
     int                               PermanentMajor(const QJsonObject &, desktop::Specialization) const;
@@ -91,8 +88,7 @@ private:
     void            RefreshGameAttributes();
     void            UpdateFlowMacro();
     void            UpdateTalentHeight();
-    QVBoxLayout    *m_runActions;
-    QVBoxLayout    *m_output;
+    QWidget        *m_profileBar;
     QWidget        *m_attributePane;
     desktop::GameAttributePanel              *m_gameAttributes;
     desktop::AttributeGainsPanel             *m_gameGains;
@@ -108,10 +104,9 @@ private:
     bool                                      m_flowInitialized = false;
     QJsonObject                               m_gainSnapshot;
     QString                                   m_panelSchool;
+    QString                                   m_profileName;
     QJsonObject                               m_panelDrafts;
     bool                                      m_refreshQueued  = false;
-    QString                                   m_section        = QStringLiteral("simulation");
-    bool                                      m_externalOutput = false;
     std::vector<desktop::TalentPanel *>       m_talentPanels{};
     std::vector<QWidget *>                    m_inputPanels;
     QComboBox                                                                               *m_specialization;

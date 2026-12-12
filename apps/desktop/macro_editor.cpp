@@ -1,4 +1,5 @@
 #include "macro_editor.h"
+#include "game_icons.h"
 
 #include <string_view>
 
@@ -301,6 +302,32 @@ void MacroEditor::inputMethodEvent(QInputMethodEvent *event)
     } else {
         m_completer->popup()->hide();
     }
+}
+
+QString MacroEditor::TokenHelp(const QTextCursor &cursor) const
+{
+    const auto line = cursor.block().text();
+    const auto token = CompletionContext(line, cursor.positionInBlock());
+    if (token.scope != Scope::SKILL && token.scope != Scope::BUFF) return {};
+    const auto value = line.mid(token.begin, token.end - token.begin);
+    const auto catalog = desktop::Describe(m_specialization);
+    const auto names = desktop::MacroOptions(m_specialization);
+    const auto utf8 = value.toStdString();
+    if (token.scope == Scope::BUFF) {
+        const auto slot = names.resolve_buff(utf8);
+        if (slot == desktop::rt::INVALID_SLOT) return {};
+        const auto &buff = catalog.buffs[slot];
+        return tr("%1 · 增益上限 %2 层").arg(Name(buff.name)).arg(buff.max_stacks);
+    }
+    const auto slot = names.resolve_skill(utf8);
+    if (slot == desktop::rt::INVALID_SLOT) return {};
+    const auto &skill = catalog.skills[slot];
+    const auto name = Name(skill.name);
+    auto text = tr("%1 · 基础调息 %2 秒 · 公共调息 %3 秒")
+        .arg(name).arg(JX3DPS::FramesToSeconds(skill.cooldown)).arg(JX3DPS::FramesToSeconds(skill.gcd));
+    const auto description = desktop::GameDescription(m_specialization, name);
+    if (!description.isEmpty()) text += '\n' + description;
+    return text;
 }
 
 bool MacroEditor::event(QEvent *event)

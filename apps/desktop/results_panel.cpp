@@ -10,6 +10,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLineEdit>
+#include <QSignalBlocker>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
@@ -26,8 +28,66 @@
 #include "fight_flame_graph.h"
 #include "game_attributes.h"
 #include "runtime_catalog.h"
+#include "game_icons.h"
+#include "talent_panel.h"
 
 namespace {
+desktop::Specialization SchoolFor(const QJsonObject &config)
+{
+    const auto id = config.value("specialization");
+    return id.isString() ? desktop::SchoolFromId(id.toString()) : static_cast<desktop::Specialization>(id.toInt());
+}
+
+QStringList Differences(const QJsonObject &before, const QJsonObject &after)
+{
+    if (before == after) return {};
+    QStringList changes;
+    const auto spec = SchoolFor(after);
+    if (spec != SchoolFor(before)) {
+        changes << QStringLiteral("心法 %1 → %2").arg(desktop::ClassName(SchoolFor(before)), desktop::ClassName(spec));
+    } else {
+        const auto code = desktop::Text(desktop::School(spec).code);
+        const auto old = before["talents"].toObject()[code].toArray();
+        const auto now = after["talents"].toObject()[code].toArray();
+        const auto name = [spec](int index, const QJsonValue &id) {
+            if (id.toString().isEmpty()) return QStringLiteral("未选择");
+            QJsonArray tier;
+            for (int i = 0; i < index; ++i) tier.append(QString{});
+            tier.append(id);
+            return desktop::TalentPanel::Names(spec, tier).value(0, id.toString());
+        };
+        for (int i = 0; i < qMax(old.size(), now.size()); ++i) {
+            if (old.at(i) != now.at(i))
+                changes << QStringLiteral("第%1重奇穴 %2 → %3").arg(i + 1).arg(name(i, old.at(i)), name(i, now.at(i)));
+        }
+    }
+    if (before["flowMacro"] != after["flowMacro"]) changes << QStringLiteral("流程宏");
+    const auto a = before["values"].toObject(), b = after["values"].toObject();
+    auto keys = a.keys() + b.keys();
+    keys.removeDuplicates();
+    for (const auto &key : keys) {
+        if (a.value(key) == b.value(key)) continue;
+        if (key == "seed" && a["seedMode"] == "random" && b["seedMode"] == "random") continue;
+        if (key.startsWith("equipment/") || key.startsWith("recipe/")) {
+            changes << (b.value(key).toBool() ? QStringLiteral("启用 ") : QStringLiteral("移除 ")) + key.section('/', 2);
+        } else {
+            changes << desktop::FieldName(key);
+        }
+    }
+    changes.removeDuplicates();
+    return changes;
+}
+
+class NumericItem final : public QTableWidgetItem
+{
+public:
+    using QTableWidgetItem::QTableWidgetItem;
+    bool operator<(const QTableWidgetItem &other) const override
+    {
+        return data(Qt::UserRole).toDouble() < other.data(Qt::UserRole).toDouble();
+    }
+};
+
 class DamageShareDelegate final : public QStyledItemDelegate
 {
 public:
@@ -72,10 +132,16 @@ QTableWidget *Table(const QStringList &headers, const char *name, QWidget *paren
     return table;
 }
 
-void Row(QTableWidget *table, int row, const QStringList &cells)
+void Row(QTableWidget *table, int row, const QStringList &cells, bool numeric = false)
 {
     for (int column = 0; column < cells.size(); ++column) {
-        auto *item = new QTableWidgetItem(cells[column]);
+        QTableWidgetItem *item;
+        if (numeric && column != 0) {
+            item = new NumericItem(cells[column]);
+            item->setData(Qt::UserRole, QString(cells[column]).remove('%').toDouble());
+        } else {
+            item = new QTableWidgetItem(cells[column]);
+        }
         if (column != 0) {
             item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         }
@@ -194,7 +260,7 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
         RefreshHistory();
         ShowDetails();
     });
-    m_useInputs          = BUTTON(QStringLiteral("恢复宏与配置"), "useResultInputs", [this] {
+    m_useInputs          = BUTTON(QStringLiteral("恢复到工作台"), "useResultInputs", [this] {
         if (const auto *entry = Selected()) {
             emit InputsRequested(entry->source, entry->configuration);
         }
@@ -210,11 +276,13 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
             QMessageBox::warning(this, QStringLiteral("导出结果"), error);
         }
     });
-    auto *details_toggle = BUTTON(QStringLiteral("宏与配置"), "toggleResultDetails", [this] {
-        m_details->setVisible(findChild<QPushButton *>(QStringLiteral("toggleResultDetails"))->isChecked());
+    auto *details_toggle = BUTTON(tr("查看详情"), "toggleResultDetails", [this](bool checked) {
+        m_details->setVisible(checked);
+        findChild<QPushButton *>("toggleResultDetails")->setText(checked ? tr("收起详情") : tr("查看详情"));
     });
     details_toggle->setCheckable(true);
-    details_toggle->setToolTip(QStringLiteral("展开所选运行的宏、配置和详细统计"));
+    details_toggle->setToolTip(tr("查看本次运行的宏、配置差异和详细统计"));
+    m_useInputs->setToolTip(tr("将本次运行的宏和配置载入工作台"));
     rows->addLayout(actions);
     m_chart = new desktop::HistoryChart(history);
     rows->addWidget(m_chart);
@@ -227,7 +295,7 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
                 QStringLiteral("平均秒伤"),
                 QStringLiteral("秒伤标准差"),
                 QStringLiteral("相对基准"),
-                QStringLiteral("耗时（秒）") },
+                QStringLiteral("耗时") },
               "resultHistory",
               splitter);
     m_details = new QTextBrowser(splitter);
@@ -250,7 +318,16 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
     m_traceSummary     = new QLabel(trace);
     m_traceSummary->setObjectName(QStringLiteral("skillDamageSummary"));
     m_traceSummary->setWordWrap(true);
-    trace_layout->addWidget(m_traceSummary);
+    auto *skill_tools = new QHBoxLayout;
+    skill_tools->addWidget(m_traceSummary, 1);
+    m_skillFilter = new QLineEdit(trace);
+    m_skillFilter->setObjectName("skillFilter");
+    m_skillFilter->setClearButtonEnabled(true);
+    m_skillFilter->setPlaceholderText(tr("筛选技能名称"));
+    m_skillFilter->setAccessibleName(tr("筛选技能名称"));
+    m_skillFilter->setMaximumWidth(200);
+    skill_tools->addWidget(m_skillFilter);
+    trace_layout->addLayout(skill_tools);
     m_damage =
         Table({ QStringLiteral("技能"),
                 QStringLiteral("事件数"),
@@ -266,6 +343,14 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
               "skillDamage",
               trace);
     m_damage->setItemDelegateForColumn(3, new DamageShareDelegate(m_damage));
+    m_damage->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+    m_damage->setColumnWidth(0, 200);
+    m_damage->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    m_damage->setIconSize({24, 24});
+    m_damage->horizontalHeader()->setSortIndicator(2, Qt::DescendingOrder);
+    m_damage->setSortingEnabled(true);
+    connect(m_skillFilter, &QLineEdit::textChanged, this, &ResultsPanel::FilterSkills);
+    connect(m_damage->model(), &QAbstractItemModel::layoutChanged, this, &ResultsPanel::FilterSkills);
     trace_layout->addWidget(m_damage, 1);
     m_tabs->addTab(trace, QStringLiteral("技能统计"));
     auto *gain_page   = new QWidget(m_tabs);
@@ -274,10 +359,6 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
     gain_note->setObjectName(QStringLiteral("attributeGainDescription"));
     gain_note->setWordWrap(true);
     gain_layout->addWidget(gain_note);
-    m_runGains = new QPushButton(tr("运行并计算属性收益"), gain_page);
-    m_runGains->setObjectName("runWithGains");
-    gain_layout->addWidget(m_runGains, 0, Qt::AlignLeft);
-    connect(m_runGains, &QPushButton::clicked, this, &ResultsPanel::GainRunRequested);
     m_gains =
         Table({ QStringLiteral("属性"),
                 QStringLiteral("增加点数"),
@@ -293,12 +374,9 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
     m_hotspotPage            = new QWidget(m_tabs);
     auto *performance_layout = new QVBoxLayout(m_hotspotPage);
     m_hotspotSummary         = new QLabel(m_hotspotPage);
+    m_hotspotSummary->setObjectName("hotspotSummary");
     m_hotspotSummary->setWordWrap(true);
     performance_layout->addWidget(m_hotspotSummary);
-    m_collectHotspots = new QPushButton(tr("运行并采集性能热点"), m_hotspotPage);
-    m_collectHotspots->setObjectName("runWithHotspots");
-    performance_layout->addWidget(m_collectHotspots, 0, Qt::AlignLeft);
-    connect(m_collectHotspots, &QPushButton::clicked, this, &ResultsPanel::HotspotRunRequested);
     auto *hotspot_views = m_hotspotViews = new desktop::SegmentedTabs(m_hotspotPage);
     m_flame                              = new FightFlameGraph(hotspot_views);
     hotspot_views->addTab(m_flame, tr("函数火焰图"));
@@ -326,11 +404,6 @@ const ResultsPanel::Entry *ResultsPanel::Selected() const
     return ROW >= 0 && ROW < m_entries.size() ? &m_entries[ROW] : nullptr;
 }
 
-void ResultsPanel::ShowOverview()
-{
-    m_tabs->setCurrentIndex(0);
-}
-
 void ResultsPanel::UseWorkspaceNavigation()
 {
     m_tabs->tabBar()->hide();
@@ -339,6 +412,17 @@ void ResultsPanel::UseWorkspaceNavigation()
 QString ResultsPanel::CurrentSection() const
 {
     return m_tabs->currentWidget()->property("resultSection").toString();
+}
+
+QString ResultsPanel::EmptyMessage() const
+{
+    const auto section = CurrentSection();
+    const auto *entry = Selected();
+    if (section == "statistics" && m_entries.isEmpty()) return tr("在模拟工作台开始模拟，这里会保留最近 50 次运行。");
+    if (section == "skills" && !m_damage->rowCount()) return tr("模拟或记录产生伤害后，这里会显示各技能的伤害占比。");
+    if (section == "gains" && (!entry || entry->result.gains.isEmpty())) return tr("在模拟工作台勾选「自动收益」，选择比较方式后开始模拟。");
+    if (section == "hotspots" && (!entry || !entry->result.hotspots)) return tr("在模拟工作台勾选「性能采样」后开始模拟。");
+    return {};
 }
 
 bool ResultsPanel::ShowSection(const QString &id)
@@ -352,14 +436,25 @@ bool ResultsPanel::ShowSection(const QString &id)
     return false;
 }
 
-void ResultsPanel::AddResult(const SimulationResult &result, const QString &source, const QJsonObject &configuration)
+const ResultsPanel::Entry *ResultsPanel::Baseline() const
+{
+    if (m_baseline) return &*m_baseline;
+    for (const auto &entry : m_entries)
+        if (entry.result.Complete() && entry.result.stats.count) return &entry;
+    return nullptr;
+}
+
+void ResultsPanel::AddResult(const SimulationResult &result, const QString &source, const QJsonObject &configuration, const QString &profile)
 {
     if (m_entries.size() == 50) {
         m_entries.removeFirst();
     }
-    m_entries.push_back({ m_nextId++, QDateTime::currentDateTimeUtc(), result, source, configuration });
+    m_entries.push_back({ m_nextId++, QDateTime::currentDateTimeUtc(), result, source, configuration, profile });
     RefreshHistory();
-    m_history->selectRow(m_entries.size() - 1);
+    {
+        const QSignalBlocker block(m_history);
+        m_history->selectRow(m_entries.size() - 1);
+    }
     m_tabs->setCurrentIndex(0);
     ShowDetails();
     if (result.skillsCollected && (result.stats.count != 0u)) {
@@ -376,6 +471,8 @@ void ResultsPanel::AddResult(const SimulationResult &result, const QString &sour
 void ResultsPanel::RefreshHistory()
 {
     QVector<desktop::HistoryChart::Point> points;
+    const auto *baseline = Baseline();
+    const QSignalBlocker block(m_history);
     m_history->setUpdatesEnabled(false);
     m_history->setRowCount(m_entries.size());
     for (int row = 0; row < m_entries.size(); ++row) {
@@ -385,8 +482,16 @@ void ResultsPanel::RefreshHistory()
         if (HAS_DATA && r.Complete()) {
             points.push_back({ entry.id, r.MeanDps() });
         }
-        const auto LABEL = QStringLiteral("#%1%2").arg(entry.id).arg(
-            m_baseline && m_baseline->id == entry.id ? QStringLiteral("（基准）") : QString{});
+        const auto spec = SchoolFor(entry.configuration);
+        auto LABEL = QStringLiteral("#%1  %2").arg(entry.id).arg(desktop::ClassName(spec));
+        if (!entry.profile.isEmpty()) LABEL += " · " + entry.profile;
+        if (baseline && baseline->id == entry.id) LABEL += m_baseline ? tr("（基准）") : tr("（首轮基准）");
+        QStringList changes;
+        if (baseline && baseline->id != entry.id) {
+            if (entry.source != baseline->source) changes << tr("循环宏");
+            changes << Differences(baseline->configuration, entry.configuration);
+            if (!changes.isEmpty()) LABEL += "  ·  " + changes.first() + (changes.size() > 1 ? tr(" 等 %1 项").arg(changes.size()) : QString{});
+        }
         Row(m_history,
             row,
             { LABEL,
@@ -394,8 +499,11 @@ void ResultsPanel::RefreshHistory()
               QStringLiteral("%1/%2").arg(r.stats.count).arg(r.options.iterations),
               HAS_DATA ? Number(r.MeanDps()) : QStringLiteral("--"),
               HAS_DATA ? Number(r.stats.PopulationDeviation() / r.FightSeconds()) : QStringLiteral("--"),
-              HAS_DATA && m_baseline ? Delta(r.MeanDps(), m_baseline->result.MeanDps()) : QStringLiteral("--"),
-              QString::number(r.elapsedSeconds, 'f', 3) });
+              HAS_DATA && baseline ? Delta(r.MeanDps(), baseline->result.MeanDps()) : QStringLiteral("--"),
+              FormatElapsed(r.elapsedSeconds) });
+        auto *name = m_history->item(row, 0);
+        name->setIcon(desktop::GameIcon(spec, desktop::ClassName(spec)));
+        name->setToolTip(LABEL + (changes.isEmpty() ? QString{} : "\n" + changes.join(" · ")));
     }
     m_history->setUpdatesEnabled(true);
     m_chart->SetPoints(std::move(points));
@@ -407,11 +515,9 @@ void ResultsPanel::ShowDetails()
     const auto *entry        = Selected();
     const bool  HAS_HOTSPOTS = (entry != nullptr) && entry->result.hotspots.has_value();
     m_hotspotPage->layout()->setAlignment(HAS_HOTSPOTS ? Qt::Alignment{} : Qt::AlignTop);
-    m_collectHotspots->setVisible(!HAS_HOTSPOTS);
     m_hotspotViews->setVisible(HAS_HOTSPOTS);
-    m_runGains->setVisible((entry == nullptr) || entry->result.gains.isEmpty());
     if (!HAS_HOTSPOTS) {
-        m_hotspotSummary->setText(tr("当前记录没有性能采样。使用当前宏与配置运行一次，即可查看函数火焰图和阶段耗时。"));
+        m_hotspotSummary->setText(tr("当前记录没有性能数据。请在模拟工作台开启「性能采样」后开始模拟。"));
     }
     if ((entry != nullptr) && entry->result.hotspots) {
         const auto &report = *entry->result.hotspots;
@@ -452,30 +558,30 @@ void ResultsPanel::ShowDetails()
         }
     }
     m_setBaseline->setEnabled((entry != nullptr) && (entry->result.stats.count != 0u));
-    m_clearBaseline->setEnabled(m_baseline.has_value());
+    m_clearBaseline->setVisible(m_baseline.has_value());
+    m_setBaseline->setVisible(!m_baseline || !entry || m_baseline->id != entry->id);
     m_useInputs->setEnabled((entry != nullptr) && m_inputsEnabled);
     m_export->setEnabled(entry != nullptr);
     m_gains->setRowCount(0);
     auto *gain_note = findChild<QLabel *>(QStringLiteral("attributeGainDescription"));
+    const bool has_gains = entry && !entry->result.gains.isEmpty();
+    m_gains->setVisible(has_gains);
+    if (!has_gains) gain_note->setText(tr("当前记录没有属性收益。请在模拟工作台开启「自动收益」，选择同数值或同费用后开始模拟。"));
     if (entry == nullptr) {
-        gain_note->setText(QStringLiteral("运行一次属性收益计算，查看八项属性各自带来的秒伤变化。"));
         m_details->setPlainText(QStringLiteral("运行批量模拟或单次记录，查看统计及本次使用的宏与配置。"));
         return;
     }
     const auto &r = entry->result;
-    gain_note->setText(QStringLiteral("%1：实际增加点数见表格，显示平均秒伤变化。会心、加速重新模拟循环；"
+    if (has_gains) gain_note->setText(QStringLiteral("%1：实际增加点数见表格，显示平均秒伤变化。会心、加速重新模拟循环；"
                                       "基础攻击、会效、破防、无双、破招、武器伤害使用基准战斗统计重算。"
                                       "重跑使用相同宏与%2，差值可能含模拟波动。取消时保留完整计算的项目。")
                            .arg(desktop::GainComparisonName(r.gainMode),
                                 r.options.random_seed ? QStringLiteral("随机种子配置") : QStringLiteral("种子")));
     m_chart->SetSelectedRun(entry->id);
+    const auto specialization = SchoolFor(entry->configuration);
+    m_skillSchool = specialization;
     ShowResultSkills(r);
-    const auto schoolId = entry->configuration.value("specialization");
-    const auto specialization =
-        schoolId.isString()
-            ? desktop::SchoolFromId(schoolId.toString())
-            : (schoolId.toInt() == 1 ? desktop::Specialization::MO_WEN : desktop::Specialization::TAI_XU);
-    desktop::FillGameGainTable(m_gains, r, specialization, true);
+    if (has_gains) desktop::FillGameGainTable(m_gains, r, specialization, true);
     QString text =
         desktop::ClassName(specialization) + QStringLiteral(" | ") +
         QStringLiteral("模拟 #%1 | %2 | 时长 %3 秒 | 种子 %4 | 线程 %5\n")
@@ -504,44 +610,25 @@ void ResultsPanel::ShowDetails()
     if (!r.Complete()) {
         text += QStringLiteral("模拟未全部完成；统计仅包含已完成的战斗。\n");
     }
-    if (m_baseline && (r.stats.count != 0u)) {
-        text += QStringLiteral("基准 #%1：秒伤变化 %2（%3）。\n")
-                    .arg(m_baseline->id)
-                    .arg(Number(r.MeanDps() - m_baseline->result.MeanDps()), Delta(r.MeanDps(), m_baseline->result.MeanDps()));
-        QStringList changes;
-        if (entry->source != m_baseline->source) {
-            changes << QStringLiteral("宏文本");
-        }
-        const auto current = entry->configuration.value("values").toObject();
-        const auto BASE    = m_baseline->configuration.value("values").toObject();
-        for (auto it = current.begin(); it != current.end(); ++it) {
-            if (it.value() != BASE.value(it.key())) {
-                changes << desktop::FieldName(it.key());
-            }
-        }
-        if (r.options.duration != m_baseline->result.options.duration && !changes.contains(QStringLiteral("战斗时长")))
-        {
-            changes << QStringLiteral("战斗时长");
-        }
-        if (r.options.iterations != m_baseline->result.options.iterations) {
-            changes << QStringLiteral("实际模拟次数");
-        }
-        if (entry->configuration.value("specialization") != m_baseline->configuration.value("specialization")) {
-            changes.prepend(QStringLiteral("心法"));
-        }
-        changes.removeDuplicates();
+    if (const auto *base = Baseline(); base && r.stats.count) {
+        text += QStringLiteral("基准 #%1 · 秒伤变化 %2（%3）\n")
+                    .arg(base->id)
+                    .arg(Number(r.MeanDps() - base->result.MeanDps()), Delta(r.MeanDps(), base->result.MeanDps()));
+        auto changes = Differences(base->configuration, entry->configuration);
+        if (entry->source != base->source) changes.prepend(tr("循环宏"));
+        if (r.options.duration != base->result.options.duration && !changes.contains(tr("战斗时长"))) changes << tr("战斗时长");
+        if (r.options.iterations != base->result.options.iterations && !changes.contains(tr("模拟次数"))) changes << tr("实际模拟次数");
         text += changes.isEmpty() ? QStringLiteral("配置与基准相同。\n")
                                   : QStringLiteral("变更配置：%1\n").arg(changes.join(QStringLiteral(", ")));
         text += QStringLiteral("此处比较模拟均值，不代表统计显著性检验。\n");
     }
     text += QStringLiteral("\n开始模拟时的宏：\n%1").arg(entry->source);
     m_details->setPlainText(text);
+    emit ContentChanged();
 }
 
 void ResultsPanel::SetInputsEnabled(bool enabled)
 {
-    m_collectHotspots->setEnabled(enabled);
-    m_runGains->setEnabled(enabled);
     m_inputsEnabled = enabled;
     m_useInputs->setEnabled(enabled && (Selected() != nullptr));
 }
@@ -664,13 +751,16 @@ bool ResultsPanel::ExportSelected(const QString &path, QString &error) const
     return true;
 }
 
-void ResultsPanel::ClearTrace(double seconds)
+void ResultsPanel::ClearTrace(double seconds, desktop::Specialization spec)
 {
+    m_traceSchool = spec;
+    m_skillFilter->clear();
     m_skills.clear();
     m_traceDamage  = 0;
     m_traceCount   = 0;
     m_traceSeconds = seconds > 0 ? seconds : 1;
     m_damage->setRowCount(0);
+    emit ContentChanged();
     m_traceSummary->setText(QStringLiteral("模拟完成后可查看技能统计；单次记录或调试时持续更新当前战斗。"));
 }
 
@@ -697,7 +787,9 @@ void ResultsPanel::AppendTrace(const CombatEvents &events)
         m_traceDamage += event.damage;
         ++m_traceCount;
     }
+    m_skillSchool = m_traceSchool;
     RenderSkills(m_skills.values(), static_cast<double>(m_traceDamage), m_traceSeconds);
+    emit ContentChanged();
     m_traceSummary->setText(
         QStringLiteral("当前记录 / 调试：%1 条事件 | 总伤害 %2 | 秒伤按配置的 %3 "
                        "秒战斗计算。\n计数包含持续伤害跳数，会心率包含全部命中结果；调试过程中持续累积。")
@@ -712,6 +804,7 @@ void ResultsPanel::RenderSkills(QVector<Skill> skills, double totalDamage, doubl
         return a.damage != b.damage ? a.damage > b.damage : a.skill < b.skill;
     });
     m_damage->setUpdatesEnabled(false);
+    m_damage->setSortingEnabled(false);
     m_damage->setRowCount(skills.size());
     for (int row = 0; row < skills.size(); ++row) {
         const auto &skill = skills[row];
@@ -727,9 +820,23 @@ void ResultsPanel::RenderSkills(QVector<Skill> skills, double totalDamage, doubl
               QString::number(skill.critical),
               Number(skill.critical * 100.0 / skill.count) + '%',
               QString::number(skill.insight),
-              QString::number(skill.miss) });
+              QString::number(skill.miss) }, true);
+        auto *label = m_damage->item(row, 0);
+        label->setIcon(desktop::GameIcon(m_skillSchool, skill.name));
+        label->setToolTip(skill.name);
     }
+    m_damage->setSortingEnabled(true);
+    FilterSkills();
     m_damage->setUpdatesEnabled(true);
+}
+
+void ResultsPanel::FilterSkills()
+{
+    const auto query = m_skillFilter->text().trimmed();
+    for (int row = 0; row < m_damage->rowCount(); ++row) {
+        const auto *item = m_damage->item(row, 0);
+        m_damage->setRowHidden(row, item && !item->text().contains(query, Qt::CaseInsensitive));
+    }
 }
 
 void ResultsPanel::ShowResultSkills(const SimulationResult &result)

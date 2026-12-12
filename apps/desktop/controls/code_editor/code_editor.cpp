@@ -626,7 +626,7 @@ bool CodeEditor::event(QEvent *event)
     // 处理工具提示事件（鼠标悬停）
     if (event->type() == QEvent::ToolTip) {
         const auto       *help_event = static_cast<QHelpEvent *>(event);
-        const QTextCursor CURSOR     = cursorForPosition(help_event->pos());
+        const QTextCursor CURSOR     = cursorForPosition(viewport()->mapFrom(this, help_event->pos()));
         const int         LINE       = CURSOR.blockNumber() + 1;
         const int         COLUMN     = CURSOR.positionInBlock();
 
@@ -641,6 +641,7 @@ bool CodeEditor::event(QEvent *event)
             }
         }
 
+        if (tooltip_text.isEmpty()) tooltip_text = TokenHelp(CURSOR);
         if (!tooltip_text.isEmpty()) {
             QToolTip::showText(help_event->globalPos(), tooltip_text, this);
         } else {
@@ -1202,6 +1203,17 @@ JX3MacroSyntaxHighlighter::JX3MacroSyntaxHighlighter(QTextDocument *parent) : QS
     skillNameFormat.setForeground(QColor(244, 245, 247));
     rule.pattern = QRegularExpression("[\\x{4e00}-\\x{9fa5}]+"); // 匹配中文字符
     rule.format  = skillNameFormat;
+    highlightingRules.append(rule);
+
+    // Leave the command and the skill prominent while making the condition
+    // boundaries and short-circuit operators stand out on a long macro line.
+    rule.pattern = QRegularExpression(QStringLiteral(R"([&|\[\]])"));
+    rule.format.setForeground(QColor("#e6bc74"));
+    rule.format.setFontWeight(QFont::DemiBold);
+    highlightingRules.append(rule);
+    rule.pattern = QRegularExpression(QStringLiteral(R"((?<=:)[^<>=!\]&|\s]+)"));
+    rule.format.setForeground(QColor("#b5d7fd"));
+    rule.format.setFontWeight(QFont::Normal);
     highlightingRules.append(rule);
 
     commentFormat.setForeground(QColor(132, 146, 166));

@@ -42,13 +42,14 @@ QJsonObject Entry(Specialization specialization, QString name)
     }();
     static const auto current = [] {
         QFile file(":/desktop/skill_icons50.json");
-        file.open(QIODevice::ReadOnly);
+        if (!file.open(QIODevice::ReadOnly)) return QJsonObject{};
         return QJsonDocument::fromJson(file.readAll()).object();
     }();
     auto ENTRIES = current.value(Text(Info(specialization).code)).toObject();
     if (ENTRIES.isEmpty() && (Info(specialization).code == "mw" || Info(specialization).code == "tx")) {
         ENTRIES = data.value(Info(specialization).code == "mw" ? "1" : "0").toObject();
     }
+    if (name.endsWith("(持续伤害)")) name.chop(6);
     if (name.endsWith("(DOT)")) {
         name.chop(5);
     }
@@ -153,7 +154,7 @@ public:
         if (!(option.state & QStyle::State_Enabled) || !(index.flags() & Qt::ItemIsEnabled)) {
             p->setOpacity(.45);
         }
-        if (option.state & (QStyle::State_Selected | QStyle::State_MouseOver) != 0u) {
+        if (option.state.testAnyFlags(QStyle::State_Selected | QStyle::State_MouseOver)) {
             p->setPen(Qt::NoPen);
             p->setBrush(option.palette.highlight());
             p->drawRoundedRect(option.rect.adjusted(4, 2, -4, -2), 6, 6);
@@ -192,7 +193,7 @@ static QIcon AtlasIcon(const QString &key)
 {
     static const auto index = [] {
         QFile f(":/desktop/season50_icons.json");
-        f.open(QIODevice::ReadOnly);
+        if (!f.open(QIODevice::ReadOnly)) return QJsonObject{};
         return QJsonDocument::fromJson(f.readAll()).object();
     }();
     static const QPixmap sheet(":/desktop/season50_icons.png");

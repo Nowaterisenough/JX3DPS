@@ -131,6 +131,7 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
     bool event(QEvent *event) override;
+    virtual QString TokenHelp(const QTextCursor &) const { return {}; }
     void paintEvent(QPaintEvent *event) override;
 
 private slots:

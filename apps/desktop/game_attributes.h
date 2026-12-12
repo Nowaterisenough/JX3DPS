@@ -1,10 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
 #include <optional>
 #include <utility>
 
+#include <QAction>
 #include <QEnterEvent>
 #include <QFrame>
 #include <QLabel>
@@ -16,7 +19,6 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
-#include "controls/theme/magpie_check_button.h"
 #include "controls/theme/segmented_tabs.h"
 
 #include "runtime_catalog.h"
@@ -138,17 +140,29 @@ public:
         update();
     }
 
+    void SetImpact(double relative)
+    {
+        impact_ = relative;
+        update();
+    }
+
 protected:
     void paintEvent(QPaintEvent *) override
     {
-        if (!highlighted_) {
-            return;
-        }
+        if (!highlighted_ && impact_ == 0) return;
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor("#2d2d33"));
-        painter.drawRoundedRect(QRectF(rect()), 4, 4);
+        if (highlighted_) {
+            painter.setBrush(QColor(theme::Raised));
+            painter.drawRoundedRect(QRectF(rect()), 4, 4);
+        }
+        if (impact_ != 0) {
+            auto fill = impact_ < 0 ? QColor(theme::Error) : theme::AccentColor(this);
+            fill.setAlpha(50);
+            painter.setBrush(fill);
+            painter.drawRoundedRect(QRectF(0, 1, width() * std::abs(impact_), height() - 2), 3, 3);
+        }
     }
 
     void enterEvent(QEnterEvent *event) override
@@ -178,6 +192,7 @@ protected:
 private:
     int  index_;
     bool highlighted_ = false;
+    double impact_ = 0;
 };
 
 class AttributeActionRow final : public QWidget
@@ -341,7 +356,7 @@ private:
 class AttributeGainsPanel final : public QWidget
 {
 public:
-    QToolButton             *calculate;
+    QAction                 *calculate;
     std::function<void(int)> hoverChanged;
 
     explicit AttributeGainsPanel(QWidget *parent = nullptr) : QWidget(parent)
@@ -354,7 +369,7 @@ public:
         section->setContentsMargins(0, 0, 0, 0);
         section->setSpacing(AttributeHeaderSpacing);
         auto *header = AttributeModuleHeader(this, section, QStringLiteral("收益"));
-        auto *units  = new QLabel(QStringLiteral("秒伤 / 提升"), this);
+        auto *units = units_ = new QLabel(QStringLiteral("秒伤 / 提升"), this);
         units->setProperty("muted", true);
         units->setToolTip(QStringLiteral("左列为所选比较增量带来的秒伤增量，右列为总提升比例。"));
         header->addWidget(units);
@@ -366,7 +381,7 @@ public:
         mode_->addTab(QStringLiteral("同费用"));
         mode_->setAccessibleName(QStringLiteral("收益比较方式"));
         for (int i = 0; i < 2; ++i) {
-            mode_->setTabToolTip(i, GainComparisonDescription(static_cast<GainComparisonMode>(i)) + QStringLiteral("左列为秒伤增量，右列为总提升比例。选中右侧“计算”后，开始模拟时计算该模式。"));
+            mode_->setTabToolTip(i, GainComparisonDescription(static_cast<GainComparisonMode>(i)) + QStringLiteral("按秒伤增量排名，右列为提升比例。在顶部开启“自动收益”后，下次模拟会一并计算收益。"));
         }
         mode_->setCurrentIndex(QSettings().value(QStringLiteral("interface/gainComparisonMode"), 0).toInt() == 1 ? 1 : 0);
         auto *layout = AttributeModuleBody(this, section);
@@ -393,6 +408,11 @@ public:
                 QStringLiteral("gameAttributeGainChange_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
             changes_[i]->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             changes_[i]->setProperty("muted", true);
+            ranks_[i] = new QLabel;
+            ranks_[i]->setProperty("muted", true);
+            ranks_[i]->setAlignment(Qt::AlignCenter);
+            ranks_[i]->setFixedWidth(16);
+            cells->addWidget(ranks_[i]);
             cells->addWidget(gains_[i], 1);
             cells->addWidget(changes_[i], 1);
             stack->addWidget(numbers);
@@ -410,15 +430,14 @@ public:
         }
         layout->addStretch();
         auto *footer = AttributeModuleFooter(this, layout);
+        footer->addStretch();
         footer->addWidget(mode_);
         footer->addStretch();
-        calculate = new MagpieCheckButton(this);
-        calculate->setObjectName(QStringLiteral("calculateInlineGains"));
-        calculate->setText(QStringLiteral("计算"));
-        calculate->setAccessibleName(QStringLiteral("模拟时自动计算属性收益"));
+        calculate = new QAction(tr("自动收益"), this);
+        calculate->setObjectName("attributeGains");
+        calculate->setCheckable(true);
         calculate->setChecked(QSettings().value(QStringLiteral("interface/autoCalculateGains"), false).toBool());
-        footer->addWidget(calculate);
-        connect(calculate, &QAbstractButton::toggled, this, [this](bool checked) {
+        connect(calculate, &QAction::toggled, this, [this](bool checked) {
             QSettings().setValue(QStringLiteral("interface/autoCalculateGains"), checked);
             Refresh();
         });
@@ -464,6 +483,17 @@ private:
         empty.gainMode          = Mode();
         const auto &result      = cached ? *cached : empty;
         const auto  DESCRIPTION = GainComparisonDescription(Mode());
+        units_->setText(cached ? tr("排名 · 秒伤 / 提升")
+                               : calculate->isChecked() ? tr("下次模拟时计算") : tr("开启自动收益后模拟"));
+        QVector<double> deltas;
+        double maximum = 0;
+        if (result.FightSeconds() > 0) {
+            for (const auto &gain : result.gains) {
+                if (gain.increment <= 0) continue;
+                deltas.append(gain.stats.mean_damage / result.FightSeconds() - result.MeanDps());
+                maximum = std::max(maximum, std::abs(deltas.back()));
+            }
+        }
         calculate->setToolTip(
             QStringLiteral(
                 "选中后，点击开始模拟时一并计算%1收益；不选中则只模拟基准战斗。\n"
@@ -474,6 +504,11 @@ private:
             if ((gain != nullptr) && (gain->increment <= 0 || result.FightSeconds() <= 0)) {
                 gain = nullptr;
             }
+            const double delta = gain ? gain->stats.mean_damage / result.FightSeconds() - result.MeanDps() : 0;
+            const auto rank = 1 + std::count_if(deltas.cbegin(), deltas.cend(), [delta](double v) { return v > delta; });
+            ranks_[i]->setText(gain ? QString::number(rank) : QString{});
+            ranks_[i]->setVisible(gain != nullptr);
+            rows_[i]->SetImpact(maximum > 0 ? delta / maximum : 0);
             gains_[i]->setText((gain != nullptr)
                                    ? QString::number((gain->stats.mean_damage / result.FightSeconds()) - result.MeanDps(), 'f', 2)
                                    : QStringLiteral("--"));
@@ -504,6 +539,8 @@ private:
     }
 
     SegmentedTabBar                               *mode_;
+    QLabel                                        *units_;
+    std::array<QLabel *, 10>                       ranks_{};
     Specialization                                 specialization_ = Specialization::TAI_XU;
     std::array<std::optional<SimulationResult>, 2> results_{};
     std::array<AttributeComparisonRow *, 10>       rows_{};

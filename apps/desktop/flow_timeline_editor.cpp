@@ -433,7 +433,7 @@ void FlowTimelineCanvas::mouseDoubleClickEvent(QMouseEvent *event)
 
 void FlowTimelineCanvas::wheelEvent(QWheelEvent *event)
 {
-    if (event->modifiers() & Qt::ShiftModifier != 0u) {
+    if (event->modifiers().testFlag(Qt::ShiftModifier)) {
         Pan(event->angleDelta().y() > 0 ? -span_ / 8 : span_ / 8);
     } else {
         Zoom(event->angleDelta().y() > 0 ? 1.4 : 1 / 1.4, FrameAt(qRound(event->position().x())));
@@ -474,7 +474,7 @@ void FlowTimelineCanvas::keyPressEvent(QKeyEvent *event)
             return;
         }
         if (node->CanMove() && (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
-            const int STEP = (event->modifiers() & Qt::ShiftModifier != 0u) ? 16 : 1;
+            const int STEP = event->modifiers().testFlag(Qt::ShiftModifier) ? 16 : 1;
             if (moved) {
                 moved(selection_,
                       std::clamp(node->frame + (event->key() == Qt::Key_Left ? -STEP : STEP), 0, int(JX3DPS::runtime::MaximumFlowFrame)));

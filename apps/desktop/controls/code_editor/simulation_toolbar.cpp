@@ -107,14 +107,19 @@ void SimulationToolbar::SetupUI()
     d->debugModeButton->setChecked(false);
     connect(d->debugModeButton, &QToolButton::toggled, this, [this, d](bool checked) {
         d->debugModeEnabled = checked;
-        d->startSimulationButton->setText(checked ? QStringLiteral("开始调试") : QStringLiteral("开始模拟"));
-        d->startSimulationButton->setToolTip(checked ? QStringLiteral("启动新的调试会话，在首行暂停") : QStringLiteral("开始批量模拟（F5）"));
         emit DebugModeToggled(checked);
         qDebug() << "[SimulationToolbar] 调试模式:" << (checked ? "开启" : "关闭");
     });
     layout->addWidget(d->debugModeButton);
 
     setFixedHeight(36);
+}
+
+void SimulationToolbar::SetStale(bool stale)
+{
+    Q_D(SimulationToolbar);
+    d->startSimulationButton->setText(stale ? tr("重新模拟") : tr("开始模拟"));
+    d->startSimulationButton->setToolTip(stale ? tr("按修改后的输入重新模拟（F5）") : tr("开始模拟（F5）"));
 }
 
 bool SimulationToolbar::IsDebugModeEnabled() const

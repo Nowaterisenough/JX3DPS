@@ -350,6 +350,7 @@ DebugSimulator::PlayerState DebugSimulator::GetPlayerState() const
                               .arg(NAME(CATALOG.skills[state.casting_skill].name))
                               .arg(REMAINING(state.skill_casting_at[state.casting_skill]), 0, 'f', 4);
     }
+    result.firstBuff = result.details.size();
     for (Slot buff = 0; buff < CATALOG.buffs.size(); ++buff) {
         for (const bool target : { false, true }) {
             const auto STACKS = (target ? state.target_buff_stacks : state.self_buff_stacks)[buff];
@@ -366,6 +367,7 @@ DebugSimulator::PlayerState DebugSimulator::GetPlayerState() const
                                            : QStringLiteral("常驻"));
         }
     }
+    result.firstCooldown = result.details.size();
     for (const Slot SKILL : CATALOG.castable) {
         if (state.SkillReadyAt(SKILL) == std::numeric_limits<JX3DPS::tick_t>::max()) {
             result.details << QStringLiteral("%1：当前不可用").arg(NAME(CATALOG.skills[SKILL].name));

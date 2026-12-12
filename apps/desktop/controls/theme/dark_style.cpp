@@ -13,6 +13,26 @@ DarkStyle::DarkStyle(QStyle *style) : QProxyStyle(style) { }
 
 void DarkStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const
 {
+    if (element == PE_IndicatorCheckBox) {
+        const bool checked = option->state.testFlag(State_On);
+        const bool partial = option->state.testFlag(State_NoChange);
+        const bool active  = option->state.testFlag(State_Enabled);
+        const auto accent  = desktop::theme::AccentColor(widget);
+        const auto center  = QRectF(option->rect).center();
+        const auto frame   = QRectF(center.x() - 6, center.y() - 6, 12, 12);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        if (!active) painter->setOpacity(.5);
+        painter->setPen(checked || partial || option->state.testAnyFlags(State_MouseOver | State_HasFocus)
+                            ? accent : QColor(desktop::theme::Muted));
+        painter->setBrush(checked || partial ? accent : QColor(desktop::theme::Field));
+        painter->drawRoundedRect(frame, 3, 3);
+        painter->setPen(QPen(desktop::theme::AccentText(), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (checked) painter->drawPolyline(QPolygonF{center + QPointF(-3.5, 0), center + QPointF(-1, 2.5), center + QPointF(3.5, -2.5)});
+        if (partial) painter->drawLine(center - QPointF(3, 0), center + QPointF(3, 0));
+        painter->restore();
+        return;
+    }
     const bool UP   = element == PE_IndicatorArrowUp || element == PE_IndicatorSpinUp;
     const bool DOWN = element == PE_IndicatorArrowDown || element == PE_IndicatorSpinDown;
     if (!UP && !DOWN) {
@@ -20,7 +40,7 @@ void DarkStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *opti
         return;
     }
     const auto  CENTER    = QRectF(option->rect).center();
-    const auto  COLOR     = (option->state & State_Enabled != 0u) ? QColor(desktop::theme::Muted) : QColor("#777e8d");
+    const auto  COLOR     = option->state.testFlag(State_Enabled) ? QColor(desktop::theme::Muted) : QColor("#777e8d");
     const qreal DIRECTION = UP ? -1.0 : 1.0;
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);

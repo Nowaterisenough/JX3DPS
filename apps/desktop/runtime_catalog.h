@@ -93,6 +93,7 @@ inline QString FieldName(const QString &key)
         { "workers",          "工作线程"       },
         { "seconds",          "战斗时长"       },
         { "seed",             "随机种子"       },
+        { "seedMode",         "种子模式"       },
         { "qidian",           "初始气点"       },
         { "playerLife",       "自身气血"       },
         { "incomingDamage",   "单次受击"       },

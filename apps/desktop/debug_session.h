@@ -62,6 +62,7 @@ public:
         QString     condition;
         QString     lastStep;
         QStringList details;
+        int firstBuff = 0, firstCooldown = 0;
     };
 
     explicit DebugSession(QObject *parent = nullptr);

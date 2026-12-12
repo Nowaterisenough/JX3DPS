@@ -7,7 +7,7 @@
 #include "magpie_motion.h"
 
 namespace desktop {
-// Magpie's .text.ci-auto: neutral control text, persistent 16% accent fill when checked, no checkbox glyph.
+// Mark run options independently of the theme color and hover fill.
 class MagpieCheckButton final : public QToolButton
 {
 public:
@@ -37,7 +37,7 @@ public:
         });
     }
 
-    QSize sizeHint() const override { return { fontMetrics().horizontalAdvance(text()) + 14, 26 }; }
+    QSize sizeHint() const override { return { fontMetrics().horizontalAdvance(text()) + 33, 26 }; }
 
     QSize minimumSizeHint() const override { return sizeHint(); }
 
@@ -59,8 +59,15 @@ protected:
         painter.setPen(Qt::NoPen);
         painter.setBrush(BACKGROUND);
         painter.drawRoundedRect(QRectF(rect()), 6, 6);
+        painter.setBrush(isChecked() ? QBrush(accent) : QBrush(Qt::NoBrush));
+        painter.setPen(QPen(INK, 1));
+        painter.drawRoundedRect(QRectF(7.5, 7.5, 11, 11), 3, 3);
+        if (isChecked()) {
+            painter.setPen(QPen(theme::AccentText(), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPolyline(QPolygonF{{10, 13}, {12, 15}, {16, 11}});
+        }
         painter.setPen(INK);
-        painter.drawText(rect(), Qt::AlignCenter, text());
+        painter.drawText(rect().adjusted(25, 0, -6, 0), Qt::AlignVCenter | Qt::AlignLeft, text());
         if (keyboardFocus_ && hasFocus()) {
             painter.setPen(QPen(accent, 1));
             painter.setBrush(Qt::NoBrush);
@@ -107,7 +114,7 @@ private:
     void Transition()
     {
         if (isVisible()) {
-            motion::Animate(colorAnimation_, progress_, isChecked() ? 1.0 : 0.0, 160);
+            motion::Animate(colorAnimation_, progress_, isChecked() ? 1.0 : 0.0, motion::TextMs);
         } else {
             colorAnimation_.stop();
             progress_ = isChecked() ? 1 : 0;

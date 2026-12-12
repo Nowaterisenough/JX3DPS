@@ -1,5 +1,6 @@
 #include "timeline.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <QApplication>
@@ -27,6 +28,75 @@ public:
     // 数据
     QVector<Timeline::EventItem> events;
     QVector<Timeline::BuffItem>  buffs;
+
+    // Combat events are chronological. All bounds are half-open, including
+    // the last hit of a frame exactly on the right edge of the viewport.
+    int First(double ms) const
+    {
+        return std::lower_bound(events.cbegin(), events.cend(), ms,
+            [](const auto &event, double t) { return event.timestamp < t; }) - events.cbegin();
+    }
+
+    int Past(double ms) const
+    {
+        return std::upper_bound(events.cbegin(), events.cend(), ms,
+            [](double t, const auto &event) { return t < event.timestamp; }) - events.cbegin();
+    }
+
+    int first = 0, past = 0;
+    bool density = false;
+
+    struct Histogram
+    {
+        QPixmap image;
+        int start = 0, end = 0;
+        QColor color;
+        struct Bin { qint64 damage = 0; int hits = 0; };
+        QVector<Bin> bins;
+
+        void Paint(QPainter &painter, const QRect &area, const QVector<Timeline::EventItem> &events,
+                   int first, int past, int from, int to, const QColor &accent, int step)
+        {
+            if (from >= to || first == past || area.isEmpty()) return;
+            const auto ratio = painter.device()->devicePixelRatioF();
+            const auto size = area.size() * ratio;
+            if (image.isNull() || image.size() != size || image.devicePixelRatio() != ratio ||
+                start != from || end != to || color != accent) {
+                start = from;
+                end = to;
+                color = accent;
+                bins.fill({}, qMax(1, area.width() / step));
+                qint64 maximum = 1;
+                for (int i = first; i < past; ++i) {
+                    const auto &hit = events[i];
+                    const int index = qBound(0, int((hit.timestamp - from) * bins.size() / (to - from)), int(bins.size()) - 1);
+                    auto &bin = bins[index];
+                    bin.damage += hit.damage;
+                    ++bin.hits;
+                    maximum = qMax(maximum, bin.damage);
+                }
+                image = QPixmap(size);
+                image.setDevicePixelRatio(ratio);
+                image.fill(Qt::transparent);
+                QPainter plot(&image);
+                for (int i = 0; i < bins.size(); ++i) {
+                    if (!bins[i].hits) continue;
+                    const int x = i * area.width() / bins.size();
+                    const int right = (i + 1) * area.width() / bins.size();
+                    const int height = qMax(2, qRound(double(bins[i].damage) / maximum * area.height()));
+                    plot.fillRect(x, area.height() - height, qMax(1, right - x - 1), height, accent);
+                }
+            }
+            painter.drawPixmap(area.topLeft(), image);
+        }
+    };
+    Histogram thumbnail, detail;
+
+    void EventsChanged()
+    {
+        thumbnail.image = {};
+        detail.image = {};
+    }
 
     // 布局参数
     int thumbnailHeight{ 60 }; // 缩略图高度
@@ -131,7 +201,10 @@ void Timeline::SetupUI()
 void Timeline::SetEvents(const QVector<EventItem> &events)
 {
     Q_D(Timeline);
-    d->events            = events;
+    d->events = events;
+    if (!std::ranges::is_sorted(d->events, {}, &EventItem::timestamp))
+        std::ranges::stable_sort(d->events, {}, &EventItem::timestamp);
+    d->EventsChanged();
     d->hoveredEventIndex = -1;
     d->pressedEventIndex = -1;
 
@@ -153,18 +226,23 @@ void Timeline::SetEvents(const QVector<EventItem> &events)
 
 void Timeline::AddEvent(const EventItem &event)
 {
+    AppendEvents({event});
+}
+
+void Timeline::AppendEvents(const QVector<EventItem> &events)
+{
+    if (events.isEmpty()) return;
     Q_D(Timeline);
-    d->events.append(event);
-
-    // 更新总时长
-    if (event.timestamp > d->totalDuration) {
-        d->totalDuration = qCeil(event.timestamp);
-        // 自动扩展视图范围以包含新事件
-        if (event.timestamp > d->viewEndMs) {
-            d->viewEndMs = qCeil(event.timestamp);
-        }
+    const bool ordered = d->events.isEmpty() || d->events.back().timestamp <= events.front().timestamp;
+    d->events += events;
+    if (!ordered || !std::ranges::is_sorted(events, {}, &EventItem::timestamp))
+        std::ranges::stable_sort(d->events, {}, &EventItem::timestamp);
+    d->EventsChanged();
+    const auto end = qCeil(d->events.back().timestamp);
+    if (end > d->totalDuration) {
+        d->totalDuration = end;
+        d->viewEndMs = qMax(end, d->viewEndMs);
     }
-
     UpdateLayout();
     update();
 }
@@ -189,6 +267,7 @@ void Timeline::Clear()
 {
     Q_D(Timeline);
     d->events.clear();
+    d->EventsChanged();
     d->cursorPosition = { -1, -1 };
     d->cursorMs       = -1;
     emit CursorLeft();
@@ -309,6 +388,15 @@ void Timeline::UpdateLayout()
 
         d->visibleIndicator = QRect(INDICATOR_X, 0, INDICATOR_WIDTH, d->thumbnailHeight);
     }
+    d->first = d->First(d->viewStartMs);
+    d->past = d->Past(d->viewEndMs);
+    const int capacity = qMax(1, d->mainViewRect.width() / 38);
+    int frames = 0;
+    for (int i = d->first; i < d->past && frames <= capacity; ++i) {
+        if (i == d->first || d->events[i - 1].timestamp != d->events[i].timestamp) ++frames;
+    }
+    d->density = frames > capacity;
+    if (d->density || d->hoveredEventIndex < d->first || d->hoveredEventIndex >= d->past) d->hoveredEventIndex = -1;
     UpdateCursor(d->cursorPosition);
 }
 
@@ -322,75 +410,8 @@ void Timeline::DrawThumbnail(QPainter &painter)
     // 背景
     painter.fillRect(d->thumbnailRect, QColor(desktop::theme::Surface));
 
-    // 绘制宏覆盖带（底部）
-    const int MACRO_BAR_HEIGHT = 8;
-    const int MACRO_BAR_Y      = d->thumbnailRect.bottom() - MACRO_BAR_HEIGHT - 2;
-
-    if (d->totalDuration > 0 && !d->events.isEmpty()) {
-        painter.setPen(Qt::NoPen);
-
-        // 收集宏覆盖区间
-        QString current_macro;
-        int     segment_start = 0;
-        QColor  current_color;
-
-        for (int i = 0; i < d->events.size(); ++i) {
-            const auto &event = d->events[i];
-
-            // 检测宏切换
-            if (event.macroName != current_macro) {
-                // 绘制上一个宏的区间
-                if (!current_macro.isEmpty() && i > 0) {
-                    const qreal START_RATIO = qreal(segment_start) / d->totalDuration;
-                    const qreal END_RATIO   = qreal(event.timestamp) / d->totalDuration;
-                    const int   X1          = START_RATIO * width();
-                    const int   X2          = END_RATIO * width();
-
-                    painter.setBrush(current_color);
-                    painter.drawRect(X1, MACRO_BAR_Y, X2 - X1, MACRO_BAR_HEIGHT);
-                }
-
-                // 开始新宏区间
-                current_macro = event.macroName;
-                current_color = event.macroColor;
-                segment_start = event.timestamp;
-            }
-        }
-
-        // 绘制最后一个宏区间
-        if (!current_macro.isEmpty()) {
-            const qreal START_RATIO = qreal(segment_start) / d->totalDuration;
-            const int   X1          = START_RATIO * width();
-            const int   X2          = width();
-
-            painter.setBrush(current_color);
-            painter.drawRect(X1, MACRO_BAR_Y, X2 - X1, MACRO_BAR_HEIGHT);
-        }
-    }
-
-    // 绘制所有事件（缩略图 - 使用小图标）
-    if (d->totalDuration > 0) {
-        painter.setPen(Qt::NoPen);
-        const int MINI_ICON_SIZE = 16;                                                      // 缩略图中的小图标尺寸
-        const int ICON_Y = d->thumbnailRect.top() + ((d->thumbnailRect.height() - 12) / 2); // 调整图标位置，为底部宏条留空间
-
-        for (const auto &event : d->events) {
-            const qreal RATIO = qreal(event.timestamp) / d->totalDuration;
-            const int   X     = RATIO * width();
-
-            if (!event.icon.isNull()) {
-                // 绘制小图标
-                const QPixmap SCALED_ICON =
-                    event.icon.scaled(MINI_ICON_SIZE, MINI_ICON_SIZE, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-                painter.drawPixmap(X - (MINI_ICON_SIZE / 2), ICON_Y - (MINI_ICON_SIZE / 2), MINI_ICON_SIZE, MINI_ICON_SIZE, SCALED_ICON);
-            } else {
-                // 无图标时绘制小竖线
-                painter.setPen(QPen(event.color, 2));
-                painter.drawLine(X, d->thumbnailRect.top() + 10, X, MACRO_BAR_Y - 2);
-                painter.setPen(Qt::NoPen);
-            }
-        }
-    }
+    d->thumbnail.Paint(painter, d->thumbnailRect.adjusted(1, 6, -1, -6), d->events, 0, d->events.size(),
+                       0, d->totalDuration, desktop::theme::AccentColor(this), 3);
 
     // 绘制可见区域指示器
     painter.setPen(Qt::NoPen);
@@ -459,18 +480,31 @@ void Timeline::DrawMainView(QPainter &painter)
         painter.restore();
         return;
     }
-    for (int i = 0; i < d->events.size(); ++i) {
-        // 跳过悬停的图标（稍后单独绘制）
-        if (i == d->hoveredEventIndex) {
-            continue;
+    if (d->density) {
+        const auto area = d->mainViewRect.adjusted(0, 26, 0, -22);
+        d->detail.Paint(painter, area, d->events, d->first, d->past, d->viewStartMs, d->viewEndMs,
+                        desktop::theme::AccentColor(this), 6);
+        painter.setPen(QColor(desktop::theme::Muted));
+        const auto divisions = qMax(1, area.width() / 6);
+        const auto binSeconds = VIEW_DURATION / 1000. / divisions;
+        QString hint = tr("伤害分布  ·  每格 %1 秒  ·  点击放大").arg(binSeconds, 0, 'f', 3);
+        if (area.contains(d->cursorPosition) && !d->detail.bins.isEmpty()) {
+            const int bin = (d->cursorPosition.x() - area.left()) * d->detail.bins.size() / area.width();
+            const auto &value = d->detail.bins[bin];
+            hint = tr("%1 – %2 秒  ·  %3 条事件  ·  伤害 %4")
+                .arg(d->viewStartMs / 1000. + bin * binSeconds, 0, 'f', 3)
+                .arg(d->viewStartMs / 1000. + (bin + 1) * binSeconds, 0, 'f', 3)
+                .arg(value.hits).arg(value.damage);
         }
-
-        const auto &event = d->events[i];
-
-        // 只绘制可见范围内的事件（性能优化）
-        if (event.timestamp < d->viewStartMs || event.timestamp > d->viewEndMs) {
-            continue;
-        }
+        painter.drawText(d->mainViewRect.adjusted(6, 76, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, hint);
+        painter.restore();
+        return;
+    }
+    for (int i = d->first; i < d->past;) {
+        const auto first = i;
+        while (++i < d->past && d->events[i].timestamp == d->events[first].timestamp) {}
+        const auto &event = d->events[i - 1];
+        const int count = i - first;
 
         const qreal RATIO = qreal(event.timestamp - d->viewStartMs) / VIEW_DURATION;
         const int   X     = d->mainViewRect.left() + (RATIO * d->mainViewRect.width());
@@ -485,12 +519,18 @@ void Timeline::DrawMainView(QPainter &painter)
             // 绘制灰黑色边框（1像素宽，在裁剪后图标的内侧）
             painter.setPen(QPen(QColor(desktop::theme::Border), 1));
             painter.setBrush(Qt::NoBrush);
-            painter.drawRoundedRect(target_rect.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+            painter.drawRoundedRect(QRectF(target_rect).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
             painter.setPen(Qt::NoPen);
         } else {
             // 无图标时绘制简单标记
             painter.setBrush(event.color);
             painter.drawRect(X - 2, ICON_Y, 4, 40);
+        }
+        if (count > 1) {
+            painter.setPen(QColor(desktop::theme::Text));
+            painter.drawText(QRect(qBound(d->mainViewRect.left(), X - 20, qMax(d->mainViewRect.left(), d->mainViewRect.right() - 40)),
+                                   ICON_Y + 42, 40, 20), Qt::AlignCenter, QStringLiteral("×%1").arg(count));
+            painter.setPen(Qt::NoPen);
         }
     }
 
@@ -628,48 +668,16 @@ void Timeline::DrawHoverTooltip(QPainter &painter)
             const int   ICON_SIZE = 40;
             const int   ICON_Y    = d->mainViewRect.top() + 30;
 
-            // 收集80%以上重叠的事件
-            QVector<int> overlapped_indices;
-            overlapped_indices.append(d->hoveredEventIndex);
-
-            for (int i = 0; i < d->events.size(); ++i) {
-                if (i == d->hoveredEventIndex) {
-                    continue;
-                }
-                const auto &other_event = d->events[i];
-
-                if (other_event.timestamp < d->viewStartMs || other_event.timestamp > d->viewEndMs) {
-                    continue;
-                }
-
-                const qreal OTHER_RATIO = qreal(other_event.timestamp - d->viewStartMs) / VIEW_DURATION;
-                const int   OTHER_X     = d->mainViewRect.left() + (OTHER_RATIO * d->mainViewRect.width());
-
-                // 计算重叠度
-                const int   DISTANCE      = qAbs(HOVER_X - OTHER_X);
-                const qreal OVERLAP_RATIO = 1.0 - (qreal(DISTANCE) / ICON_SIZE);
-
-                if (OVERLAP_RATIO >= 0.8) {
-                    overlapped_indices.append(i);
-                }
-            }
-
-            // 构建浮窗内容（不显示图标，只显示文字）
+            const int first = d->First(hovered_event.timestamp);
+            const int past = d->Past(hovered_event.timestamp);
             QStringList tooltip_lines;
-            for (const int IDX : overlapped_indices) {
-                const auto   &evt = d->events[IDX];
-                const QString LINE =
-                    QString("%1 | %2 秒 (%3 帧) | 伤害:%4 | %5")
-                        .arg(evt.name)
-                        .arg(evt.timestamp / 1000.0, 0, 'f', 2)
-                        .arg(qRound(evt.timestamp / FRAME_MS))
-                        .arg(evt.damage)
-                        .arg(evt.rollResult == 1   ? "普通"
-                             : evt.rollResult == 2 ? "会心"
-                             : evt.rollResult == 3 ? "识破"
-                                                   : "未命中");
-                tooltip_lines.append(LINE);
+            for (int i = first; i < qMin(past, first + 6); ++i) {
+                const auto &evt = d->events[i];
+                tooltip_lines << tr("%1  ·  %2 秒（%3 帧）  ·  %4  ·  %5")
+                    .arg(evt.name).arg(evt.timestamp / 1000., 0, 'f', 4).arg(qRound(evt.timestamp / FRAME_MS)).arg(evt.damage)
+                    .arg(evt.rollResult == 1 ? tr("普通") : evt.rollResult == 2 ? tr("会心") : evt.rollResult == 3 ? tr("识破") : tr("未命中"));
             }
+            if (past - first > 6) tooltip_lines << tr("共 %1 条同帧事件，点击查看全部").arg(past - first);
 
             // 计算浮窗尺寸
             QFont popup_font = painter.font();
@@ -726,7 +734,7 @@ void Timeline::DrawHoverTooltip(QPainter &painter)
             int text_y = popup_y + 8 + FM.ascent();
             for (int i = 0; i < tooltip_lines.size(); ++i) {
                 // 悬停的事件用金色高亮
-                if (overlapped_indices[i] == d->hoveredEventIndex) {
+                if (i < 6 && first + i == d->hoveredEventIndex) {
                     painter.setPen(QColor(desktop::theme::Text));
                 } else {
                     painter.setPen(QColor(desktop::theme::Muted));
@@ -781,12 +789,12 @@ int Timeline::EventAt(const QPoint &position) const
     if (DURATION <= 0 || !d->mainViewRect.contains(position)) {
         return -1;
     }
-    // Match icon drawing order, including several hits at the same timestamp.
-    for (int index = static_cast<int>(d->events.size()) - 1; index >= 0; --index) {
+    if (d->density || d->mainViewRect.width() <= 0) return -1;
+    const auto msPerPixel = double(DURATION) / d->mainViewRect.width();
+    const auto time = d->viewStartMs + (position.x() - d->mainViewRect.left()) * msPerPixel;
+    const int first = qMax(d->first, d->First(time - 21 * msPerPixel));
+    for (int index = qMin(d->past, d->Past(time + 21 * msPerPixel)) - 1; index >= first; --index) {
         const auto TIMESTAMP = d->events[index].timestamp;
-        if (TIMESTAMP < d->viewStartMs || TIMESTAMP > d->viewEndMs) {
-            continue;
-        }
         const int X = d->mainViewRect.left() + (qreal(TIMESTAMP - d->viewStartMs) / DURATION * d->mainViewRect.width());
         if (QRect(X - 20, d->mainViewRect.top() + 30, 40, 40).contains(position)) {
             return index;
@@ -994,6 +1002,15 @@ void Timeline::mouseReleaseEvent(QMouseEvent *event)
         d->pressedEventIndex = -1;
         setCursor(Qt::ArrowCursor);
 
+        if (d->density && WAS_DRAGGING && !d->movedSincePress && d->mainViewRect.contains(d->pressPosition) &&
+            d->mainViewRect.contains(event->pos()) && (event->pos() - d->pressPosition).manhattanLength() < QApplication::startDragDistance()) {
+            const int duration = d->viewEndMs - d->viewStartMs;
+            const int center = d->viewStartMs + qRound((event->pos().x() - d->mainViewRect.left()) * double(duration) / d->mainViewRect.width());
+            const int span = qMax(1, duration / 8);
+            const int from = qBound(0, center - span / 2, d->totalDuration - span);
+            SetTimeRange(from, from + span);
+            return;
+        }
         if (CLICKED) {
             const auto SELECTED_EVENT = d->events[SELECTED];
             emit       EventClicked(SELECTED, SELECTED_EVENT);

@@ -90,69 +90,15 @@ class ConfigurationRows final : public QFormLayout
 public:
     explicit ConfigurationRows(QWidget *parent) : QFormLayout(parent) { }
 
-    void SetExpanded(bool expanded)
-    {
-        expanded_ = expanded;
-        invalidate();
-    }
-
-    void SetColumns(int columns)
-    {
-        columns_ = columns;
-        invalidate();
-    }
-
     void SetCompactFieldWidth(int width)
     {
         compactFieldWidth_ = width;
         invalidate();
     }
 
-    bool HasCompactFields() const { return compactFieldWidth_ > 0; }
-
-    QSize minimumSize() const override { return columns_ == 1 ? QFormLayout::minimumSize() : GridSize(); }
-
-    QSize sizeHint() const override { return columns_ == 1 ? QFormLayout::sizeHint() : GridSize(); }
-
     void setGeometry(const QRect &rect) override
     {
-        if (columns_ > 1) {
-            QLayout::setGeometry(rect);
-            const auto    MARGINS    = contentsMargins();
-            const auto    AREA       = rect.marginsRemoved(MARGINS);
-            constexpr int GUTTER     = 18;
-            const int     CELL_WIDTH = (AREA.width() - (GUTTER * (columns_ - 1))) / columns_;
-            const int     ROW_HEIGHT = RowHeight();
-            int           y          = AREA.top();
-            int           cell       = 0;
-            for (int row = 0; row < rowCount(); ++row) {
-                auto *field = Field(row);
-                if ((field == nullptr) || ((field->widget() != nullptr) && field->widget()->isHidden())) {
-                    continue;
-                }
-                auto *label = itemAt(row, LabelRole);
-                if (label == nullptr) {
-                    if (cell != 0) {
-                        y    += ROW_HEIGHT + verticalSpacing();
-                        cell  = 0;
-                    }
-                    field->setGeometry(QRect(AREA.left(), y, AREA.width(), field->sizeHint().height()));
-                    y += field->sizeHint().height() + verticalSpacing();
-                    continue;
-                }
-                const int X           = AREA.left() + (cell * (CELL_WIDTH + GUTTER));
-                const int LABEL_WIDTH = label->sizeHint().width();
-                label->setGeometry(QRect(X, y, LABEL_WIDTH, ROW_HEIGHT));
-                const int FIELD_WIDTH = qMin(expanded_ ? 200 : CELL_WIDTH, CELL_WIDTH - LABEL_WIDTH - horizontalSpacing());
-                field->setGeometry(QRect(X + CELL_WIDTH - FIELD_WIDTH, y, FIELD_WIDTH, ROW_HEIGHT));
-                if (++cell == columns_) {
-                    cell  = 0;
-                    y    += ROW_HEIGHT + verticalSpacing();
-                }
-            }
-            return;
-        }
-        if (!expanded_ && compactFieldWidth_ > 0) {
+        if (compactFieldWidth_ > 0) {
             int label_width = 0;
             int field_width = compactFieldWidth_;
             for (int row = 0; row < rowCount(); ++row) {
@@ -175,120 +121,25 @@ public:
             return;
         }
         QFormLayout::setGeometry(rect);
-        if (!expanded_) {
-            return;
-        }
-        // Right-align fields without inflating the form's minimum width on resize.
-        for (int row = 0; row < rowCount(); ++row) {
-            auto *field = itemAt(row, QFormLayout::FieldRole);
-            if ((field == nullptr) || (itemAt(row, QFormLayout::LabelRole) == nullptr)) {
-                continue;
-            }
-            auto bounds = field->geometry();
-            bounds.setLeft(qMax(bounds.left(), bounds.right() - 199));
-            field->setGeometry(bounds);
-        }
     }
 
 private:
-    QLayoutItem *Field(int row) const
-    {
-        auto *field = itemAt(row, FieldRole);
-        return (field != nullptr) ? field : itemAt(row, SpanningRole);
-    }
-
-    int RowHeight() const
-    {
-        int height = 0;
-        for (int row = 0; row < rowCount(); ++row) {
-            const auto *field = Field(row);
-            if ((field != nullptr) && (itemAt(row, LabelRole) != nullptr) &&
-                !((field->widget() != nullptr) && field->widget()->isHidden()))
-            {
-                height = qMax(height, field->sizeHint().height());
-            }
-        }
-        return height;
-    }
-
-    QSize GridSize() const
-    {
-        int fields     = 0;
-        int height     = 0;
-        int pair_width = 0;
-        int span_width = 0;
-        for (int row = 0; row < rowCount(); ++row) {
-            const auto *field = Field(row);
-            if ((field == nullptr) || ((field->widget() != nullptr) && field->widget()->isHidden())) {
-                continue;
-            }
-            const auto *label = itemAt(row, LabelRole);
-            if (label != nullptr) {
-                ++fields;
-                pair_width = qMax(pair_width, label->minimumSize().width() + horizontalSpacing() + field->minimumSize().width());
-            } else {
-                height     += field->sizeHint().height() + verticalSpacing();
-                span_width  = qMax(span_width, field->minimumSize().width());
-            }
-        }
-        const int  LINES    = (fields + columns_ - 1) / columns_;
-        const auto MARGINS  = contentsMargins();
-        height             += (LINES * RowHeight()) + (qMax(0, LINES - 1) * verticalSpacing());
-        return { qMax(span_width, (columns_ * pair_width) + ((columns_ - 1) * 18)) + MARGINS.left() + MARGINS.right(),
-                 height + MARGINS.top() + MARGINS.bottom() };
-    }
-
-    int  columns_           = 1;
-    int  compactFieldWidth_ = 0;
-    bool expanded_          = false;
+    int compactFieldWidth_ = 0;
 };
 
 class ConfigurationForm final : public QWidget
 {
 public:
-    explicit ConfigurationForm(QWidget *parent = nullptr) : QWidget(parent), form(new ConfigurationRows(this))
+    explicit ConfigurationForm(bool compact = false) : form(new ConfigurationRows(this))
     {
-        setProperty("configurationForm", true);
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         form->setHorizontalSpacing(6);
-        SetExpanded(false);
-    }
-
-    void SetExpanded(bool expanded)
-    {
-        expanded_                   = expanded;
-        const int HORIZONTAL_MARGIN = expanded ? 18 : form->HasCompactFields() ? 4 : 10;
-        const int VERTICAL_MARGIN   = expanded ? 10 : form->HasCompactFields() ? 2 : 4;
-        form->setContentsMargins(HORIZONTAL_MARGIN, VERTICAL_MARGIN, HORIZONTAL_MARGIN, VERTICAL_MARGIN);
-        form->setVerticalSpacing(expanded ? 14 : form->HasCompactFields() ? 2 : 3);
-        form->SetExpanded(expanded);
-        update();
+        form->setContentsMargins(compact ? 4 : 10, compact ? 2 : 4, compact ? 4 : 10, compact ? 2 : 4);
+        form->setVerticalSpacing(compact ? 2 : 3);
     }
 
     ConfigurationRows *form;
-
-protected:
-    void paintEvent(QPaintEvent *event) override
-    {
-        QWidget::paintEvent(event);
-        if (!expanded_) {
-            return;
-        }
-        QPainter painter(this);
-        painter.setPen(QColor("#2c2c32"));
-        for (int row = 0; row < form->rowCount() - 1; ++row) {
-            const auto *field = form->itemAt(row, QFormLayout::FieldRole);
-            if ((field == nullptr) || ((field->widget() != nullptr) && !field->widget()->isVisible())) {
-                continue;
-            }
-            const int Y = field->geometry().bottom() + 11;
-            painter.drawLine(18, Y, width() - 18, Y);
-        }
-    }
-
-private:
-    bool expanded_ = false;
 };
 
 QSpinBox *Integer(QFormLayout *form, const char *key, const QString &label, int value, int minimum, int maximum)
@@ -323,22 +174,21 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     auto *layout = new QGridLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
-    const auto GROUP = [&](const QString &title, const char *name, int row, int column, int row_span = 1, int column_span = 1) {
+    const auto GROUP = [&](const QString &title, const char *name) {
         auto *box = new desktop::HeaderGroupBox(title, this);
         box->setObjectName(QString::fromLatin1(name));
         auto *content = new QVBoxLayout(box);
         content->setContentsMargins(10, 6, 10, 8);
         content->setSpacing(4);
-        layout->addWidget(box, row, column, row_span, column_span);
         return content;
     };
-    auto *profile_layout  = GROUP(QStringLiteral("配置方案"), "configurationSchemes", 0, 0, 1, 2);
-    auto *settings_layout = GROUP(QStringLiteral("模拟设置"), "runSettings", 1, 0);
-    profile_layout->parentWidget()->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    profile_layout->setAlignment(Qt::AlignTop);
-    m_output = GROUP(QStringLiteral("模拟结果"), "outputPanel", 3, 0, 1, 2);
-    m_output->parentWidget()->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    auto *permanent_layout = GROUP(QStringLiteral("常驻增益"), "permanentPanel", 1, 1);
+    m_profileBar = new QWidget(this);
+    m_profileBar->setObjectName("configurationSchemes");
+    auto *profile_layout = new QVBoxLayout(m_profileBar);
+    profile_layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(m_profileBar, 0, 0, 1, 3);
+    auto *settings_layout = GROUP(QStringLiteral("模拟设置"), "runSettings");
+    auto *permanent_layout = GROUP(QStringLiteral("常驻增益"), "permanentPanel");
     for (auto *box : { settings_layout->parentWidget(), permanent_layout->parentWidget() }) {
         box->setStyleSheet(QStringLiteral("QGroupBox#%1 { margin-top: %2px; } QGroupBox#%1::title { top: 5px; }")
                                .arg(box->objectName())
@@ -364,6 +214,8 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     m_permanentsInPanel->setTabToolTip(1, PANEL_HINT);
     permanent_header->addWidget(m_permanentsInPanel);
     auto *raid = new QCheckBox(QStringLiteral("开荒拉满"));
+    // Exclude the native checkbox's extra layout margins from the 28 px header.
+    raid->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     raid->setObjectName("raidFull");
     raid->setToolTip(QStringLiteral("套用本心法的副本阵眼、小药和团队增益。手选同类项目可覆盖预设。"));
     permanent_header->addWidget(raid);
@@ -372,12 +224,14 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     auto *settings_row_layout = new QHBoxLayout(settings_row);
     settings_row_layout->setContentsMargins(0, 0, 0, 0);
     settings_row_layout->setSpacing(4);
-    settings_row->hide();
-    settings_layout->parentWidget()->setMaximumHeight(245);
-    permanent_layout->parentWidget()->setMaximumHeight(245);
-    m_inputPanels = { profile_layout->parentWidget() };
-    m_runActions  = new QVBoxLayout;
-    m_runActions->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(settings_row, 1, 0, 1, 3);
+    auto *run_panel = settings_layout->parentWidget();
+    auto *permanent_panel = permanent_layout->parentWidget();
+    run_panel->setFixedWidth(224);
+    settings_row->setMaximumHeight(236);
+    settings_row_layout->addWidget(run_panel);
+    settings_row_layout->addWidget(permanent_panel);
+    m_inputPanels = { m_profileBar };
     SetupProfiles(profile_layout);
     m_specialization = new desktop::IconComboBox(QStringLiteral("心法"), this, false);
     m_specialization->setObjectName(QStringLiteral("specialization"));
@@ -400,13 +254,13 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     connect(m_specialization, &QComboBox::currentTextChanged, specialization_name, &QLabel::setText);
     settings_layout->addLayout(specialization_row);
     m_inputPanels.push_back(m_specialization);
-    auto *run_content = new ConfigurationForm;
+    auto *run_content = new ConfigurationForm(true);
     run_content->setObjectName(QStringLiteral("runParameters"));
     auto *run = run_content->form;
     run->SetCompactFieldWidth(136);
     settings_layout->addWidget(run_content, 1);
     m_inputPanels.push_back(run_content);
-    auto *flow_layout = GROUP(QStringLiteral("流程宏"), "flowMacroPanel", 2, 2);
+    auto *flow_layout = GROUP(QStringLiteral("流程宏"), "flowMacroPanel");
     flow_layout->parentWidget()->setStyleSheet(
         QStringLiteral("QGroupBox#flowMacroPanel { margin-top: 32px; } QGroupBox#flowMacroPanel::title { top: 5px; }"));
     m_flowValues = desktop::FlowDefaults();
@@ -479,6 +333,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     });
     auto *tabs = new desktop::SegmentedTabs(this);
     tabs->setObjectName(QStringLiteral("configurationTabs"));
+    tabs->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     static_cast<desktop::SegmentedTabBar *>(tabs->tabBar())->SetSegmentHeight(desktop::AttributeHeaderHeight);
     tabs->setStyleSheet(QStringLiteral("QTabWidget#configurationTabs::pane { top: %1px; }").arg(desktop::AttributeHeaderSpacing));
     m_inputPanels.push_back(tabs);
@@ -507,8 +362,6 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     attribute_editor_layout->addWidget(editor_tabs, 1);
     auto *attributes = PAGE(editor_tabs, QStringLiteral("数值"));
     auto *bonuses    = PAGE(editor_tabs, QStringLiteral("加成"));
-    attributes->SetColumns(1);
-    bonuses->SetColumns(1);
     editor_tabs->widget(1)->setObjectName(QStringLiteral("bonusesScroll"));
     m_inputPanels.push_back(attributes->parentWidget());
     m_inputPanels.push_back(bonuses->parentWidget());
@@ -524,7 +377,6 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     m_gameAttributes = new desktop::GameAttributePanel;
     attribute_scroll->setWidget(m_gameAttributes);
     m_gameGains = new desktop::AttributeGainsPanel(this);
-    m_inputPanels.push_back(m_gameGains->calculate);
     const auto HIGHLIGHT_ATTRIBUTE = [this](int index) {
         m_gameAttributes->HighlightRow(index);
         m_gameGains->HighlightRow(index);
@@ -538,7 +390,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     });
     m_equipmentDialog = new QDialog(this);
     m_equipmentDialog->setObjectName(QStringLiteral("equipmentDialog"));
-    m_equipmentDialog->resize(720, 680);
+    m_equipmentDialog->resize(760, 730);
     m_equipmentDialog->setModal(false);
     auto *equipment_dialog_layout = new QVBoxLayout(m_equipmentDialog);
     connect(m_gameAttributes->equipment, &QToolButton::clicked, this, &SimulationOptions::ShowEquipment);
@@ -547,9 +399,42 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     equipmentScroll->setWidgetResizable(true);
     auto *preview = new EquipmentPanel;
     equipmentScroll->setWidget(preview);
+    equipmentScroll->setMinimumHeight(245);
     equipment_dialog_layout->addWidget(equipmentScroll, 1);
+    auto *filters = new QHBoxLayout;
+    auto *gear_search = new QLineEdit;
+    gear_search->setObjectName("gearSearch");
+    gear_search->setPlaceholderText(tr("搜索装备特效或部位"));
+    gear_search->setAccessibleName(tr("搜索装备特效或部位"));
+    gear_search->setClearButtonEnabled(true);
+    auto *matches = new QLabel;
+    matches->setObjectName("gearMatches");
+    filters->addWidget(gear_search, 1);
+    filters->addWidget(matches);
+    equipment_dialog_layout->addLayout(filters);
     auto *equipment_stack = new QStackedWidget;
-    equipment_dialog_layout->addWidget(equipment_stack);
+    equipment_dialog_layout->addWidget(equipment_stack, 2);
+    const auto filter = [gear_search, equipment_stack, matches] {
+        auto *page = equipment_stack->currentWidget();
+        if (!page) return;
+        const auto query = gear_search->text().trimmed();
+        int total = 0, checked = 0;
+        for (auto *group : page->findChildren<QGroupBox *>()) {
+            int shown = 0;
+            for (auto *box : group->findChildren<QCheckBox *>()) {
+                const bool match = box->text().contains(query, Qt::CaseInsensitive) || group->title().contains(query) ||
+                                   box->property("enchantSlot").toString().contains(query);
+                box->setVisible(match);
+                checked += box->isChecked();
+                shown += match;
+            }
+            group->setVisible(shown > 0);
+            total += shown;
+        }
+        matches->setText(tr("匹配 %1 项 · 已选 %2 项").arg(total).arg(checked));
+    };
+    connect(gear_search, &QLineEdit::textChanged, this, filter);
+    connect(equipment_stack, &QStackedWidget::currentChanged, this, filter);
     m_inputPanels.push_back(equipment_stack);
     auto *equipment_buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     equipment_dialog_layout->addWidget(equipment_buttons);
@@ -636,6 +521,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         if (book.recipes.empty()) {
             recipe_form->addRow(new QLabel(QStringLiteral("此心法暂无已接入的秘籍")));
         }
+        QMap<QString, QGridLayout *> gear_groups;
         for (auto name : book.equipment) {
             auto *box = new QCheckBox(desktop::Text(name));
             box->setObjectName("equipment/" + code + "/" + desktop::Text(name));
@@ -655,7 +541,21 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
                     while (others.size() >= capacity) others.takeFirst()->setChecked(false);
                 });
             }
-            gear_form->addRow(box);
+            const auto category = slot == "武器" || name == runtime::season50::WindPendant ? tr("武器与腰坠")
+                                  : slot == "戒指" || slot == "项链" || slot == "暗器" ? tr("首饰与暗器")
+                                  : slot.starts_with("伤") || name == runtime::season50::BeltEnchant ? tr("大附魔")
+                                  : slot.empty() ? tr("套装与心法特效") : tr("防具");
+            auto *&grid = gear_groups[category];
+            if (!grid) {
+                auto *group = new QGroupBox(category);
+                grid = new QGridLayout(group);
+                for (int column = 0; column < 3; ++column) grid->setColumnStretch(column, 1);
+                gear_form->addRow(group);
+            }
+            const int n = grid->count();
+            grid->addWidget(box, n / 3, n % 3);
+            box->setToolTip(slot.empty() ? box->text() : desktop::Text(slot) + " · " + box->text());
+            connect(box, &QCheckBox::toggled, this, filter);
         }
         if (book.equipment.empty()) {
             gear_form->addRow(new QLabel(QStringLiteral("此心法暂无已接入的装备特效")));
@@ -669,6 +569,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
             });
         }
     }
+    filter();
     m_iterations = Integer(run, "iterations", QStringLiteral("模拟次数"), 100000, 1, 1000000000);
     m_workers = Integer(run, "workers", QStringLiteral("工作线程"), std::max(1, QThread::idealThreadCount()), 1, 4096);
     auto *seconds = Decimal<desktop::FixedUnitDoubleSpinBox>(run, "seconds", QStringLiteral("战斗时长"), 300, 0.0625, 86400, 4);
@@ -689,7 +590,9 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     m_seedMode->addItem(QStringLiteral("固定"), QStringLiteral("fixed"));
     m_seedMode->addItem(QStringLiteral("随机"), QStringLiteral("random"));
     m_seedMode->setCurrentIndex(0);
-    m_seedMode->setFixedWidth(54);
+    m_seedMode->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_seedMode->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_seedMode->setMinimumWidth(70);
     m_seed = new QLineEdit(QStringLiteral("0"));
     m_seed->setObjectName(QStringLiteral("seed"));
     m_seed->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]{1,20}")), m_seed));
@@ -698,7 +601,9 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     seed_layout->addWidget(m_seedMode);
     seed_layout->addWidget(m_seed, 1);
     const auto seed_hint = [this] {
-        if (m_seedMode->currentData().toString() == QStringLiteral("random")) {
+        const bool random = m_seedMode->currentData().toString() == QStringLiteral("random");
+        m_seed->setEnabled(!random);
+        if (random) {
             m_seed->setToolTip(QStringLiteral("每场模拟使用独立随机种子；固定种子输入仅用于切回固定模式。"));
             m_seedMode->setToolTip(QStringLiteral("每场模拟使用独立随机种子。"));
         } else {
@@ -763,10 +668,11 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
                                   "家园菜品", "家园酒品", "武器磨石", "团队宴席", "家园香水" };
     for (const auto &family : QStringList{ "外功", "内功", "天罗诡道" }) {
         auto *content = new QWidget;
-        content->setProperty("permanentChoices", true);
         auto *grid = new QGridLayout(content);
         grid->setContentsMargins(0, 0, 0, 0);
         grid->setSpacing(4);
+        grid->setAlignment(Qt::AlignTop);
+        for (int column = 0; column < 3; ++column) grid->setColumnStretch(column, 1);
         permanent_stack->addWidget(content);
         for (const auto &category : categories) {
             auto entries = consumables[family].toObject()[category].toArray();
@@ -934,9 +840,22 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         m_seedMode->setCurrentIndex(0);
         m_seed->setText("0");
     });
+    layout->setSpacing(4);
     layout->setColumnStretch(0, 1);
-    layout->setRowMinimumHeight(1, 235);
-    layout->setRowStretch(2, 1);
+    layout->setColumnStretch(1, 1);
+    layout->setRowMinimumHeight(1, 222);
+    layout->setRowMinimumHeight(2, 270);
+    layout->setRowMinimumHeight(3, 100);
+    layout->setRowStretch(3, 1);
+    m_attributePane->setMinimumWidth(208);
+    m_gameGains->setMinimumWidth(208);
+    m_attributePane->setFixedHeight(270);
+    m_gameGains->setFixedHeight(270);
+    flow_layout->parentWidget()->setFixedSize(224, 270);
+    layout->addWidget(m_attributePane, 2, 0, Qt::AlignTop);
+    layout->addWidget(m_gameGains, 2, 1, Qt::AlignTop);
+    layout->addWidget(flow_layout->parentWidget(), 2, 2, Qt::AlignTop);
+    layout->addWidget(tabs, 3, 0, 1, 3, Qt::AlignTop);
     const auto REFRESH = [this] {
         if (m_refreshQueued) {
             return;
@@ -973,7 +892,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     });
     m_flowTimeline->SetDuration(qRound(m_seconds->value() * 16));
     UpdateFlowMacro();
-    ShowSection(QStringLiteral("simulation"));
+    UpdateTalentHeight();
     RefreshGameAttributes();
 }
 
@@ -1047,6 +966,7 @@ void SimulationOptions::RefreshGameAttributes()
     if (m_gainSnapshot.isEmpty() || m_gainSnapshot != Snapshot()) {
         ClearAttributeGains();
     }
+    emit InputsChanged();
 }
 
 bool SimulationOptions::CheckFlowMacro(QString &error) const
@@ -1096,9 +1016,6 @@ void SimulationOptions::UpdateFlowMacro()
 
 void SimulationOptions::UpdateTalentHeight()
 {
-    if (m_section != QStringLiteral("simulation") && m_section != QStringLiteral("attributes")) {
-        return;
-    }
     if (m_talentPanels.empty()) {
         return;
     }
@@ -1138,6 +1055,7 @@ void SimulationOptions::SetInputsEnabled(bool enabled)
         m_attributeEditor->hide();
     }
     m_flowTimeline->SetReadOnly(!enabled);
+    m_gameGains->calculate->setEnabled(enabled);
     for (auto *panel : m_inputPanels) {
         panel->setEnabled(enabled);
     }
@@ -1145,10 +1063,10 @@ void SimulationOptions::SetInputsEnabled(bool enabled)
 
 void SimulationOptions::ShowAttributeGains()
 {
-    m_gameGains->calculate->setFocus(Qt::OtherFocusReason);
+    m_gameGains->findChild<QTabBar *>("attributeGainMode")->setFocus(Qt::OtherFocusReason);
 }
 
-QToolButton *SimulationOptions::GainsButton() const
+QAction *SimulationOptions::GainsAction() const
 {
     return m_gameGains->calculate;
 }
@@ -1208,139 +1126,10 @@ void SimulationOptions::CloseAuxiliaryWindows()
     }
 }
 
-QWidget *SimulationOptions::TakeOutputPanel()
+QWidget *SimulationOptions::TakeProfileBar()
 {
-    m_externalOutput = true;
-    auto *panel      = m_output->parentWidget();
-    layout()->removeWidget(panel);
-    auto *profiles = findChild<QGroupBox *>(QStringLiteral("configurationSchemes"));
-    profiles->setTitle({});
-    profiles->layout()->setContentsMargins(10, 6, 10, 6);
-    qobject_cast<QGroupBox *>(panel)->setTitle({});
-    panel->layout()->setContentsMargins(12, 8, 12, 8);
-    return panel;
-}
-
-void SimulationOptions::ShowSection(const QString &section)
-{
-    m_section = section;
-    setMaximumWidth(section == QStringLiteral("attributes") ? 664 : QWIDGETSIZE_MAX);
-    const bool EXPANDED = section != QStringLiteral("simulation");
-    setStyleSheet(QStringLiteral("QWidget { font-size: %1px; } QWidget#simulationOptions { background: transparent; }").arg(EXPANDED ? 14 : 13));
-    if (!EXPANDED) {
-        setStyleSheet(
-            styleSheet() +
-            QStringLiteral("QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit { min-height: 20px; padding: 1px 6px; }"));
-    }
-    for (auto *widget : findChildren<QWidget *>()) {
-        if (widget->property("configurationForm").toBool()) {
-            static_cast<ConfigurationForm *>(widget)->SetExpanded(EXPANDED);
-        }
-        if (widget->property("permanentChoices").toBool()) {
-            auto *choices = static_cast<QGridLayout *>(widget->layout());
-            choices->setAlignment(EXPANDED ? Qt::AlignTop | Qt::AlignLeft : Qt::AlignTop);
-            for (int column = 0; column < 3; ++column) {
-                choices->setColumnStretch(column, EXPANDED ? 0 : 1);
-            }
-        }
-    }
-    auto *import = findChild<QPushButton *>(QStringLiteral("importAttributes"));
-    import->setMaximumWidth(EXPANDED ? 200 : QWIDGETSIZE_MAX);
-    auto *grid         = qobject_cast<QGridLayout *>(layout());
-    auto *profiles     = findChild<QWidget *>(QStringLiteral("configurationSchemes"));
-    auto *run          = findChild<QWidget *>(QStringLiteral("runSettings"));
-    auto *permanents   = findChild<QWidget *>(QStringLiteral("permanentPanel"));
-    auto *settings_row = findChild<QWidget *>(QStringLiteral("simulationSettingsRow"));
-    auto *talents      = findChild<QWidget *>(QStringLiteral("configurationTabs"));
-    auto *flow         = findChild<QWidget *>(QStringLiteral("flowMacroPanel"));
-    auto *output       = m_output->parentWidget();
-    for (auto *panel : { profiles, run, permanents, m_attributePane, static_cast<QWidget *>(m_gameGains), flow, talents, output })
-    {
-        if (panel == output && m_externalOutput) {
-            continue;
-        }
-        if (panel->parentWidget() == settings_row) {
-            settings_row->layout()->removeWidget(panel);
-        } else {
-            grid->removeWidget(panel);
-        }
-        panel->hide();
-        panel->setMinimumSize(0, 0);
-        panel->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-    }
-    grid->removeWidget(settings_row);
-    settings_row->hide();
-    for (int row = 0; row < grid->rowCount(); ++row) {
-        grid->setRowStretch(row, 0);
-        grid->setRowMinimumHeight(row, 0);
-    }
-    for (int column = 0; column < grid->columnCount(); ++column) {
-        grid->setColumnStretch(column, 0);
-        grid->setColumnMinimumWidth(column, 0);
-    }
-    grid->setColumnStretch(0, 1);
-    grid->setColumnStretch(1, 1);
-    m_attributePane->setMinimumWidth(208);
-    m_gameGains->setMinimumWidth(208);
-    m_attributePane->setFixedHeight(270);
-    m_gameGains->setFixedHeight(270);
-    flow->setFixedSize(224, 270);
-    const auto ADD = [this, grid](QWidget *widget, int row, int col, int span = 1) {
-        grid->addWidget(widget, row, col, 1, span);
-        if (widget == m_attributePane || widget == m_gameGains) {
-            grid->setAlignment(widget, Qt::AlignTop);
-        }
-        widget->show();
-    };
-    if (section == QStringLiteral("simulation")) {
-        grid->setAlignment({});
-        grid->setSpacing(4);
-        ADD(profiles, 0, 0, 3);
-        // The upper cards have their own columns, independent of attributes/gains below.
-        run->setFixedWidth(224);
-        settings_row->layout()->addWidget(run);
-        settings_row->layout()->addWidget(permanents);
-        run->show();
-        permanents->show();
-        ADD(settings_row, 1, 0, 3);
-        settings_row->setMaximumHeight(236);
-        run->setMaximumHeight(236);
-        permanents->setMaximumHeight(236);
-        ADD(m_attributePane, 2, 0);
-        ADD(m_gameGains, 2, 1);
-        ADD(flow, 2, 2);
-        grid->setAlignment(flow, Qt::AlignTop);
-        ADD(talents, 3, 0, 3);
-        talents->setFixedHeight(100);
-        grid->setAlignment(talents, Qt::AlignTop);
-        if (!m_externalOutput) {
-            ADD(output, 4, 0, 3);
-        }
-        grid->setRowMinimumHeight(1, 222);
-        grid->setRowMinimumHeight(2, 270);
-        grid->setRowMinimumHeight(3, 100);
-        grid->setRowStretch(3, 1);
-    } else {
-        grid->setAlignment(Qt::AlignTop);
-        grid->setSpacing(8);
-        ADD(profiles, 0, 0, 3);
-        if (section == "attributes") {
-            ADD(m_attributePane, 1, 0);
-            ADD(m_gameGains, 1, 1);
-            ADD(flow, 1, 2);
-            grid->setAlignment(flow, Qt::AlignTop);
-            talents->setFixedHeight(100);
-            ADD(talents, 2, 0, 3);
-            grid->setAlignment(talents, Qt::AlignTop);
-        } else {
-            QWidget *panel = section == "talents" ? talents : section == "permanents" ? permanents : run;
-            ADD(panel, 1, 0, 3);
-            panel->setMinimumHeight(section == "permanents" ? 300 : 440);
-        }
-        grid->setRowStretch(1, 1);
-    }
-    UpdateTalentHeight();
-    updateGeometry();
+    layout()->removeWidget(m_profileBar);
+    return m_profileBar;
 }
 
 namespace {
@@ -1506,6 +1295,13 @@ QJsonObject SimulationOptions::Values() const
         values.insert(input->objectName(), input->currentIndex());
     }
     return values;
+}
+
+QString SimulationOptions::ProfileName() const
+{
+    if (m_profileName.isEmpty()) return {};
+    const auto saved = QJsonDocument::fromJson(QSettings().value("simulation/profiles").toByteArray()).object();
+    return saved.value(m_profileName).toObject() == Snapshot() ? m_profileName : QString{};
 }
 
 QJsonObject SimulationOptions::Snapshot() const
@@ -2016,6 +1812,9 @@ void SimulationOptions::SetupProfiles(QVBoxLayout *layout)
     auto *profiles = new QComboBox(group);
     profiles->setObjectName(QStringLiteral("configurationProfile"));
     profiles->setEditable(true);
+    // Long profile names must not widen the shared grid or clip the run button.
+    profiles->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    profiles->setMinimumWidth(110);
     profiles->setInsertPolicy(QComboBox::NoInsert);
     profiles->setAccessibleName(QStringLiteral("方案名称"));
     profiles->setToolTip(QStringLiteral("输入名称保存当前配置，或选择已有方案加载。"));
@@ -2024,11 +1823,17 @@ void SimulationOptions::SetupProfiles(QVBoxLayout *layout)
     profiles->addItems(SAVED.keys());
     profiles->setCurrentIndex(-1);
     profiles->setPlaceholderText(QStringLiteral("输入方案名称或选择已有方案"));
-    profiles->lineEdit()->setPlaceholderText(QStringLiteral("输入方案名 / 选择已存方案"));
+    profiles->lineEdit()->setPlaceholderText(QStringLiteral("输入或选择方案"));
     auto placeholder_palette = profiles->lineEdit()->palette();
     placeholder_palette.setColor(QPalette::PlaceholderText, QColor(QStringLiteral("#94a5b0")));
     profiles->lineEdit()->setPalette(placeholder_palette);
     auto *buttons = new QHBoxLayout;
+    auto *caption = new QLabel(tr("配置方案"));
+    caption->setObjectName("profileCaption");
+    caption->setProperty("cardTitle", true);
+    caption->setBuddy(profiles);
+    buttons->addWidget(caption);
+    buttons->addSpacing(4);
     buttons->addWidget(profiles, 1);
     const auto BUTTON = [&](const QString &label, const char *name, auto callback) {
         auto *item = new QPushButton(label, group);
@@ -2064,6 +1869,7 @@ void SimulationOptions::SetupProfiles(QVBoxLayout *layout)
             profiles->addItem(NAME);
         }
         profiles->setCurrentText(NAME);
+        m_profileName = NAME;
     });
     BUTTON(QStringLiteral("加载"), "loadProfile", [=, this] {
         const auto NAME = profiles->currentText().trimmed();
@@ -2075,16 +1881,17 @@ void SimulationOptions::SetupProfiles(QVBoxLayout *layout)
         }
         if (!RestoreSnapshot(DATA.value(NAME).toObject(), error)) {
             report(error);
+        } else {
+            m_profileName = NAME;
         }
     });
     auto *more = new QToolButton(group);
-    more->setText(QStringLiteral("更多"));
+    more->setText(QStringLiteral("管理"));
     more->setPopupMode(QToolButton::InstantPopup);
     auto *menu = new QMenu(more);
     menu->setObjectName(QStringLiteral("configurationMenu"));
     more->setMenu(menu);
     buttons->addWidget(more);
-    buttons->addLayout(m_runActions);
     rows->addLayout(buttons);
     const auto MENU_ACTION = [&](const QString &label, const char *name, auto callback) {
         auto *item = menu->addAction(label);
@@ -2102,6 +1909,7 @@ void SimulationOptions::SetupProfiles(QVBoxLayout *layout)
             return;
         }
         data.remove(NAME);
+        if (m_profileName == NAME) m_profileName.clear();
         WRITE(data);
         profiles->removeItem(profiles->findText(NAME));
     });

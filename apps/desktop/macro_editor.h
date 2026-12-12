@@ -21,6 +21,7 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
     bool event(QEvent *event) override;
+    QString TokenHelp(const QTextCursor &cursor) const override;
 
 private:
     desktop::Specialization m_specialization = desktop::Specialization::TAI_XU;

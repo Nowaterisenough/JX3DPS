@@ -50,7 +50,18 @@ inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
         }
         QPushButton[navChild="true"] { border: 0; border-radius: 6px; padding: 0 10px; min-height: 27px; max-height: 27px; }
         QPushButton[navChild="true"]:checked { background: $surface; border: 0; }
-        QLabel#breadcrumb { font-size: 15px; color: $text; }
+        QFrame#runBar, QFrame#outputPanel {
+            background: $surface; border: 1px solid $border; border-radius: 10px;
+        }
+        QWidget#configurationSchemes { background: transparent; font-size: 13px; }
+        QComboBox#configurationProfile { background: $canvas; min-height: 24px; }
+        QToolButton#singleTraceButton {
+            color: $text; background: $raised; padding: 6px 12px; border: 1px solid #414149; border-radius: 7px;
+        }
+        QToolButton#singleTraceButton:hover { border-color: $accent; }
+        QToolButton#singleTraceButton:disabled { color: $muted; }
+        QToolButton#focusMacro:checked { color: $accent; background: $raised; }
+        QLabel#dpsRange { font-size: 12px; }
         QGroupBox {
             background: $surface; border: 1px solid $border; border-radius: 12px;
             margin-top: 28px; padding-top: 0; font-weight: 600;
@@ -59,7 +70,6 @@ inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
             subcontrol-origin: margin; subcontrol-position: top left;
             left: 2px; top: 0; color: $muted; font-size: 14px;
         }
-        QGroupBox#configurationSchemes, QGroupBox#outputPanel { margin-top: 0; padding-top: 0; }
         QFrame[settingsCard="true"] { background: $surface; border: 1px solid $border; border-radius: 13px; }
         QFrame[settingsRow="true"] { background: transparent; border: 0; border-bottom: 1px solid #2c2c32; }
         QFrame[settingsLastRow="true"] { border-bottom: 0; }
@@ -76,10 +86,6 @@ inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
         QToolButton { background: transparent; color: #b6b6c0; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; font-weight: 400; }
         QToolButton:hover { background: $raised; color: $text; }
         QToolButton:pressed, QToolButton:checked { background: $raised; color: $text; }
-        QToolButton#runMacroButton { background: $accent; color: $onAccent; font-weight: 600; padding: 5px 12px; }
-        QToolButton#runMacroButton:hover { background: $accentHover; }
-        QToolButton#runMacroButton:pressed { background: $accentPressed; }
-        QToolButton#runMacroButton:disabled { background: $raised; color: #72727d; }
         QToolButton#clearTalentPreview { padding: 2px 3px; font-size: 12px; }
         QPushButton {
             min-height: 23px; padding: 2px 10px; border-radius: 7px;
@@ -127,7 +133,11 @@ inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
             background: $surface; alternate-background-color: $surface; color: $text;
             border: 0; gridline-color: #2c2c32; selection-background-color: $raised; selection-color: $text;
         }
-        QTableView::item { padding: 5px 8px; border: 0; border-bottom: 1px solid #2c2c32; }
+        QTableView::item { padding: 4px 8px; border: 0; border-bottom: 1px solid #2c2c32; }
+        QTableView::item:hover:!selected { background: $selection; }
+        QTableView::item:selected { background: $raised; color: $text; }
+        QLineEdit#skillFilter, QLineEdit#gearSearch { placeholder-text-color: #aaaab5; }
+        QCheckBox:disabled { color: #777782; }
         QHeaderView::section { background: $surface; color: $muted; border: 0; border-bottom: 1px solid $border; padding: 8px; font-weight: 400; }
         QTextBrowser, QPlainTextEdit { background: $surface; color: $text; border: 0; border-radius: 8px; font-weight: 400; }
         QSplitter::handle { background: transparent; }

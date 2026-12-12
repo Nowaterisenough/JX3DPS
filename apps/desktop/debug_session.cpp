@@ -171,6 +171,8 @@ void DebugSession::UpdateDebugInfo()
     m_debugInfo.condition         = PLAYER.condition;
     m_debugInfo.lastStep          = PLAYER.lastStep;
     m_debugInfo.details           = PLAYER.details;
+    m_debugInfo.firstBuff         = PLAYER.firstBuff;
+    m_debugInfo.firstCooldown     = PLAYER.firstCooldown;
     const auto EVENTS             = m_simulator->TakeEvents();
     if (!EVENTS.isEmpty()) {
         emit DamageEventsAvailable(EVENTS);

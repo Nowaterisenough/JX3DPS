@@ -2,6 +2,7 @@
 
 #include "src/core/runtime/batch_statistics.hpp"
 #include "src/core/runtime/attribute_gains.hpp"
+#include "src/engine/scenarios.hpp"
 #include "check.hpp"
 #include <iostream>
 #include <fstream>
@@ -95,6 +96,73 @@ void CheckAllBooks()
             CHECK(hit.frame >= 0 && hit.frame < 960);
         }
     }
+}
+
+void CheckSummaryParity()
+{
+    using Summary = rt::Simulation<s50::Rules, false, false, rt::LogMode::DAMAGE_ONLY>;
+    const auto compare = [](const s50::Config &cfg, std::string_view source) {
+        auto [macro, errors] = rt::MacroCompiler::Compile(source, rt::CatalogMacroOptions(cfg.book->Catalog()));
+        CHECK(errors.empty());
+        auto prepared = s50::Prepare(cfg);
+        Summary summary(macro.program, s50::Rules(prepared), 10000, 30000);
+
+        // The debugger scans every line and records every mutation. Also force
+        // the general equipment and snapshot path for passive-only loadouts.
+        auto reference = std::make_shared<s50::Prepared>(*prepared);
+        reference->has_gear_or_raid_effects = true;
+        rt::Simulation<s50::Rules, true> debug(macro.program, s50::Rules(reference), 10000, 30000);
+        for (auto seed : {42u, 713u}) {
+            summary.Start(4800, seed);
+            summary.Run();
+            debug.Start(4800, seed);
+            while (!debug.Finished()) debug.Continue();
+            CHECK(summary.Log().Intents() == debug.Log().Intents());
+            CHECK(summary.GetRules().Versions() == debug.GetRules().Versions());
+            CHECK(summary.TotalDamage() == debug.TotalDamage());
+
+            // A repeated value must still resolve to its original ID after
+            // collisions, index growth, and reuse of a worker for another fight.
+            const auto &versions = summary.GetRules().Versions();
+            for (auto it = versions.begin(); it != versions.end(); ++it) {
+                CHECK(std::find(versions.begin(), it, *it) == it);
+            }
+        }
+    };
+    for (const auto &book : s50::Books()) {
+        auto cfg = engine::Scenario(book.code);
+        compare(cfg, book.default_macro);
+        cfg.raid_full = true;
+        compare(cfg, book.default_macro);
+    }
+    // A blocked sequential command stops the pass. Force commands can
+    // interrupt, including after a sequential action has been consumed.
+    compare(engine::Scenario("tx"), "/scast 紫气东来\n/scast 八荒归元\n/scast 紫气东来\n/cast 三柴剑法");
+    compare(engine::Scenario("mw"), "/scast 使用橙武\n/cast 商");
+    compare(engine::Scenario("mw"), "/sfcast 宫\n/fcast [last_skill:宫] 羽\n/cast 商");
+}
+
+void CheckRaidBatchReference()
+{
+    // Recorded on 5f7b932 with linear snapshot lookup. This rotation uses
+    // 398 versions and exercises a rehash followed by two worker resets.
+    auto cfg = engine::Scenario("lhj");
+    cfg.raid_full = true;
+    auto [macro, errors] = rt::MacroCompiler::Compile(cfg.book->default_macro, rt::CatalogMacroOptions(cfg.book->Catalog()));
+    CHECK(errors.empty());
+    const auto rules = rt::LoadSpecialization(cfg);
+    const rt::BatchOptions options{3, 42, 4800, 1};
+    const auto stats = rt::RunBatch(macro.program, options, rules);
+    CHECK(stats.count == 3 && stats.checksum == 10401724321424040696ULL);
+
+    rt::BatchControl control;
+    const auto with_history = rt::RunBatchControlledWithReducer(macro.program, options, control, rules, [](auto &simulation, unsigned) {
+        CHECK(simulation.GetRules().Versions().size() == 398);
+        CHECK(simulation.Log().Intents().size() == 1974);
+        CHECK(simulation.Log().Mutations().size() == 3769);
+        return simulation.TotalDamage();
+    });
+    CHECK(with_history.checksum == stats.checksum);
 }
 
 void CheckDotAndCastOrder()
@@ -1855,6 +1923,8 @@ int main(int argc, char **argv)
     CheckPublishedInputs();
     CheckYouLuoPuppet();
     CheckAllBooks();
+    CheckSummaryParity();
+    CheckRaidBatchReference();
     CheckDotAndCastOrder();
     CheckDamageHooksAndDotSnapshot();
     CheckTaiXuTalentWindows();

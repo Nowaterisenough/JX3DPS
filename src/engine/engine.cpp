@@ -78,6 +78,7 @@ std::string_view MacroSource(const Json &request, const rt::season50::Config &co
 class Battle final : public Session
 {
     using Rules = rt::season50::Rules;
+    using BatchSimulation = rt::Simulation<Rules, false, false, rt::LogMode::DAMAGE_ONLY>;
     rt::CompiledMacro                            macro;
     Rules                                        rules;
     int                                          seconds, fights;
@@ -87,7 +88,7 @@ class Battle final : public Session
     rt::BatchStats                               stats;
     std::vector<rt::SkillTotals>                 skills;
     std::vector<int64_t>                         damage;
-    std::unique_ptr<rt::Simulation<Rules>>       batch;
+    std::unique_ptr<BatchSimulation>             batch;
     std::unique_ptr<rt::Simulation<Rules, true>> debugger;
 
 public:
@@ -122,7 +123,7 @@ public:
             }
             debugger->Start(FRAMES, rt::IterationSeed(random_seed ? rt::RandomSeed() : seed, 0));
         } else {
-            batch = std::make_unique<rt::Simulation<Rules>>(macro.program, rules, HIT_CAPACITY, MUTATION_CAPACITY);
+            batch = std::make_unique<BatchSimulation>(macro.program, rules, HIT_CAPACITY, MUTATION_CAPACITY);
             damage.reserve(fights);
         }
     }
@@ -345,7 +346,7 @@ Json nativeBatch(jx3dps_engine &engine, const Json &j, const C &cfg, rt::SkillCa
     Json       result;
     const auto EXECUTE = [&]<bool Measure>(rt::BatchProfile *profile) {
         if (j.contains("increments")) {
-            const auto GAINS = rt::RunAttributeGainsControlled<C, decltype(reducer), Measure>(
+            const auto GAINS = rt::RunAttributeGainsControlled<C, decltype(reducer), Measure, rt::LogMode::DAMAGE_ONLY>(
                 macro.program,
                 opts,
                 engine.control,
@@ -359,7 +360,7 @@ Json nativeBatch(jx3dps_engine &engine, const Json &j, const C &cfg, rt::SkillCa
                 result["gains"].push_back(g ? statsJson(*g) : Json(nullptr));
             }
         } else {
-            const auto STATS = rt::detail::RunBatchImpl<true, Measure, rt::detail::BatchAssignment::SHARED_BLOCKS>(
+            const auto STATS = rt::detail::RunBatchImpl<true, Measure, rt::detail::BatchAssignment::SHARED_BLOCKS, rt::LogMode::DAMAGE_ONLY>(
                 macro.program,
                 opts,
                 rt::LoadSpecialization(cfg),

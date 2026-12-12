@@ -189,7 +189,7 @@ struct AttributeGainBatch
     std::array<std::optional<BatchStats>, AttributeGains.size()> gains;
 };
 
-template <class Config, class Reducer = detail::TotalDamageReducer, bool Measure = false>
+template <class Config, class Reducer = detail::TotalDamageReducer, bool Measure = false, LogMode Mode = LogMode::FULL>
 AttributeGainBatch RunAttributeGainsControlled(
     const MacroProgram            &program,
     const BatchOptions            &options,
@@ -212,8 +212,9 @@ AttributeGainBatch RunAttributeGainsControlled(
     }
     DamageGainObserver<Config> observer(config, replay_indexes, increments);
     const auto                 observed_count = observer.Count();
-    auto                       combined =
-        detail::RunBatchObservedImpl<Measure>(program, options, control, RULES, observed_count, 1, std::move(observer), std::move(reducer), profile);
+    constexpr auto             LOG = detail::ReducerLog<typename Config::RuntimeModule::Rules, Reducer, Mode>;
+    auto                       combined = detail::RunBatchObservedImpl<Measure, LOG>(
+        program, options, control, RULES, observed_count, 1, std::move(observer), std::move(reducer), profile);
     AttributeGainBatch result{ combined.first, {} };
     if (result.primary.count != options.iterations) {
         return result;

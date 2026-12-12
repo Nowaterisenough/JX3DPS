@@ -81,33 +81,24 @@ struct SimulationDebugControl
     bool             new_pass         = false;
 };
 
+// Opt in by exact rule type. Trace and input-replay adapters can observe
+// failed casts even when they derive from a ruleset that filters its macro.
+template <class Rules>
+struct SimulationTraits
+{
+    static constexpr LogMode batch_log = LogMode::FULL;
+    struct MacroScan {};
+};
+
 // Rules is selected when constructing the simulator. Setup creates timer
 // handles once; Reset initializes a fight; Cast/OnTimer/Reduce are statically
 // dispatched. Rules must immediately apply procs which affect later actions.
-template <typename Rules, bool Debug = false, bool Measure = false>
+template <typename Rules, bool Debug = false, bool Measure = false, LogMode Mode = LogMode::FULL>
 class Simulation
 {
-    static constexpr bool FilterPrimaryGcd = !Debug && requires(Slot skill) {
-        Rules::UsesPrimaryGcd(skill);
-    } && !requires(Rules &rules, Simulation &sim, const MacroLine &line) { rules.BeforeMacroLine(sim, line); };
-
-    struct PrimaryGcdScan
-    {
-        std::vector<Slot> skills;
-        std::vector<Pc>   remaining_lines;
-
-        bool Applies(const State &state) const
-        {
-            // The mapping in State is mutable. Use the full macro if a skill
-            // has moved to another cooldown group.
-            return !skills.empty() && state.gcd_ready_at[0] > state.now &&
-                   std::ranges::all_of(skills, [&](Slot s) { return state.skill_gcd_group[s] == 0; });
-        }
-    };
-
-    struct NoGcdScan
-    {
-    };
+    static_assert(Mode == LogMode::FULL || (!Debug && requires(Rules &rules, const DamageIntent &hit) { rules.Reduce(hit); }));
+    struct NoScan {};
+    using MacroScan = std::conditional_t<Debug, NoScan, typename SimulationTraits<Rules>::MacroScan>;
 
 public:
     Simulation(const MacroProgram &program, Rules rules = Rules{}, std::size_t damage_capacity = 4096, std::size_t mutation_capacity = 8192) :
@@ -122,18 +113,8 @@ public:
             debug_.breakpoints.resize(program.lines.size());
         }
         rules_.Setup(*this);
-        if constexpr (FilterPrimaryGcd) {
-            // Sequential and force commands can block or interrupt before a cast.
-            if (std::ranges::all_of(program.lines, [](const MacroLine &l) { return l.command == Command::CAST; })) {
-                for (Pc i = 0; i < program.lines.size(); ++i) {
-                    const auto SKILL = program.lines[i].action_slot;
-                    if (!Rules::UsesPrimaryGcd(SKILL)) {
-                        gcd_scan_.remaining_lines.push_back(i);
-                    } else if (std::ranges::find(gcd_scan_.skills, SKILL) == gcd_scan_.skills.end()) {
-                        gcd_scan_.skills.push_back(SKILL);
-                    }
-                }
-            }
+        if constexpr (requires { scan_.Prepare(program, rules_); }) {
+            scan_.Prepare(program, rules_);
         }
     }
 
@@ -388,10 +369,8 @@ private:
             const bool SCAN = scan_while_busy_ || (state_.preparing_skill == INVALID_SLOT && state_.casting_skill == INVALID_SLOT);
             if (!SCAN) {
                 success = false;
-            } else if constexpr (FilterPrimaryGcd) {
-                success = gcd_scan_.Applies(state_)
-                              ? macro_.EvaluateFastLines(state_, cast, BEFORE_LINE, AVAILABLE, gcd_scan_.remaining_lines)
-                              : macro_.EvaluateFast(state_, cast, BEFORE_LINE, AVAILABLE);
+            } else if constexpr (requires { scan_.Lines(state_); }) {
+                success = macro_.EvaluateFastLines(state_, cast, BEFORE_LINE, AVAILABLE, scan_.Lines(state_));
             } else {
                 success = macro_.EvaluateFast(state_, cast, BEFORE_LINE, AVAILABLE);
             }
@@ -437,13 +416,13 @@ private:
     MacroExecutor<Debug, TrackLastSkill, Measure> macro_;
     State                                         state_, initial_, scratch_;
     BasicDeadlineQueue<Measure>                   queue_;
-    BasicDamageIntentLog<Measure>                 log_;
+    BasicDamageIntentLog<Measure, Mode>           log_;
     tick_t                                        end_              = 0;
     std::size_t                                   actions_at_frame_ = 0;
     bool                                          dispatch_ = true, finished_ = true;
     const bool                                    has_time_boundaries_ = !time_boundaries_.Empty();
     bool                                          scan_while_busy_ = true;
-    [[no_unique_address]] std::conditional_t<FilterPrimaryGcd, PrimaryGcdScan, NoGcdScan> gcd_scan_;
+    [[no_unique_address]] MacroScan scan_;
     [[no_unique_address]] std::conditional_t<Debug, SimulationDebugControl, NoDebugState> debug_;
 };
 

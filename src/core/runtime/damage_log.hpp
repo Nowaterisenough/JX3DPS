@@ -54,16 +54,27 @@ struct StateMutation
     bool          operator==(const StateMutation &) const = default;
 };
 
+enum class LogMode
+{
+    FULL,
+    DAMAGE_ONLY
+};
+
 // A single owner sequences damage and mutations, including events in the same
-// frame. Capacity exhaustion is explicit, never a silent allocation or drop.
-template <bool Measure>
+// frame. Summary batches still account for every event, but need no replay buffer.
+template <bool Measure, LogMode Mode = LogMode::FULL>
 class BasicDamageIntentLog
 {
 public:
-    explicit BasicDamageIntentLog(std::size_t damage_capacity = 4096, std::size_t mutation_capacity = 4096)
+    explicit BasicDamageIntentLog(std::size_t damage_capacity = 4096, std::size_t mutation_capacity = 4096) :
+        mutation_capacity_(mutation_capacity)
     {
         intents_.reserve(damage_capacity);
-        mutations_.reserve(mutation_capacity);
+        if constexpr (Mode == LogMode::FULL) {
+            mutations_.reserve(mutation_capacity);
+        } else if (mutation_capacity > mutations_.max_size()) {
+            throw std::length_error("invalid mutation capacity");
+        }
     }
 
     void Clear()
@@ -96,50 +107,43 @@ public:
     void RecordBuff(tick_t frame, bool target, Slot slot, tick_t expires_at, tick_t tick_at, int stacks)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordBuff");
-        CheckCapacity(mutations_);
-        mutations_.push_back({ frame, Sequence(frame), MutationKind::BUFF, slot, target, expires_at, tick_at, stacks });
+        RecordMutation(frame, MutationKind::BUFF, slot, target, expires_at, tick_at, stacks);
     }
 
     void RecordSkillCooldown(tick_t frame, Slot slot, tick_t ready_at)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordSkillCooldown");
-        CheckCapacity(mutations_);
-        mutations_.push_back({ frame, Sequence(frame), MutationKind::SKILL_COOLDOWN, slot, false, ready_at });
+        RecordMutation(frame, MutationKind::SKILL_COOLDOWN, slot, false, ready_at);
     }
 
     void RecordResources(tick_t frame, int qidian, int energy, int rage)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordResources");
-        CheckCapacity(mutations_);
-        mutations_.push_back({ frame, Sequence(frame), MutationKind::RESOURCES, INVALID_SLOT, false, qidian, energy, rage });
+        RecordMutation(frame, MutationKind::RESOURCES, INVALID_SLOT, false, qidian, energy, rage);
     }
 
     void RecordGcd(tick_t frame, Slot group, tick_t ready_at)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordGcd");
-        CheckCapacity(mutations_);
-        mutations_.push_back({ frame, Sequence(frame), MutationKind::GCD, group, false, ready_at });
+        RecordMutation(frame, MutationKind::GCD, group, false, ready_at);
     }
 
     void RecordSkillEnergy(tick_t frame, Slot slot, int energy)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordSkillEnergy");
-        CheckCapacity(mutations_);
-        mutations_.push_back({ frame, Sequence(frame), MutationKind::SKILL_ENERGY, slot, false, energy });
+        RecordMutation(frame, MutationKind::SKILL_ENERGY, slot, false, energy);
     }
 
     void RecordPrepare(tick_t frame, Slot slot, tick_t ready_at, bool active)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordPrepare");
-        CheckCapacity(mutations_);
-        mutations_.push_back({ frame, Sequence(frame), MutationKind::PREPARE, slot, false, ready_at, active });
+        RecordMutation(frame, MutationKind::PREPARE, slot, false, ready_at, active);
     }
 
     void RecordCasting(tick_t frame, Slot slot, tick_t ready_at, bool active)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordCasting");
-        CheckCapacity(mutations_);
-        mutations_.push_back({ frame, Sequence(frame), MutationKind::CASTING, slot, false, ready_at, active });
+        RecordMutation(frame, MutationKind::CASTING, slot, false, ready_at, active);
     }
 
     void RecordTarget(tick_t frame, MutationKind kind, int value)
@@ -148,12 +152,12 @@ public:
         if (kind != MutationKind::TARGET_LIFE && kind != MutationKind::TARGET_DISTANCE && kind != MutationKind::PLAYER_LIFE) {
             throw std::invalid_argument("invalid target mutation");
         }
-        CheckCapacity(mutations_);
-        mutations_.push_back({ frame, Sequence(frame), kind, INVALID_SLOT, true, value });
+        RecordMutation(frame, kind, INVALID_SLOT, true, value);
     }
 
     template <typename Fn>
     value_t Reduce(const State &initial, State &scratch, Fn &&reducer) const
+        requires (Mode == LogMode::FULL)
     {
         if (&initial == &scratch) {
             throw std::invalid_argument("replay scratch must not alias initial state");
@@ -175,13 +179,28 @@ public:
 
     const std::vector<DamageIntent> &Intents() const { return intents_; }
 
-    const std::vector<StateMutation> &Mutations() const { return mutations_; }
+    const std::vector<StateMutation> &Mutations() const requires (Mode == LogMode::FULL) { return mutations_; }
 
     std::size_t Size() const { return intents_.size(); }
 
     std::size_t DamageCapacity() const { return intents_.capacity(); }
 
 private:
+    void RecordMutation(tick_t frame, MutationKind kind, Slot slot, bool target, int a, int b = 0, int c = 0)
+    {
+        if constexpr (Mode == LogMode::FULL) {
+            CheckCapacity(mutations_);
+            mutations_.push_back({ frame, Sequence(frame), kind, slot, target, a, b, c });
+        } else {
+            // The sequence counts both streams. Preserve capacity and frame errors
+            // as well as the sequence numbers exposed on the retained hits.
+            if (next_sequence_ - intents_.size() == mutation_capacity_) {
+                ThrowLogError<std::length_error>("event log capacity exhausted");
+            }
+            Sequence(frame);
+        }
+    }
+
     // Keep exception construction out of the append path so the sequence check
     // can inline between the capacity check and vector::push_back.
     template <class Error>
@@ -256,6 +275,7 @@ public:
 private:
     std::vector<DamageIntent>  intents_;
     std::vector<StateMutation> mutations_;
+    std::size_t                mutation_capacity_;
     std::uint32_t              next_sequence_ = 0;
     tick_t                     last_frame_    = 0;
 };

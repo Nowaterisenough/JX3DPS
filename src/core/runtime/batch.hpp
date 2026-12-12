@@ -52,7 +52,12 @@ struct TotalDamageReducer
     }
 };
 
-template <bool Controlled, bool Measure = false, BatchAssignment Assignment = BatchAssignment::FIXED_RANGES, typename Rules, typename Reducer = TotalDamageReducer>
+// Custom reducers and observers may inspect the complete fight history.
+template <class Rules, class Reducer, LogMode CustomMode = LogMode::FULL>
+inline constexpr LogMode ReducerLog = std::is_same_v<Reducer, TotalDamageReducer> ? SimulationTraits<Rules>::batch_log : CustomMode;
+
+template <bool Controlled, bool Measure = false, BatchAssignment Assignment = BatchAssignment::FIXED_RANGES,
+          LogMode Mode = LogMode::FULL, typename Rules, typename Reducer = TotalDamageReducer>
 BatchStats RunBatchImpl(const MacroProgram &program,
                         const BatchOptions &options,
                         const Rules        &rules,
@@ -97,7 +102,8 @@ BatchStats RunBatchImpl(const MacroProgram &program,
                 }
             }
             const WorkerMeasurement<Measure> measurement(profile, index, stage);
-            Simulation<Rules, false, Measure> simulation(program, rules, options.damage_capacity, options.mutation_capacity);
+            Simulation<Rules, false, Measure, ReducerLog<Rules, Reducer, Mode>> simulation(
+                program, rules, options.damage_capacity, options.mutation_capacity);
             const auto LOCAL_REDUCER = reducer;
             for (std::uint64_t block = index; block < blocks; block = next_block.fetch_add(1, std::memory_order_relaxed))
             {
@@ -161,7 +167,7 @@ BatchStats RunBatchImpl(const MacroProgram &program,
 // Run one primary batch while allowing the caller to reduce each completed
 // fight's event log into additional statistics. The observer receives a
 // reusable output span, so replay paths do not allocate per event or fight.
-template <bool Measure = false, typename Rules, typename Observer, typename Reducer = TotalDamageReducer>
+template <bool Measure = false, LogMode Mode = LogMode::FULL, typename Rules, typename Observer, typename Reducer = TotalDamageReducer>
 std::pair<BatchStats, std::vector<BatchStats>> RunBatchObservedImpl(
     const MacroProgram &program,
     const BatchOptions &options,
@@ -196,7 +202,7 @@ std::pair<BatchStats, std::vector<BatchStats>> RunBatchObservedImpl(
                 return;
             }
             const WorkerMeasurement<Measure> measurement(profile, index, "基准战斗");
-            Simulation<Rules, false, Measure> simulation(program, rules, options.damage_capacity, options.mutation_capacity);
+            Simulation<Rules, false, Measure, Mode> simulation(program, rules, options.damage_capacity, options.mutation_capacity);
             const auto quotient       = options.iterations / worker_count;
             const auto REMAINDER      = options.iterations % worker_count;
             const auto start          = (quotient * index) + std::min<std::uint64_t>(index, REMAINDER);

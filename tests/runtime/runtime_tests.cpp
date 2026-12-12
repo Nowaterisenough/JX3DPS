@@ -478,6 +478,30 @@ void DamageTests()
     Throws<std::out_of_range>([&] { SetBuff(state, log, true, 32705, 0, 0, 1); });
 }
 
+void DamageOnlyLogTests()
+{
+    // A summary log reserves no mutation storage, even for a large requested capacity.
+    allocations = 0;
+    count_allocations = true;
+    BasicDamageIntentLog<false, LogMode::DAMAGE_ONLY> empty(0, 100000);
+    count_allocations = false;
+    CHECK(allocations == 0);
+
+    BasicDamageIntentLog<false, LogMode::DAMAGE_ONLY> log(2, 2);
+    for (int run = 0; run < 2; ++run) {
+        log.Clear();
+        log.RecordGcd(1, 0, 16);
+        log.Record(1, 0, 0, 1, 42, 10, 1);
+        Throws<std::invalid_argument>([&] { log.RecordResources(0, 0, 0, 0); });
+        log.RecordBuff(2, true, 1, 10, 0, 1);
+        Throws<std::invalid_argument>([&] { log.Record(1, 0, 0, 1, 43, 10, 1); });
+        Throws<std::length_error>([&] { log.RecordSkillCooldown(2, 0, 9); });
+        log.Record(2, 0, 0, 1, 43, 10, 1);
+        CHECK(log.Intents()[0].sequence == 1 && log.Intents()[1].sequence == 3);
+        Throws<std::length_error>([&] { log.Record(3, 0, 0, 1, 44, 10, 1); });
+    }
+}
+
 void AllocationTests()
 {
     const auto        MACRO = Compile("/cast [qidian>5&tnobuff:dot] strike\n/cast filler", false);
@@ -799,6 +823,7 @@ int main()
     ObservationTests();
     SchedulerTests();
     DamageTests();
+    DamageOnlyLogTests();
     AllocationTests();
     BoundaryTests();
     SimulationTests();

@@ -266,6 +266,14 @@ Preparation Prepare(const Config &input)
             skill.cast_time = std::max(0, skill.cast_time + timing.cast_time);
         }
     }
+    // Passive gear is already folded into the prepared stats. Raid windows
+    // and activated equipment can still change a hit with no skill modifiers.
+    p->has_gear_or_raid_effects =
+        config.raid_full || p->legendary_strain_per_stack ||
+        p->bracer_hit != INVALID_SLOT || p->ring_crit != INVALID_SLOT || p->ring_overcome != INVALID_SLOT ||
+        p->adaptive_crit != INVALID_SLOT || p->attack_trinket != INVALID_SLOT || p->trinket_hit != INVALID_SLOT ||
+        p->shoe_crit != INVALID_SLOT || p->shoe_overcome != INVALID_SLOT || p->speed_dot != INVALID_SLOT ||
+        p->wrist_proc != INVALID_SLOT || p->shoe_proc != INVALID_SLOT || p->belt_low != INVALID_SLOT || p->water != INVALID_SLOT;
     return p;
 }
 } // namespace JX3DPS::runtime::season50

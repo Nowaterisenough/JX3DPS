@@ -1,6 +1,8 @@
 #pragma once
 
+#include <bit>
 #include <queue>
+#include <type_traits>
 
 #include "src/core/runtime/combat_rolls.hpp"
 #include "src/core/runtime/simulation.hpp"
@@ -49,6 +51,7 @@ class Rules
     std::vector<unsigned>                                                        combo_;
     std::vector<tick_t>                                                          combo_until_;
     std::vector<Stats>                                                           versions_;
+    std::vector<unsigned>                                                        version_slots_;
     std::vector<unsigned>                                                        last_snapshot_;
     Slot                                                                         pending_       = INVALID_SLOT;
     tick_t                                                                       pulse_spacing_ = 0;
@@ -119,19 +122,43 @@ class Rules
         return book().auras[b].target ? s.target_buff_stacks[b] : s.self_buff_stacks[b];
     }
 
-    unsigned Version(const Stats &stats)
+    // Stats is an integer-only value type. Hash words, never padding, and
+    // compare the entire value on a collision. Zero means an empty slot.
+    std::size_t VersionSlot(const Stats &stats) const
     {
-        const auto it = std::ranges::find_if(versions_, [&](const Stats &cached) { return cached == stats; });
-        if (it != versions_.end()) {
-            return static_cast<unsigned>(it - versions_.begin());
+        static_assert(std::has_unique_object_representations_v<Stats>);
+        using Words = std::array<std::uint32_t, sizeof(Stats) / sizeof(std::uint32_t)>;
+        std::uint32_t hash = 2166136261u;
+        for (const auto word : std::bit_cast<Words>(stats)) {
+            hash = (hash ^ word) * 16777619u;
         }
-        versions_.push_back(stats);
-        return static_cast<unsigned>(versions_.size() - 1);
+        const auto mask = version_slots_.size() - 1;
+        auto slot = (hash ^ (hash >> 16)) & mask;
+        while (version_slots_[slot] && versions_[version_slots_[slot] - 1] != stats) {
+            slot = (slot + 1) & mask;
+        }
+        return slot;
     }
 
-    unsigned Snapshot(const State &s, Slot effect, int rank = 1)
+    unsigned Version(const Stats &stats)
     {
-        auto stats = data_->passive[effect];
+        // Rebuild only the index. Snapshot IDs in hits and active DOTs are
+        // insertion offsets in versions_ and must never move during a fight.
+        if (versions_.size() >= version_slots_.size() * 3 / 4) {
+            version_slots_.assign(version_slots_.size() * 2, 0);
+            for (unsigned i = 0; i < versions_.size(); ++i) {
+                version_slots_[VersionSlot(versions_[i])] = i + 1;
+            }
+        }
+        const auto slot = VersionSlot(stats);
+        if (version_slots_[slot]) return version_slots_[slot] - 1;
+        versions_.push_back(stats);
+        version_slots_[slot] = static_cast<unsigned>(versions_.size());
+        return version_slots_[slot] - 1;
+    }
+
+    void ApplyGearAndRaidStats(const State &s, Slot effect, Stats &stats) const
+    {
         if (data_->config.raid_full) {
             const auto now = s.now;
             // Windows are half-open and evaluated at the actual impact or application frame.
@@ -174,6 +201,17 @@ class Rules
         if (data_->water != INVALID_SLOT) {
             stats.attack_flat += 22 * Stacks(s, data_->water);
         }
+    }
+
+    unsigned Snapshot(const State &s, Slot effect, int rank = 1)
+    {
+        auto &last = last_snapshot_[effect];
+        if (!data_->has_gear_or_raid_effects && data_->modifiers[effect].empty()) {
+            if (last >= versions_.size()) last = Version(data_->passive[effect]);
+            return last;
+        }
+        auto stats = data_->passive[effect];
+        if (data_->has_gear_or_raid_effects) ApplyGearAndRaidStats(s, effect, stats);
         for (const auto &m : data_->modifiers[effect]) {
             if (m.max_distance && s.target_distance > m.max_distance) continue;
             if (m.resource != INVALID_SLOT) {
@@ -189,7 +227,6 @@ class Rules
                 stats.channel_override = static_cast<int>(channel * m.channel_scale);
             }
         }
-        auto &last = last_snapshot_[effect];
         if (last < versions_.size() && versions_[last] == stats) return last;
         last = Version(stats);
         return last;
@@ -308,7 +345,7 @@ class Rules
                        static_cast<std::uint16_t>(multiplier),
                        snapshot,
                        live);
-        if (hit.triggers_equipment) {
+        if (data_->has_gear_or_raid_effects && hit.triggers_equipment) {
             TriggerEquipment(e, periodic, last_critical_, versions_[live].overcome);
         }
         if (!data_->post_damage[effect].empty()) {
@@ -962,6 +999,7 @@ public:
         }
         cast_          = e.Timers().Create({ TimerKind::SKILL_CASTING }, 15);
         delayed_timer_ = e.Timers().Create({ TimerKind::FIELD }, 12);
+        version_slots_.resize(data_->config.raid_full ? 512 : 128);
         last_snapshot_.resize(b.skills.size());
         combo_.resize(b.skills.size());
         combo_until_.resize(b.skills.size());
@@ -1003,6 +1041,7 @@ public:
         pulses_left_   = 0;
         last_critical_ = false;
         versions_.clear();
+        std::ranges::fill(version_slots_, 0u);
         std::ranges::fill(last_snapshot_, std::numeric_limits<unsigned>::max());
         wrist_ready_ = shoe_ready_ = belt_ready_ = 0;
         bracer_ready_ = adaptive_ready_ = trinket_ready_ = 0;
@@ -1376,3 +1415,49 @@ struct Module
     static auto Prepare(const Config &c) { return season50::Prepare(c); }
 };
 } // namespace JX3DPS::runtime::season50
+
+namespace JX3DPS::runtime {
+template <>
+struct SimulationTraits<season50::Rules>
+{
+    static constexpr LogMode batch_log = LogMode::DAMAGE_ONLY;
+
+    // Build the four ordered lists once per worker. CanAttempt still checks
+    // dynamic cooldowns and exceptions for every remaining command.
+    class MacroScan
+    {
+        static constexpr unsigned PrimaryGcd = 1, Busy = 2;
+        std::array<std::vector<Pc>, 4> lines_;
+
+    public:
+        void Prepare(const MacroProgram &program, const season50::Rules &rules)
+        {
+            const auto &data = rules.Data();
+            for (Pc i = 0; i < program.lines.size(); ++i) {
+                const auto &line = program.lines[i];
+                const auto  slot = line.action_slot;
+                const auto &action = *data.actions[slot];
+                unsigned blocked = 0;
+                // An unconsumed sequential command must stop the pass even
+                // when it cannot cast. Force commands may interrupt a channel.
+                if (!IsSequential(line.command)) {
+                    if (!data.enabled_actions[slot]) continue;
+                    if (data.skills[slot].gcd && action.gcd_group == 0 && action.alternate_gcd_aura == INVALID_SLOT) {
+                        blocked |= PrimaryGcd;
+                    }
+                    if (!action.cast_while_channeling && !IsForceCast(line.command)) blocked |= Busy;
+                }
+                for (unsigned mode = 0; mode < lines_.size(); ++mode) {
+                    if (!(mode & blocked)) lines_[mode].push_back(i);
+                }
+            }
+        }
+
+        const std::vector<Pc> &Lines(const State &state) const
+        {
+            const bool busy = state.preparing_skill != INVALID_SLOT || state.casting_skill != INVALID_SLOT;
+            return lines_[(state.gcd_ready_at[0] > state.now ? PrimaryGcd : 0) | (busy ? Busy : 0)];
+        }
+    };
+};
+} // namespace JX3DPS::runtime

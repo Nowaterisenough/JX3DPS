@@ -457,6 +457,7 @@ struct Prepared
     int                                crit_basis_points;
     double                             haste;
     int                                stance_haste = 0;
+    bool                               has_gear_or_raid_effects = false;
     int                                legendary_strain_per_stack = 0;
     Slot bracer_hit = INVALID_SLOT, ring_crit = INVALID_SLOT, ring_overcome = INVALID_SLOT;
     Slot adaptive_crit = INVALID_SLOT, adaptive_overcome = INVALID_SLOT, attack_trinket = INVALID_SLOT;

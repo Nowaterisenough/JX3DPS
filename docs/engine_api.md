@@ -54,4 +54,4 @@ Release 正文先列出相对上一个已发布正式版本的 CHANGELOG。它�
 
 `performance.json` 中每个构建保存本次测量的 `session`、工具链、CPU 和逐轮数据。存在同机复测时，`previous` 包含上一正式版的标签、提交、同一个 `session` 和复测样本。相同 CPU 型号或 runner 标签不能替代同一次测量。若本版六种构建缺失、采样不完整或伤害校验不一致，发布仍会失败。
 
-50 级配置支持 `{"raid_full":true}` 开启本心法「开荒拉满」；`schools[].raidPermanents` 给出该心法的默认阵眼和消耗品，`config.permanents` 中手选的同类选项优先。逐云寒蕊默认使用该心法预设装分，可用非负整数 `config.gear_score` 覆盖。属性收益沿用原有 `batch` 和 `increments` 接口。[副本时间轴与重算结果](season50_pve_attribute_audit.md#副本开荒拉满)
+50 级配置支持 `{"raid_full":true}` 开启本心法「开荒拉满」；`schools[].raidPermanents` 给出该心法的默认阵眼和消耗品，`config.permanents` 中手选的同类选项优先。逐云寒蕊默认使用该心法预设装分，可用非负整数 `config.gear_score` 覆盖。属性收益沿用原有 `batch` 和 `increments` 接口。50 级不再使用装备破招。为兼容旧客户端，八项顺序及正整数校验保持不变，基准完成后 `gains[5]` 返回基准统计，不参与排名。[副本时间轴与重算结果](season50_pve_attribute_audit.md#副本开荒拉满)

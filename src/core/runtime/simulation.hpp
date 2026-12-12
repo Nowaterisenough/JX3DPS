@@ -375,6 +375,7 @@ private:
                 if constexpr (requires { rules_.CanAttempt(state_, line); }) {
                     return rules_.CanAttempt(state_, line);
                 } else {
+                    (void)this;
                     return true;
                 }
             };

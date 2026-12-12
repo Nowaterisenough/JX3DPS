@@ -197,7 +197,8 @@ AttributeGainBatch RunAttributeGainsControlled(
     const Config                  &config,
     Reducer                        reducer    = {},
     const AttributeGainIncrements &increments = DefaultGainIncrements,
-    BatchProfile                  *profile    = nullptr)
+    BatchProfile                  *profile    = nullptr,
+    bool primary_is_total_damage = std::is_same_v<Reducer, detail::TotalDamageReducer>)
 {
     for (const auto increment : increments) {
         if (increment <= 0) {
@@ -206,10 +207,25 @@ AttributeGainBatch RunAttributeGainsControlled(
     }
     control.completed.store(0, std::memory_order_relaxed);
     const auto                 RULES = LoadSpecialization(config);
-    std::vector<int> replay_indexes, rerun_indexes;
-    for (int i = 0; i < static_cast<int>(AttributeGains.size()); ++i) {
-        (RerunsRotation(config, AttributeGains[i]) ? rerun_indexes : replay_indexes).push_back(i);
+    std::array<int, AttributeGains.size()> replay{}, rerun{};
+    std::size_t replay_count = 0, rerun_count = 0;
+    std::optional<int> unchanged;
+    for (int i = 0; std::cmp_less(i, AttributeGains.size()); ++i) {
+        const auto gain = AttributeGains[i];
+        if constexpr (requires { Config::RuntimeModule::uses_surplus; }) {
+            if (primary_is_total_damage && !Config::RuntimeModule::uses_surplus && gain.kind == AttributeGainKind::SURPLUS) {
+                // Preserve validation and the legacy wire position, without replaying an
+                // identical damage calculation. A custom reducer can report another metric.
+                (void)PrepareConfiguration(ApplyAttributeGain(config, i, increments[i]));
+                unchanged = i;
+                continue;
+            }
+        }
+        if (RerunsRotation(config, gain)) rerun[rerun_count++] = i;
+        else replay[replay_count++] = i;
     }
+    const auto replay_indexes = std::span(replay).first(replay_count);
+    const auto rerun_indexes = std::span(rerun).first(rerun_count);
     DamageGainObserver<Config> observer(config, replay_indexes, increments);
     const auto                 observed_count = observer.Count();
     constexpr auto             LOG = detail::ReducerLog<typename Config::RuntimeModule::Rules, Reducer, Mode>;
@@ -219,6 +235,7 @@ AttributeGainBatch RunAttributeGainsControlled(
     if (result.primary.count != options.iterations) {
         return result;
     }
+    if (unchanged) result.gains[*unchanged] = result.primary;
     for (std::size_t i = 0; i < replay_indexes.size(); ++i) {
         result.gains[replay_indexes[i]] = combined.second[i];
     }

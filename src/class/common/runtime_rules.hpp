@@ -23,7 +23,7 @@ class Rules
         int      newest     = -1;
         tick_t   last_pulse = 0;
         double   placed_at = 0.; // Target position along the encounter's distance axis at application.
-        std::vector<tick_t> pending_pulses;
+        std::vector<tick_t> pending_pulses{};
     };
 
     Preparation             data_;
@@ -51,6 +51,7 @@ class Rules
     std::vector<unsigned>                                                        combo_;
     std::vector<tick_t>                                                          combo_until_;
     std::vector<Stats>                                                           versions_;
+    std::vector<DamageFactors>                                                   factors_;
     std::vector<unsigned>                                                        version_slots_;
     std::vector<unsigned>                                                        last_snapshot_;
     Slot                                                                         pending_       = INVALID_SLOT;
@@ -128,10 +129,21 @@ class Rules
     {
         static_assert(std::has_unique_object_representations_v<Stats>);
         using Words = std::array<std::uint32_t, sizeof(Stats) / sizeof(std::uint32_t)>;
-        std::uint32_t hash = 2166136261u;
-        for (const auto word : std::bit_cast<Words>(stats)) {
-            hash = (hash ^ word) * 16777619u;
-        }
+        // Independent products allow vectorization, unlike a serial rolling hash.
+        static constexpr auto weights = [] consteval {
+            Words result{};
+            std::uint32_t seed = 0x9e3779b9u;
+            for (auto &weight : result) {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                weight = seed | 1u;
+            }
+            return result;
+        }();
+        const auto words = std::bit_cast<Words>(stats);
+        std::uint32_t hash = 0;
+        for (std::size_t i = 0; i < words.size(); ++i) hash += words[i] * weights[i];
         const auto mask = version_slots_.size() - 1;
         auto slot = (hash ^ (hash >> 16)) & mask;
         while (version_slots_[slot] && versions_[version_slots_[slot] - 1] != stats) {
@@ -153,6 +165,7 @@ class Rules
         const auto slot = VersionSlot(stats);
         if (version_slots_[slot]) return version_slots_[slot] - 1;
         versions_.push_back(stats);
+        factors_.push_back(PrepareDamageFactors(data_->config, stats));
         version_slots_[slot] = static_cast<unsigned>(versions_.size());
         return version_slots_[slot] - 1;
     }
@@ -630,8 +643,7 @@ class Rules
                 }
                 case Op::PulseHit:
                 {
-                    const auto &a    = *data_->actions[action];
-                    const int   rank = completed_pulses_ + 1;
+                    const int rank = completed_pulses_ + 1;
                     Strike(e, slot, rank);
                     break;
                 }
@@ -973,7 +985,7 @@ public:
 
     value_t Reduce(const DamageIntent &h) const
     {
-        return Damage(data_->config, h, versions_[h.snapshot_version], versions_[h.live_version]);
+        return Damage(data_->config, DamageGrouping::MakeKey(h), factors_[h.snapshot_version], factors_[h.live_version]);
     }
 
     template <class E>
@@ -1000,6 +1012,8 @@ public:
         cast_          = e.Timers().Create({ TimerKind::SKILL_CASTING }, 15);
         delayed_timer_ = e.Timers().Create({ TimerKind::FIELD }, 12);
         version_slots_.resize(data_->config.raid_full ? 512 : 128);
+        versions_.reserve(version_slots_.size() / 2);
+        factors_.reserve(version_slots_.size() / 2);
         last_snapshot_.resize(b.skills.size());
         combo_.resize(b.skills.size());
         combo_until_.resize(b.skills.size());
@@ -1041,6 +1055,7 @@ public:
         pulses_left_   = 0;
         last_critical_ = false;
         versions_.clear();
+        factors_.clear();
         std::ranges::fill(version_slots_, 0u);
         std::ranges::fill(last_snapshot_, std::numeric_limits<unsigned>::max());
         wrist_ready_ = shoe_ready_ = belt_ready_ = 0;
@@ -1390,27 +1405,39 @@ public:
 
 class DamageReducer
 {
-    Preparation               data_;
-    const std::vector<Stats> *versions_ = nullptr;
+    Preparation                data_;
+    std::vector<DamageFactors> factors_;
 
 public:
     explicit DamageReducer(Preparation data) : data_(std::move(data)) { }
 
-    void Setup(std::size_t) { }
-
-    void Bind(const Rules &rules) { versions_ = &rules.Versions(); }
-
-    value_t Reduce(const DamageIntent &h) const
+    void Setup(std::size_t capacity)
     {
-        return Damage(data_->config, h, versions_->at(h.snapshot_version), versions_->at(h.live_version));
+        factors_.reserve(std::min<std::size_t>(capacity, data_->config.raid_full ? 256 : 64));
     }
+
+    void Bind(const Rules &rules)
+    {
+        // A gain changes the config, never the version IDs. Reuse storage across fights.
+        factors_.clear();
+        for (const auto &stats : rules.Versions()) factors_.push_back(PrepareDamageFactors(data_->config, stats));
+    }
+
+    value_t Reduce(const DamageGrouping::Key &hit) const
+    {
+        return Damage(data_->config, hit, factors_.at(hit.snapshot_version), factors_.at(hit.live_version));
+    }
+
+    value_t Reduce(const DamageIntent &hit) const { return Reduce(DamageGrouping::MakeKey(hit)); }
 };
 
 struct Module
 {
     using Rules                         = season50::Rules;
     using DamageReducer                 = season50::DamageReducer;
+    using DamageGrouping                = season50::DamageGrouping;
     static constexpr bool replay_strain = true;
+    static constexpr bool uses_surplus  = false;
 
     static auto Prepare(const Config &c) { return season50::Prepare(c); }
 };
@@ -1422,12 +1449,29 @@ struct SimulationTraits<season50::Rules>
 {
     static constexpr LogMode batch_log = LogMode::DAMAGE_ONLY;
 
-    // Build four ordered lists per section and worker. CanAttempt still checks
-    // dynamic cooldowns and exceptions for every remaining command.
+    // Four ordered lists cover primary GCD and channel state. Keep the remaining
+    // cooldown and aura checks beside the instruction to avoid traversing skill metadata.
     class MacroScan
     {
         static constexpr unsigned PrimaryGcd = 1, Busy = 2;
-        using Lists = std::array<std::vector<Pc>, 4>;
+        struct Candidate
+        {
+            Pc   instruction;
+            Slot cooldown  = INVALID_SLOT;
+            Slot group     = INVALID_SLOT;
+            Slot required  = INVALID_SLOT;
+            Slot forbidden = INVALID_SLOT;
+
+            bool Eligible(const State &state) const
+            {
+                return (cooldown == INVALID_SLOT || state.skill_ready_at[cooldown] <= state.now) &&
+                       (group == INVALID_SLOT || state.gcd_ready_at[group] <= state.now) &&
+                       (required == INVALID_SLOT || state.self_buff_stacks[required]) &&
+                       (forbidden == INVALID_SLOT || !state.self_buff_stacks[forbidden]);
+            }
+        };
+        static_assert(sizeof(Candidate) == 12);
+        using Lists = std::array<std::vector<Candidate>, 4>;
         std::vector<Lists> sections_;
 
     public:
@@ -1439,6 +1483,7 @@ struct SimulationTraits<season50::Rules>
                 auto &lists = sections_[section];
                 for (Pc i = program.First(section); i < program.Past(section); ++i) {
                     const auto &line = program.lines[i];
+                    Candidate candidate{ i };
                     unsigned blocked = 0;
                     // Switches have no skill slot. Sequential commands must still
                     // stop the pass when the corresponding skill is unavailable.
@@ -1446,19 +1491,31 @@ struct SimulationTraits<season50::Rules>
                         const auto slot = line.action_slot;
                         if (!data.enabled_actions[slot]) continue;
                         const auto &action = *data.actions[slot];
-                        if (data.skills[slot].gcd && action.gcd_group == 0 && action.alternate_gcd_aura == INVALID_SLOT) {
-                            blocked |= PrimaryGcd;
+                        // Reject only definite failures. Cast still checks stack thresholds,
+                        // target auras, execute exceptions and conditional cooldown bypasses.
+                        const auto selfAura = [&](Slot aura) {
+                            return aura != INVALID_SLOT && !data.config.book->auras[aura].target;
+                        };
+                        if (action.required_layers > 0 && action.execute_below < 0 && selfAura(action.required))
+                            candidate.required = action.required;
+                        if (selfAura(action.forbidden)) candidate.forbidden = action.forbidden;
+                        if (action.bypass_cooldown_aura == INVALID_SLOT) candidate.cooldown = slot;
+                        if (data.skills[slot].gcd && action.alternate_gcd_aura == INVALID_SLOT) {
+                            if (action.gcd_group == 0) blocked |= PrimaryGcd;
+                            else candidate.group = action.gcd_group;
                         }
+                        if (action.check_gcd_group == 0) blocked |= PrimaryGcd;
+                        else if (candidate.group == INVALID_SLOT) candidate.group = action.check_gcd_group;
                         if (!action.cast_while_channeling && !IsForceCast(line.command)) blocked |= Busy;
                     }
                     for (unsigned mode = 0; mode < lists.size(); ++mode) {
-                        if (!(mode & blocked)) lists[mode].push_back(i);
+                        if (!(mode & blocked)) lists[mode].push_back(candidate);
                     }
                 }
             }
         }
 
-        const std::vector<Pc> &Lines(const State &state, Pc section) const
+        const auto &Lines(const State &state, Pc section) const
         {
             const bool busy = state.preparing_skill != INVALID_SLOT || state.casting_skill != INVALID_SLOT;
             return sections_[section][(state.gcd_ready_at[0] > state.now ? PrimaryGcd : 0) | (busy ? Busy : 0)];

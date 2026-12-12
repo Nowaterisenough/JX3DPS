@@ -218,6 +218,13 @@ void CheckSummaryParity()
             CHECK(summary.Log().Intents() == debug.Log().Intents());
             CHECK(summary.GetRules().Versions() == debug.GetRules().Versions());
             CHECK(summary.TotalDamage() == debug.TotalDamage());
+            // A reused worker must pair the impact's current mitigation with the original DOT snapshot.
+            const auto &rules = summary.GetRules();
+            const auto &config = rules.Data().config;
+            for (const auto &hit : summary.Log().Intents()) {
+                CHECK(rules.Reduce(hit) == s50::Damage(config, hit, rules.Versions().at(hit.snapshot_version),
+                                                       rules.Versions().at(hit.live_version)));
+            }
 
             // A repeated value must still resolve to its original ID after
             // collisions, index growth, and reuse of a worker for another fight.
@@ -238,6 +245,9 @@ void CheckSummaryParity()
     compare(engine::Scenario("tx"), "/scast 紫气东来\n/scast 八荒归元\n/scast 紫气东来\n/cast 三柴剑法");
     compare(engine::Scenario("mw"), "/scast 使用橙武\n/cast 商");
     compare(engine::Scenario("mw"), "/sfcast 宫\n/fcast [last_skill:宫] 羽\n/cast 商");
+    compare(engine::Scenario("tx"), "macro 起手\n/use 风·灭虚\n/scast 三环套月\n/switch 常规\n"
+                                   "macro 常规\n/switch [气点>5] 爆发\n/cast 三环套月\n"
+                                   "macro 爆发\n/switch [气点<6] 常规\n/cast 无我无剑");
 }
 
 void CheckRaidBatchReference()

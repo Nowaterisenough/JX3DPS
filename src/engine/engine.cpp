@@ -354,7 +354,8 @@ Json nativeBatch(jx3dps_engine &engine, const Json &j, const C &cfg, rt::SkillCa
                 cfg,
                 reducer,
                 j.at("increments").get<rt::AttributeGainIncrements>(),
-                profile);
+                profile,
+                /*primary_is_total_damage=*/true);
             result["stats"] = statsJson(GAINS.primary);
             result["gains"] = Json::array();
             for (const auto &g : GAINS.gains) {

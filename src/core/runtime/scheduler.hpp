@@ -182,7 +182,7 @@ private:
 
     bool Before(Entry a, Entry b) const
     {
-        if (a.key != b.key) {
+        if (a.key != b.key) [[likely]] {
             return a.key < b.key;
         }
         return timers_[a.id].order < timers_[b.id].order;
@@ -214,8 +214,8 @@ private:
         const PhaseScope<Measure> FRAME("DeadlineQueue::SiftDown");
         while (pos < pending_ / 2) {
             auto child = (pos * 2) + 1;
-            if (child + 1 < pending_ && Before(heap_[child + 1], heap_[child])) {
-                ++child;
+            if (child + 1 < pending_) [[likely]] {
+                child += Before(heap_[child + 1], heap_[child]);
             }
             const auto CHILD_ENTRY = heap_[child];
             if (!Before(CHILD_ENTRY, entry)) {

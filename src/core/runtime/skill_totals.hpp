@@ -18,15 +18,10 @@ struct SkillTotals
         }
         damage += value;
         ++count;
-        if (outcome == RollResult::HIT) {
-            ++hit;
-        } else if (outcome == RollResult::DOUBLE) {
-            ++critical;
-        } else if (outcome == RollResult::INSIGHT) {
-            ++insight;
-        } else {
-            ++miss;
-        }
+        hit      += outcome == RollResult::HIT;
+        critical += outcome == RollResult::DOUBLE;
+        insight  += outcome == RollResult::INSIGHT;
+        miss     += outcome != RollResult::HIT && outcome != RollResult::DOUBLE && outcome != RollResult::INSIGHT;
     }
 
     void Merge(const SkillTotals &other)

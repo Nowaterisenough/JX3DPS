@@ -748,7 +748,18 @@ public:
         requires (!Debug)
     {
         const PhaseScope<Measure> FRAME("MacroExecutor::EvaluateFast");
-        for (const Pc LINE_INDEX : lines) {
+        for (const auto &entry : lines) {
+            // Only an opted-in ruleset supplies candidates. Plain indices retain
+            // the original hooks and availability checks for replay adapters.
+            constexpr bool planned = requires { entry.Eligible(state); };
+            Pc LINE_INDEX;
+            if constexpr (planned) {
+                const PhaseScope<Measure> CHECK(FightPhase::AVAILABILITY, "Rules::CanAttempt");
+                if (!entry.Eligible(state)) continue;
+                LINE_INDEX = entry.instruction;
+            } else {
+                LINE_INDEX = entry;
+            }
             if (consumed_[LINE_INDEX]) {
                 continue;
             }
@@ -756,7 +767,7 @@ public:
             const bool switching = line.command == Command::SWITCH;
             if (!switching) {
                 before_line(line);
-                if (!available(line)) {
+                if ((!planned || IsSequential(line.command)) && !available(line)) {
                     if (IsSequential(line.command)) return false;
                     continue;
                 }

@@ -357,19 +357,63 @@ void CompareGains(const Config &config, std::string_view source, CompileOptions 
     Throws<std::invalid_argument>([&] { const DamageGainObserver<Config> INVALID(config, RotationGainIndexes<Config>); });
 }
 
+void Season50StatisticsKeys()
+{
+    auto statistics = MakeDamageStatistics<season50::Module>();
+    statistics.Reserve(16);
+    DamageIntent hit;
+    hit.skill = 3;
+    hit.level = hit.sub = 1;
+    statistics.Record(hit);
+    auto same = hit;
+    same.frame = 52;
+    same.sequence = 300;
+    same.random_key = 109;
+    same.target = 2;
+    same.effect = 9;
+    same.snapshot = 6;
+    same.coefficient = 1.;
+    statistics.Record(same);
+    CHECK(statistics.Entries().size() == 1 && statistics.Entries()[0].count == 2);
+    const auto distinct = [&](auto change) {
+        auto other = hit;
+        change(other);
+        statistics.Record(other);
+    };
+    distinct([](auto &h) { ++h.base; });
+    distinct([](auto &h) { ++h.snapshot_version; });
+    distinct([](auto &h) { ++h.live_version; });
+    distinct([](auto &h) { ++h.skill; });
+    distinct([](auto &h) { ++h.level; });
+    distinct([](auto &h) { ++h.sub; });
+    distinct([](auto &h) { h.outcome = RollResult::DOUBLE; });
+    CHECK(statistics.Entries().size() == 8);
+}
+
 void GameModules()
 {
-    constexpr auto ROTATION = "/cast [nobuff:ziqi&qidian<6] ziqi\n/cast [qidian>=8] wuwu\n/cast bahuang\n"
-                              "/cast sanhuan\n/cast sanchai\n/cast [qidian>=1] wuwu";
-    for (auto code : {"tx", "mw"}) {
+    for (auto code : {"tx", "mw", "lhj"}) {
         auto cfg = JX3DPS::engine::Scenario(code);
+        cfg.raid_full = std::string_view(code) == "lhj";
         CompareGains(cfg, cfg.book->default_macro, CatalogMacroOptions(cfg.book->Catalog(), false));
     }
+    // An observer returning another metric must not change the legacy surplus result.
+    auto cfg = JX3DPS::engine::Scenario("tx");
+    auto [macro, errors] = MacroCompiler::Compile(cfg.book->default_macro, CatalogMacroOptions(cfg.book->Catalog(), false));
+    CHECK(errors.empty());
+    const BatchOptions options{ 3, 42, 480, 1 };
+    BatchControl control;
+    const auto actual = RunAttributeGainsControlled(macro.program, options, control, cfg,
+                                                   [](auto &, unsigned) { return value_t{1}; });
+    CHECK(actual.primary.mean_damage == 1);
+    CHECK(actual.gains[5]);
+    SameStats(*actual.gains[5], RunBatch(macro.program, options, LoadSpecialization(cfg)));
 }
 
 int main()
 {
     StatisticsKeys();
+    Season50StatisticsKeys();
     ExecutionAndCancellation();
     GameModules();
     std::cout << "attribute gain tests passed: module-specific simulation stages, statistics reduction, game-module "

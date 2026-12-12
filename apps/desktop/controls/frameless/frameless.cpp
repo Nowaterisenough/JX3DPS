@@ -1,13 +1,20 @@
 #include "frameless.h"
 
+#include <QGuiApplication>
 #include <QLabel>
-#include <QLayout>
 #include <QPushButton>
+#include <QTimer>
+#include <QVBoxLayout>
 
 #if __has_include(<QWKWidgets/widgetwindowagent.h>)
+#    include <QWKCore/qwkconfig.h>
 #    include <QWKWidgets/widgetwindowagent.h>
+#    if defined(Q_OS_MACOS) && !QWINDOWKIT_CONFIG(FORCE_QT_WINDOW_CONTEXT)
+#        define JX3DPS_QWK_COCOA
+#    endif
 #endif
 
+#include "../theme/workbench_theme.h"
 #include "title_bar.h"
 #include "title_bar_button.h"
 
@@ -22,14 +29,37 @@ QWidget *Frameless::ContentWidget()
     return _centralWidget;
 }
 
+#if __has_include(<QWKWidgets/widgetwindowagent.h>)
+void Frameless::InstallWindowAgent()
+{
+#ifdef JX3DPS_QWK_COCOA
+    // The Cocoa backend needs an NSView, which Qt's offscreen plugin does not provide.
+    if (QGuiApplication::platformName() != QStringLiteral("cocoa")) {
+        return;
+    }
+#endif
+    auto *agent = new QWK::WidgetWindowAgent(this);
+    if (!agent->setup(this)) {
+        delete agent;
+        return;
+    }
+    _windowAgent = agent;
+#ifdef JX3DPS_QWK_COCOA
+    // QWK draws into the title area. Do not let Qt reserve it a second time.
+    setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
+#endif
+}
+
 void Frameless::AddIgnoreWidget(QWidget *widget)
 {
-    _windowAgent->setHitTestVisible(widget);
+    if (_windowAgent) {
+        _windowAgent->setHitTestVisible(widget);
+    }
 }
 
 void Frameless::SetupTitleBar(TitleBarSetupFunction setup_func)
 {
-    if (!setup_func) {
+    if (!_windowAgent || !setup_func) {
         return;
     }
 
@@ -58,35 +88,49 @@ void Frameless::SetupTitleBar(TitleBarSetupFunction setup_func)
     }
 }
 
-void Frameless::SetupDefaultTitleBar()
+void Frameless::SetupDefaultTitleBar(WindowHeader *header)
 {
-    SetupTitleBar([](Frameless *frameless, QWK::WidgetWindowAgent *agent) -> QWidget * {
-        constexpr int BUTTON_WIDTH = 46;
-        constexpr int HEIGHT       = 30;
-
+    if (!_windowAgent) {
+        return;
+    }
+    const auto actions = header->findChildren<QAbstractButton *>();
+    SetupTitleBar([header](Frameless *frameless, QWK::WidgetWindowAgent *) -> QWidget * {
         auto *window_bar = new TitleBar(frameless);
         window_bar->SetHostWidget(frameless);
-        window_bar->setFixedHeight(HEIGHT);
+        window_bar->setFixedHeight(header->height());
         window_bar->setObjectName(QStringLiteral("windowTitleBar"));
-        window_bar->setStyleSheet(QStringLiteral(
-            "QFrame#windowTitleBar { background: #1a1a1e; border: 0; } QLabel { color: #ededf1; font-size: 12px; }"));
+        header->setParent(window_bar);
+        window_bar->AddWidget(TitleBar::CUSTOM, header, 1, {});
 
-        auto *icon = new QLabel(window_bar);
-        icon->setFixedHeight(HEIGHT);
-        icon->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Expanding);
+#ifdef JX3DPS_QWK_COCOA
+        auto *buttons = new QWidget(header);
+        buttons->setFixedSize(80, header->height() - 1);
+        window_bar->AddWidget(TitleBar::SYSTEM_BUTTONS, buttons, header->left);
+        header->left->addSpacing(5);
+#else
+        header->left->addSpacing(18);
+#endif
 
-        auto *title = new QLabel(window_bar);
-        title->setFixedHeight(HEIGHT);
-        title->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Expanding);
+        auto *icon = new QLabel(header);
+        icon->setPixmap(frameless->windowIcon().pixmap(16, 16));
+        window_bar->AddWidget(TitleBar::ICON, icon, header->left);
+        header->left->addSpacing(8);
+        auto *title = new QLabel(frameless->windowTitle(), header);
+        title->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(desktop::theme::Text));
+        window_bar->AddWidget(TitleBar::TITLE, title, header->left);
+        header->left->addStretch();
 
-        auto *minimize_button = new TitleBarButton(TitleBarButton::ButtonType::MINIMIZE, window_bar);
-        minimize_button->setFixedSize(BUTTON_WIDTH, HEIGHT);
-        minimize_button->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Expanding);
+#ifndef JX3DPS_QWK_COCOA
+        const auto addButton = [header, window_bar](TitleBar::WidgetType id, TitleBarButton::ButtonType type) {
+            auto *button = new TitleBarButton(type, header);
+            button->setFixedSize(46, header->height() - 1);
+            window_bar->AddWidget(id, button, header->right);
+            return button;
+        };
+        auto *minimize_button = addButton(TitleBar::MIN_BUTTON, TitleBarButton::ButtonType::MINIMIZE);
         QObject::connect(minimize_button, &QPushButton::clicked, frameless, &Frameless::showMinimized);
 
-        auto *maximize_button = new TitleBarButton(TitleBarButton::ButtonType::MAXIMIZE, window_bar);
-        maximize_button->setFixedSize(BUTTON_WIDTH, HEIGHT);
-        maximize_button->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Expanding);
+        auto *maximize_button = addButton(TitleBar::MAX_BUTTON, TitleBarButton::ButtonType::MAXIMIZE);
         QObject::connect(maximize_button, &QPushButton::clicked, frameless, [frameless] {
             if (frameless->isMaximized()) {
                 frameless->showNormal();
@@ -95,51 +139,39 @@ void Frameless::SetupDefaultTitleBar()
             }
         });
 
-        auto *close_button = new TitleBarButton(TitleBarButton::ButtonType::CLOSE, window_bar);
-        close_button->setFixedSize(BUTTON_WIDTH, HEIGHT);
-        close_button->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Expanding);
+        auto *close_button = addButton(TitleBar::CLOSE_BUTTON, TitleBarButton::ButtonType::CLOSE);
         QObject::connect(close_button, &QPushButton::clicked, frameless, &Frameless::close);
-
-        auto *spacer = new QWidget(window_bar);
-        spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-
-        window_bar->AddWidget(TitleBar::WidgetType::ICON, icon, 0, Qt::AlignCenter);
-        window_bar->AddWidget(TitleBar::WidgetType::TITLE, title, 0, Qt::AlignCenter);
-        window_bar->AddWidget(TitleBar::WidgetType::CUSTOM, spacer, 1, Qt::AlignCenter);
-        window_bar->AddWidget(TitleBar::WidgetType::MIN_BUTTON, minimize_button, 0, Qt::AlignCenter);
-        window_bar->AddWidget(TitleBar::WidgetType::MAX_BUTTON, maximize_button, 0, Qt::AlignCenter);
-        window_bar->AddWidget(TitleBar::WidgetType::CLOSE_BUTTON, close_button, 0, Qt::AlignCenter);
-
-        window_bar->UpdateLayout({
-            TitleBar::WidgetType::SPACER_ITEM,
-            TitleBar::WidgetType::ICON,
-            TitleBar::WidgetType::SPACER_ITEM,
-            TitleBar::WidgetType::SPACER_ITEM,
-            TitleBar::WidgetType::TITLE,
-            TitleBar::WidgetType::CUSTOM,
-            TitleBar::WidgetType::SPACER_ITEM,
-            TitleBar::WidgetType::MIN_BUTTON,
-            TitleBar::WidgetType::MAX_BUTTON,
-            TitleBar::WidgetType::CLOSE_BUTTON,
-        });
-
-        // 设置系统按钮
-#if __has_include(<QWKWidgets/widgetwindowagent.h>)
-        agent->setSystemButton(QWK::WidgetWindowAgent::SystemButton::WindowIcon, icon);
-        agent->setSystemButton(QWK::WidgetWindowAgent::SystemButton::Minimize, minimize_button);
-        agent->setSystemButton(QWK::WidgetWindowAgent::SystemButton::Maximize, maximize_button);
-        agent->setSystemButton(QWK::WidgetWindowAgent::SystemButton::Close, close_button);
 #endif
 
         return window_bar;
     });
-}
 
-void Frameless::InstallWindowAgent()
-{
-    _windowAgent = new QWK::WidgetWindowAgent(this);
-    _windowAgent->setup(this);
+    // setTitleBar clears QWK's previous system button bindings.
+    const auto *bar = qobject_cast<TitleBar *>(_titleBar);
+    if (!bar) {
+        return;
+    }
+    // Only the buttons handle clicks. Empty space between them stays draggable.
+    for (auto *action : actions) {
+        AddIgnoreWidget(action);
+    }
+#ifdef JX3DPS_QWK_COCOA
+    _windowAgent->setSystemButtonArea(bar->Widget(TitleBar::SYSTEM_BUTTONS));
+#else
+    using Button = QWK::WidgetWindowAgent::SystemButton;
+    _windowAgent->setSystemButton(Button::WindowIcon, bar->Widget(TitleBar::ICON));
+    _windowAgent->setSystemButton(Button::Minimize, bar->Widget(TitleBar::MIN_BUTTON));
+    _windowAgent->setSystemButton(Button::Maximize, bar->Widget(TitleBar::MAX_BUTTON));
+    _windowAgent->setSystemButton(Button::Close, bar->Widget(TitleBar::CLOSE_BUTTON));
+#endif
 }
+#else
+// Without the optional QWindowKit submodule, keep the native QWidget frame.
+void Frameless::InstallWindowAgent() { }
+void Frameless::AddIgnoreWidget(QWidget *) { }
+void Frameless::SetupTitleBar(TitleBarSetupFunction) { }
+void Frameless::SetupDefaultTitleBar(WindowHeader *) { }
+#endif
 
 void Frameless::SetupUI()
 {
@@ -150,7 +182,18 @@ void Frameless::SetupUI()
     layout->addWidget(_centralWidget);
 }
 
-bool Frameless::eventFilter(QObject *watched, QEvent *event)
+void Frameless::changeEvent(QEvent *event)
 {
-    return QWidget::eventFilter(watched, event);
+    QWidget::changeEvent(event);
+#ifdef JX3DPS_QWK_COCOA
+    // AppKit may restore the traffic lights to their native height on activation.
+    if (event->type() == QEvent::ActivationChange && isActiveWindow() && _windowAgent) {
+        if (auto *buttons = _windowAgent->systemButtonArea()) {
+            QTimer::singleShot(0, buttons, [this, buttons] {
+                _windowAgent->setSystemButtonArea(nullptr);
+                _windowAgent->setSystemButtonArea(buttons);
+            });
+        }
+    }
+#endif
 }

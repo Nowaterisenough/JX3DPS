@@ -39,7 +39,7 @@ IconFont getIconFont()
     font.close      = QChar(0xE8BB);
     font.fontSize   = 7.5;
 
-#elifdef Q_OS_MAC
+#elifdef Q_OS_MACOS
     font.fontFamily = ".AppleSystemUIFont";
     font.minimize   = "−";
     font.maximize   = "+";

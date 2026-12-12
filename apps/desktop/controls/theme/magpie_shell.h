@@ -15,6 +15,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "../frameless/title_bar.h"
 #include "animated_navigation.h"
 #include "workbench_theme.h"
 
@@ -199,6 +200,7 @@ public:
     QStackedWidget                      *pages;
     QVBoxLayout                         *bodyLayout;
     QHBoxLayout                         *headerLayout;
+    WindowHeader                        *navigation;
     QLabel                              *engineStatus;
     std::function<void(const QString &)> navigate;
 
@@ -207,14 +209,9 @@ public:
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(0);
-        auto *navigation = new QFrame(this);
+        navigation = new WindowHeader(this);
         navigation->setObjectName(QStringLiteral("topNavigation"));
         navigation->setFixedHeight(theme::NavigationHeight);
-        auto *navigation_layout = new QHBoxLayout(navigation);
-        navigation_layout->setContentsMargins(18, 8, 18, 8);
-        navigation_layout->setSpacing(0);
-        navigation_layout->addSpacing(154);
-        navigation_layout->addStretch();
         auto *items = new NavigationStrip(true, navigation);
         items->setObjectName(QStringLiteral("centeredNavigation"));
         auto *list = new QHBoxLayout(items);
@@ -225,14 +222,15 @@ public:
         replay_ = AddItem(list, "replay", QStringLiteral("战斗回放"), ShellIcon::TIMELINE);
         list->addSpacing(12);
         settings_ = AddItem(list, "settings", QStringLiteral("设置"), ShellIcon::SETTINGS);
-        navigation_layout->addWidget(items);
-        navigation_layout->addStretch();
+        navigation->center->addWidget(items, 0, Qt::AlignCenter);
+        navigation->right->addStretch();
         engineStatus = new QLabel;
         engineStatus->setObjectName(QStringLiteral("engineStatus"));
         engineStatus->setProperty("sectionTitle", true);
         engineStatus->setFixedWidth(154);
         engineStatus->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        navigation_layout->addWidget(engineStatus);
+        navigation->right->addWidget(engineStatus);
+        navigation->right->addSpacing(18);
         layout->addWidget(navigation);
 
         auto *body = new QWidget;

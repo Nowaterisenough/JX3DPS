@@ -15,7 +15,7 @@ public:
     TitleBarPrivate(TitleBar *q);
     ~TitleBarPrivate() = default;
 
-    void     AddWidget(int id, QWidget *widget, int stretch, Qt::Alignment alignment);
+    void     AddWidget(int id, QWidget *widget, int stretch, Qt::Alignment alignment, QBoxLayout *row = nullptr);
     QWidget *TakeWidget(int id);
     QWidget *Widget(int id) const;
 

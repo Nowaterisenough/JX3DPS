@@ -36,6 +36,11 @@
 #include <QToolButton>
 #include <QtTest>
 
+#if __has_include(<QWKWidgets/widgetwindowagent.h>)
+#    include <QWKCore/qwkconfig.h>
+#    include <QWKWidgets/widgetwindowagent.h>
+#endif
+
 #include "apps/desktop/batch_worker.h"
 #include "apps/desktop/buff_panel.h"
 #include "apps/desktop/controls/choice_popup.h"
@@ -44,6 +49,7 @@
 #include "apps/desktop/controls/code_editor/simulation_toolbar.h"
 #include "apps/desktop/controls/equipment_panel/equipment_detail_card.h"
 #include "apps/desktop/controls/equipment_panel/equipment_panel.h"
+#include "apps/desktop/controls/frameless/title_bar.h"
 #include "apps/desktop/controls/theme/dark_style.h"
 #include "apps/desktop/controls/theme/history_chart.h"
 #include "apps/desktop/controls/theme/magpie_shell.h"
@@ -1635,6 +1641,109 @@ private slots:
         QCOMPARE(chart.grab().toImage().pixelColor(10, 80), QColor(desktop::theme::Surface));
     }
 
+    void singleWindowTitleBar()
+    {
+        Workbench window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *navigation = window.findChild<QWidget *>("topNavigation");
+        QVERIFY(navigation);
+        QCOMPARE(window.windowTitle(), QStringLiteral("JX3DPS"));
+        const auto bars = window.findChildren<TitleBar *>();
+#if __has_include(<QWKWidgets/widgetwindowagent.h>)
+#    if defined(Q_OS_MACOS) && !QWINDOWKIT_CONFIG(FORCE_QT_WINDOW_CONTEXT)
+        const bool useQwk = QGuiApplication::platformName() == QStringLiteral("cocoa");
+#    else
+        const bool useQwk = true;
+#    endif
+        if (useQwk) {
+            QCOMPARE(bars.size(), 1);
+            auto *bar = bars.first();
+            auto *agent = window.GetWindowAgent();
+            QVERIFY(agent);
+            QCOMPARE(agent->titleBar(), bar);
+            QCOMPARE(bar->mapTo(&window, QPoint()), QPoint());
+            QCOMPARE(bar->height(), desktop::theme::NavigationHeight);
+            QCOMPARE(bar->width(), window.width());
+            QCOMPARE(bar->Widget(TitleBar::CUSTOM), navigation);
+            QCOMPARE(navigation->geometry(), bar->rect());
+            QCOMPARE(window.ContentWidget()->mapTo(&window, QPoint()).y(), bar->height());
+            QCOMPARE(bar->grab().toImage().pixelColor(3, 3), QColor(desktop::theme::Canvas));
+            auto *title = qobject_cast<QLabel *>(bar->Widget(TitleBar::TITLE));
+            QVERIFY(title);
+            QCOMPARE(title->text(), window.windowTitle());
+            auto *items = navigation->findChild<QWidget *>("centeredNavigation");
+            auto *status = navigation->findChild<QLabel *>("engineStatus");
+            QVERIFY(items && status);
+            QVERIFY(!agent->isHitTestVisible(navigation));
+            QVERIFY(!agent->isHitTestVisible(items));
+            QVERIFY(!agent->isHitTestVisible(status));
+            for (auto *button : items->findChildren<QPushButton *>()) {
+                QVERIFY(agent->isHitTestVisible(button));
+            }
+            QVERIFY(title->mapTo(navigation, title->rect().topRight()).x() < items->geometry().left());
+            QVERIFY(items->geometry().right() < status->mapTo(navigation, QPoint()).x());
+#    if defined(Q_OS_MACOS) && !QWINDOWKIT_CONFIG(FORCE_QT_WINDOW_CONTEXT)
+            QCOMPARE(window.frameGeometry().top(), window.geometry().top());
+            auto *buttons = agent->systemButtonArea();
+            QVERIFY(buttons && buttons->isVisible());
+            auto *icon = bar->Widget(TitleBar::ICON);
+            QVERIFY(icon && buttons->geometry().right() < icon->x());
+            QVERIFY(!bar->Widget(TitleBar::MIN_BUTTON));
+            QVERIFY(!bar->Widget(TitleBar::MAX_BUTTON));
+            QVERIFY(!bar->Widget(TitleBar::CLOSE_BUTTON));
+            QVERIFY(!window.testAttribute(Qt::WA_ContentsMarginsRespectsSafeArea));
+#    else
+            QVERIFY(bar->Widget(TitleBar::MIN_BUTTON));
+            QVERIFY(status->geometry().right() < bar->Widget(TitleBar::MIN_BUTTON)->geometry().left());
+            QVERIFY(bar->Widget(TitleBar::MAX_BUTTON));
+            QVERIFY(bar->Widget(TitleBar::CLOSE_BUTTON));
+            QCOMPARE(agent->systemButton(QWK::WidgetWindowAgent::Minimize), bar->Widget(TitleBar::MIN_BUTTON));
+            QCOMPARE(agent->systemButton(QWK::WidgetWindowAgent::Maximize), bar->Widget(TitleBar::MAX_BUTTON));
+            QCOMPARE(agent->systemButton(QWK::WidgetWindowAgent::Close), bar->Widget(TitleBar::CLOSE_BUTTON));
+#    endif
+            return;
+        }
+#endif
+        QVERIFY(!window.GetWindowAgent());
+        QVERIFY(bars.isEmpty());
+        QVERIFY(!window.windowFlags().testFlag(Qt::FramelessWindowHint));
+        QCOMPARE(navigation->mapTo(&window, QPoint()).y(), 0);
+    }
+
+    void titleNavigationClicks()
+    {
+        Workbench window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *navigation = window.findChild<QWidget *>("topNavigation");
+        auto *items = window.findChild<QWidget *>("centeredNavigation");
+        auto *status = window.findChild<QLabel *>("engineStatus");
+        QVERIFY(navigation && items && status);
+        QCOMPARE(window.findChildren<QWidget *>("topNavigation").size(), 1);
+        QCOMPARE(items->findChildren<QPushButton *>().size(), 4);
+        for (const QSize size : { QSize(1120, 820), QSize(1366, 900) }) {
+            window.resize(size);
+            // Apply pending frame geometry changes before measuring movement caused by a click.
+            QCoreApplication::processEvents();
+            QTRY_COMPARE(navigation->width(), size.width());
+            const auto center = items->mapTo(&window, items->rect().center());
+            QVERIFY(std::abs(center.x() - window.rect().center().x()) <= 1);
+            QVERIFY(std::abs(center.y() - status->mapTo(&window, status->rect().center()).y()) <= 1);
+            QVERIFY(status->isVisible());
+            const auto origin = window.pos();
+            for (const auto *name : { "nav_analysis", "nav_replay", "nav_settings", "nav_simulation" }) {
+                auto *button = items->findChild<QPushButton *>(QString::fromLatin1(name));
+                QVERIFY(button);
+                // Dispatch via QWindow so QWK's drag handling participates in the hit test.
+                QTest::mouseClick(window.windowHandle(), Qt::LeftButton, {}, button->mapTo(&window, button->rect().center()));
+                QTRY_VERIFY(button->isChecked());
+                QCOMPARE(window.pos(), origin);
+                QCOMPARE(items->mapTo(&window, items->rect().center()), center);
+            }
+        }
+    }
+
     void magpieShellNavigation()
     {
         Workbench window;
@@ -1652,7 +1761,6 @@ private slots:
         QCOMPARE(navigation->grab().toImage().pixelColor(3, 3), QColor(desktop::theme::Canvas));
         QVERIFY(pages->mapTo(&window, QPoint()).x() <= 20);
         QVERIFY(pages->mapTo(&window, QPoint()).y() > navigation->mapTo(&window, navigation->rect().bottomLeft()).y());
-        QCOMPARE(window.findChild<QWidget *>("windowTitleBar")->height(), 30);
         QTRY_VERIFY(window.findChild<QToolButton *>("debugButton")->isVisible());
         const auto snapshot = options->Snapshot();
         editor->appendPlainText(QStringLiteral("# 导航不丢失宏草稿"));

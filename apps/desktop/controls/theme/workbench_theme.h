@@ -20,8 +20,7 @@ inline constexpr const char *Cyan             = "#6fd99b";
 inline constexpr const char *Amber            = "#e6bc74";
 inline constexpr const char *Success          = "#6fd99b";
 inline constexpr const char *Error            = "#f08078";
-inline constexpr int         NavigationHeight = 52;
-inline constexpr int         TitleBarHeight   = 30;
+inline constexpr int         NavigationHeight = 46;
 
 inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
 {

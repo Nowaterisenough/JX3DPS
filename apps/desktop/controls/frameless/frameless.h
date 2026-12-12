@@ -9,26 +9,11 @@
 #include "../export.h"
 
 namespace QWK {
-#if __has_include(<QWKWidgets/widgetwindowagent.h>)
 class WidgetWindowAgent;
-#else
-// QWindowKit is optional in source checkouts. Keep the desktop shell usable
-// with the native QWidget frame when the third-party submodule is absent.
-class WidgetWindowAgent
-{
-public:
-    explicit WidgetWindowAgent(QWidget *) { }
-
-    void setup(QWidget *) { }
-
-    void setHitTestVisible(QWidget *) { }
-
-    void setTitleBar(QWidget *) { }
-};
-#endif
 } // namespace QWK
 
 class CONTROLS_PRIVATE FramelessPrivate;
+class WindowHeader;
 
 class CONTROLS_API Frameless : public QWidget
 {
@@ -44,17 +29,17 @@ public:
     // 设置 titlebar（如果不调用，则不创建 titlebar）
     void SetupTitleBar(TitleBarSetupFunction setup_func);
 
-    // 便捷方法：使用默认的 TitleBar 实现
-    void SetupDefaultTitleBar();
+    // QWK 可用时，将工作台顶栏与系统窗口控件放在同一行。
+    void SetupDefaultTitleBar(WindowHeader *header);
 
     QWidget *ContentWidget();
     void     AddIgnoreWidget(QWidget *widget);
 
-    // 获取 WindowAgent，供外部自定义使用
+    // 使用原生标题栏时没有 WindowAgent，返回 nullptr。
     QWK::WidgetWindowAgent *GetWindowAgent() const { return _windowAgent; }
 
 protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
     void InstallWindowAgent();

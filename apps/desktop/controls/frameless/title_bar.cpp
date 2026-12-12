@@ -19,6 +19,12 @@ void TitleBar::AddWidget(int id, QWidget *widget, int stretch, Qt::Alignment ali
     d->AddWidget(id, widget, stretch, alignment);
 }
 
+void TitleBar::AddWidget(int id, QWidget *widget, QBoxLayout *row)
+{
+    Q_D(TitleBar);
+    d->AddWidget(id, widget, 0, Qt::AlignVCenter, row);
+}
+
 QWidget *TitleBar::TakeWidget(int id)
 {
     Q_D(TitleBar);
@@ -124,7 +130,7 @@ TitleBarPrivate::TitleBarPrivate(TitleBar *q) : layout(new QBoxLayout(QBoxLayout
     layout->setSpacing(0);
 }
 
-void TitleBarPrivate::AddWidget(int id, QWidget *widget, int stretch, Qt::Alignment alignment)
+void TitleBarPrivate::AddWidget(int id, QWidget *widget, int stretch, Qt::Alignment alignment, QBoxLayout *row)
 {
     Q_Q(TitleBar);
     if (widgets.contains(id)) {
@@ -132,7 +138,7 @@ void TitleBarPrivate::AddWidget(int id, QWidget *widget, int stretch, Qt::Alignm
         w->deleteLater();
     }
     widgets[id] = widget;
-    layout->addWidget(widget, stretch, alignment);
+    (row ? row : layout)->addWidget(widget, stretch, alignment);
 }
 
 QWidget *TitleBarPrivate::TakeWidget(int id)
@@ -141,7 +147,7 @@ QWidget *TitleBarPrivate::TakeWidget(int id)
         return nullptr;
     }
     QWidget *widget = widgets[id];
-    layout->removeWidget(widget);
+    widget->parentWidget()->layout()->removeWidget(widget);
     widgets.remove(id);
     return widget;
 }

@@ -217,6 +217,7 @@ struct Workbench::Impl
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
         shell = new desktop::MagpieShell(central);
+        window->SetupDefaultTitleBar(shell->navigation);
         root->addWidget(shell);
         homePage = new QWidget(central);
         homePage->setObjectName(QStringLiteral("simulationPage"));
@@ -1817,7 +1818,6 @@ struct Workbench::Impl
 
 Workbench::Workbench(QWidget *parent) : Frameless(parent)
 {
-    SetupDefaultTitleBar();
     setWindowIcon(desktop::LineIcon(desktop::ShellIcon::TERMINAL));
     resize(1206, 860);
     setMinimumSize(1120, 820);

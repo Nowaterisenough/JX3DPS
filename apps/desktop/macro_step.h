@@ -11,7 +11,8 @@ enum class MacroStepKind
     CONDITION,
     ACTION,
     SKIPPED,
-    INTERRUPTION
+    INTERRUPTION,
+    SWITCH
 };
 
 struct MacroStep

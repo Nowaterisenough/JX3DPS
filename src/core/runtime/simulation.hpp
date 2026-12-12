@@ -17,11 +17,16 @@ class MacroTimeBoundaries
         bool target;
     };
     std::vector<Boundary> entries_;
+    std::vector<std::size_t> offsets_;
 
 public:
     explicit MacroTimeBoundaries(const MacroProgram &program)
     {
-        for (const auto &c : program.conditions) {
+        for (std::size_t i = 0; i <= program.conditions.size(); ++i) {
+            while (offsets_.size() < program.sections.size() && program.sections[offsets_.size()].first_condition == i)
+                offsets_.push_back(entries_.size());
+            if (i == program.conditions.size()) break;
+            const auto &c = program.conditions[i];
             if (c.kind != ValueKind::SKILL_COOLDOWN && c.kind != ValueKind::BUFF_DURATION) {
                 continue;
             }
@@ -47,10 +52,13 @@ public:
 
     bool Empty() const { return entries_.empty(); }
 
-    std::optional<tick_t> Next(const State &state) const
+    std::optional<tick_t> Next(const State &state, Pc section = 0) const
     {
         std::optional<tick_t> next;
-        for (const auto &entry : entries_) {
+        const auto first = offsets_.empty() ? 0 : offsets_[section];
+        const auto past = section + 1 < offsets_.size() ? offsets_[section + 1] : entries_.size();
+        for (auto i = first; i < past; ++i) {
+            const auto &entry = entries_[i];
             const auto deadline = entry.kind == ValueKind::SKILL_COOLDOWN ? state.SkillReadyAt(entry.slot)
                                 : (entry.target ? state.target_buff_expires_at : state.self_buff_expires_at)[entry.slot];
             if (deadline > state.now) {
@@ -107,7 +115,9 @@ public:
         state_.Resize(program.skill_count, program.buff_count);
         initial_ = scratch_ = state_;
         if constexpr (!Debug && requires(const MacroLine &line) { Rules::MayActWhileBusy(line); }) {
-            scan_while_busy_ = std::any_of(program.lines.begin(), program.lines.end(), Rules::MayActWhileBusy);
+            scan_while_busy_ = std::any_of(program.lines.begin(), program.lines.end(), [](const MacroLine &line) {
+                return line.command == Command::SWITCH || Rules::MayActWhileBusy(line);
+            });
         }
         if constexpr (Debug) {
             debug_.breakpoints.resize(program.lines.size());
@@ -146,6 +156,8 @@ public:
         dispatch_         = true;
         actions_at_frame_ = 0;
     }
+
+    std::string_view CurrentMacroName() const { return program_.SectionName(macro_.ActiveSection()); }
 
     void Run()
         requires (!Debug)
@@ -369,8 +381,8 @@ private:
             const bool SCAN = scan_while_busy_ || (state_.preparing_skill == INVALID_SLOT && state_.casting_skill == INVALID_SLOT);
             if (!SCAN) {
                 success = false;
-            } else if constexpr (requires { scan_.Lines(state_); }) {
-                success = macro_.EvaluateFastLines(state_, cast, BEFORE_LINE, AVAILABLE, scan_.Lines(state_));
+            } else if constexpr (requires { scan_.Lines(state_, macro_.ActiveSection()); }) {
+                success = macro_.EvaluateFastLines(state_, cast, BEFORE_LINE, AVAILABLE, scan_.Lines(state_, macro_.ActiveSection()));
             } else {
                 success = macro_.EvaluateFast(state_, cast, BEFORE_LINE, AVAILABLE);
             }
@@ -388,7 +400,7 @@ private:
         const PhaseScope<Measure> ADVANCE(FightPhase::ADVANCE);
         auto                      next = queue_.NextDelta();
         if (has_time_boundaries_) {
-            if (auto boundary = time_boundaries_.Next(state_); boundary && (!next || *boundary - state_.now < *next)) {
+            if (auto boundary = time_boundaries_.Next(state_, macro_.ActiveSection()); boundary && (!next || *boundary - state_.now < *next)) {
                 next = *boundary - state_.now;
             }
         }

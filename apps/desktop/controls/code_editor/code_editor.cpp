@@ -1315,7 +1315,7 @@ QList<SyntaxError> JX3MacroSyntaxChecker::Check(QTextDocument *document)
         CheckBrackets(LINE, LINE_NUMBER, errors);
 
         // 检测 macro 定义行
-        if (TRIMMED.startsWith("macro ")) {
+        if (TRIMMED == "macro" || TRIMMED.startsWith("macro ") || TRIMMED.startsWith("macro\t")) {
             CheckMacroLine(LINE, LINE_NUMBER, errors);
         }
         // 检测命令行
@@ -1354,7 +1354,7 @@ void JX3MacroSyntaxChecker::CheckCommandLine(const QString &line, int line_numbe
     }
 
     if (COMMAND == "/cast" || COMMAND == "/fcast" || COMMAND == "/scast" || COMMAND == "/sfcast" ||
-        COMMAND == "/use") {
+        COMMAND == "/use" || COMMAND == "/switch") {
         const QString AFTER_COMMAND = TRIMMED.mid(COMMAND.length()).trimmed();
 
         // 检查是否有条件表达式（方括号）
@@ -1381,7 +1381,8 @@ void JX3MacroSyntaxChecker::CheckCommandLine(const QString &line, int line_numbe
         if (skill_part.isEmpty()) {
             const int COLUMN = static_cast<int>(line.indexOf(COMMAND)) + COMMAND.length();
             errors.append(SyntaxError(line_number, COLUMN, 1, SyntaxError::SYNTAX_ERROR,
-                                      COMMAND == "/use" ? QStringLiteral("/use 后请填写装备名称") : QString("%1 命令缺少技能名称").arg(COMMAND)));
+                                      COMMAND == "/switch" ? QStringLiteral("/switch 后请填写目标宏名称")
+                                      : COMMAND == "/use" ? QStringLiteral("/use 后请填写装备名称") : QString("%1 命令缺少技能名称").arg(COMMAND)));
         }
     }
 

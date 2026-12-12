@@ -39,6 +39,13 @@ int main(void)
     CHECK(strstr(jx3dps_call(b, start), "\"completed\":0"));
     CHECK(strstr(jx3dps_call(b, debug_start), "\"finished\":false"));
     CHECK(strstr(jx3dps_call(b, "{\"op\":\"debug\",\"action\":\"continue\"}"), "\"finished\":true"));
+    const char *phases = "{\"op\":\"start\",\"scenario\":\"tx\",\"seconds\":5,\"iterations\":1,\"seed\":\"42\","
+                         "\"macro\":\"macro 起手\\n/switch 常规循环\\nmacro 常规循环\\n/cast 三环套月\","
+                         "\"debug\":true,\"breakpoints\":[4]}";
+    CHECK(strstr(jx3dps_call(b, phases), "\"currentMacro\":\"起手\""));
+    const char *switched = jx3dps_call(b, "{\"op\":\"debug\",\"action\":\"continue\"}");
+    CHECK(strstr(switched, "\"currentMacro\":\"常规循环\"") && strstr(switched, "\"line\":4") &&
+          strstr(switched, "\"breakpoint\":true") && strstr(switched, "\"frame\":0"));
     CHECK(strstr(jx3dps_call(b, start), "\"completed\":0"));
     CHECK(strstr(jx3dps_call(b, "{\"op\":\"next\"}"), "\"completed\":128"));
     jx3dps_destroy(a);

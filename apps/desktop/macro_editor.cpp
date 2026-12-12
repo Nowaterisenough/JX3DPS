@@ -8,6 +8,7 @@
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLayout>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QStandardItemModel>
 #include <QTextBlock>
@@ -22,6 +23,7 @@ enum class Scope
     SKILL,
     ACTION_REFERENCE,
     ITEM,
+    SWITCH_TARGET,
     BUFF
 };
 
@@ -32,7 +34,7 @@ struct Context
     QString prefix;
 };
 
-const QStringList Commands{ "/cast", "/fcast", "/scast", "/sfcast", "/use" };
+const QStringList Commands{ "/cast", "/fcast", "/scast", "/sfcast", "/use", "/switch" };
 const QStringList BuffConditions{ "buff", "nobuff", "tbuff", "tnobuff", "bufftime", "tbufftime" };
 const QStringList SkillConditions{ "cd", "skill_cd", "skill_notin_cd", "skill_energy", "last_skill", "notlast_skill" };
 
@@ -119,7 +121,7 @@ Context CompletionContext(const QString &text, int cursor)
         }
         body = CLOSE + 1;
     }
-    return RANGE(command == "/use" ? Scope::ITEM : Scope::SKILL,
+    return RANGE(command == "/use" ? Scope::ITEM : command == "/switch" ? Scope::SWITCH_TARGET : Scope::SKILL,
                  body, static_cast<int>(text.size()));
 }
 
@@ -218,7 +220,7 @@ void MacroEditor::UpdateCompletion(bool requested)
     const auto CURSOR  = textCursor();
     const auto context = CompletionContext(CURSOR.block().text(), CURSOR.positionInBlock());
     if (context.scope == Scope::NONE || (!requested && context.prefix.isEmpty() &&
-        context.scope != Scope::ITEM)) {
+        context.scope != Scope::ITEM && context.scope != Scope::SWITCH_TARGET)) {
         return;
     }
     m_candidates->clear();
@@ -238,6 +240,8 @@ void MacroEditor::UpdateCompletion(bool requested)
         ADD("/fcast", "允许打断引导");
         ADD("/scast", "每场只执行一次；成功前阻止后续行");
         ADD("/sfcast", "每场只执行一次；允许打断引导");
+        ADD("macro", "定义命名宏，例如 macro 起手");
+        ADD("/switch", "切换到本文件中的另一个宏");
     } else if (context.scope == Scope::CONDITION) {
         for (const auto &resource : CATALOG.resources) {
             if (!resource.name.empty()) {
@@ -262,6 +266,20 @@ void MacroEditor::UpdateCompletion(bool requested)
         for (const auto &kind : { "life", "mana", "tlife" }) {
             ADD(kind, "0 至 1 的比例，需要比较符");
         }
+    } else if (context.scope == Scope::SWITCH_TARGET) {
+        // The line being edited can be incomplete, so do not require a successful compile.
+        static const QRegularExpression header(QStringLiteral(R"(^\s*macro[ \t]+([^\s\[\]]+)\s*$)"));
+        QString current;
+        QList<QPair<QString, int>> sections;
+        for (auto block = document()->begin(); block.isValid(); block = block.next()) {
+            const auto match = header.match(block.text());
+            if (!match.hasMatch()) continue;
+            const auto name = match.captured(1);
+            if (block.blockNumber() <= CURSOR.blockNumber()) current = name;
+            sections.append({ name, block.blockNumber() + 1 });
+        }
+        for (const auto &[name, line] : sections)
+            if (name != current) ADD(name, tr("切换宏 · 第 %1 行").arg(line));
     } else if (context.scope == Scope::ITEM) {
         for (const auto &item : CATALOG.items) ADD(Name(item.name), ItemDescription(item.slot));
     } else if (context.scope == Scope::SKILL || context.scope == Scope::ACTION_REFERENCE) {

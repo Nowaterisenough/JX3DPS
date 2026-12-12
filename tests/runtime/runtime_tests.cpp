@@ -180,6 +180,45 @@ void CompilerTests()
     CHECK(!last_vm.EvaluateFast(state, Action));
 }
 
+void NamedMacroTests()
+{
+    for (const auto text : { "macro\n/cast filler", "macro two words\n/cast filler", "macro empty\nmacro run\n/cast filler",
+                             "macro A\n/cast filler\nmacro A\n/cast strike", "/switch", "/switch [qidian>0]",
+                             "macro A\n/switch A", "macro A\n/switch B\nmacro B\n/switch A" }) {
+        const auto [bad, errors] = MacroCompiler::Compile(text, Options());
+        CHECK(!errors.empty() && bad.program.lines.empty());
+    }
+    const auto unknown = MacroCompiler::Compile("macro 起手\n# note\n/switch 常规", Options(false));
+    CHECK(unknown.second.size() == 1 && unknown.second.front().line == 3);
+    const auto macro = Compile("macro 起手\r\n/scast filler\n/switch [qidian>0] 常规\n/cast burst\n"
+                               "macro 常规\n/switch [qidian>2] 起手\n/cast filler");
+    CHECK(macro.program.SectionCount() == 2 && macro.source[3].line == 6);
+    FastMacroExecutor exec(macro.program);
+    auto state = MakeState();
+    state.qidian = 0;
+    CHECK(exec.EvaluateFast(state, Action) && state.qidian == 1);
+    CHECK(exec.EvaluateFast(state, Action) && exec.ActiveSection() == 1);
+    CHECK(state.last_skill == 1 && state.qidian == 1 && state.now == 0);
+    CHECK(exec.EvaluateFast(state, Action) && state.qidian == 2);
+    CHECK(exec.EvaluateFast(state, Action) && state.qidian == 3);
+    CHECK(exec.EvaluateFast(state, Action) && exec.ActiveSection() == 0);
+    CHECK(exec.Consumed()[0]);
+    exec.Reset();
+    CHECK(!exec.Consumed()[0] && exec.ActiveSection() == 0);
+
+    const auto stopped = Compile("/cast [qidian<0] strike\nmacro other\n/cast filler", false);
+    FastMacroExecutor entry(stopped.program);
+    CHECK(!entry.EvaluateFast(state, Action)); // Never fall through to another block.
+    const auto loop = Compile("macro A\n/switch [qidian>0] B\nmacro B\n/switch A", false);
+    FastMacroExecutor guarded(loop.program);
+    CHECK(guarded.EvaluateFast(state, Action));
+    Throws<std::runtime_error>([&] { guarded.EvaluateFast(state, Action); });
+    const auto timed = Compile("macro A\n/cast filler\nmacro B\n/cast [skill_cd:strike<=1] burst");
+    state.skill_ready_at[0] = 32;
+    MacroTimeBoundaries wake(timed.program);
+    CHECK(!wake.Next(state, 0) && wake.Next(state, 1) == 16);
+}
+
 void TruthTableTests()
 {
     auto               macro = Compile("/cast [qidian=1|energy=1&rage=1] strike");
@@ -817,6 +856,7 @@ void BatchTests()
 int main()
 {
     CompilerTests();
+    NamedMacroTests();
     TruthTableTests();
     ModeParityTests();
     DebuggerTests();

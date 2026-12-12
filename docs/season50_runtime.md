@@ -17,7 +17,7 @@
 - 原生命令行：`season50_runtime --list` 输出支持清单。`season50_runtime gfj --seconds 60 --iterations 100 --seed 42` 运行默认宏。`--macro 文件` 读取 UTF-8 宏，`--config 文件` 读取 JSON 配置。`--trace` 运行一场，输出逐击伤害、会心、层数和资源变化。同帧内用 `sequence` 区分先后。
 - C ABI：`{"op":"schools"}` 返回 50 级规则清单。`start/next`、`debug` 及原生多线程 `batch` 共用心法代号。调试会话结束后请求 `{"op":"debug","action":"trace"}` 可取本场记录。
 
-循环宏中 `/use 风·灭虚` 使用腰坠特效，`/use 志介` 使用莫问橙武。心法清单中的 `skills` 用于 `/cast`，`items` 用于 `/use`。
+循环宏中 `/use 风·灭虚` 使用腰坠特效，`/use 志介` 使用莫问橙武。心法清单中的 `skills` 用于 `/cast`，`items` 用于 `/use`。在一个文件里写多段 `macro 名称`，用 `/switch 名称` 或 `/switch [条件] 名称` 切换。调试响应的 `currentMacro` 表示当前宏名。详见[分段宏示例](desktop_workbench.md#在一场战斗中切换宏)。
 
 例如将以下内容保存为 `wf.json`，运行 `season50_runtime wf --seconds 10 --config wf.json --trace`。可以在记录中检查「`/use 鉴魄证身` → 川乌射罔」的引导是否完成，以及鉴魄证身实际发生的帧。
 

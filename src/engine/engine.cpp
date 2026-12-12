@@ -261,6 +261,7 @@ public:
         return {
             { "frame",      state.now                                                           },
             { "line",       LINE                                                                },
+            { "currentMacro", debugger->CurrentMacroName()                                      },
             { "finished",   debugger->Finished()                                                },
             { "breakpoint", debugger->DebugControl().paused                                     },
             { "hits",       debugger->Log().Size()                                              },

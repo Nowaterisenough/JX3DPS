@@ -3166,9 +3166,16 @@ private slots:
             return QMetaObject::invokeMethod(completer, "activated", Qt::DirectConnection, Q_ARG(QModelIndex, INDEX));
         };
         input("/s");
-        QCOMPARE(candidates(), (QStringList{ "/scast", "/sfcast" }));
+        QCOMPARE(candidates(), (QStringList{ "/scast", "/sfcast", "/switch" }));
         QVERIFY(accept("/scast"));
         QCOMPARE(editor.toPlainText(), QStringLiteral("/scast"));
+        input("mac");
+        QVERIFY(accept("macro"));
+        const QString prefix = QStringLiteral("macro 起手\n/switch [气点>5] 常");
+        input(prefix + "\nmacro 常规循环\n/cast 三环套月", prefix.size());
+        QCOMPARE(candidates(), (QStringList{ "常规循环" }));
+        QVERIFY(accept("常规循环"));
+        QVERIFY(editor.toPlainText().contains("/switch [气点>5] 常规循环\nmacro 常规循环"));
         input("/u");
         QCOMPARE(candidates(), (QStringList{ "/use" }));
         QVERIFY(accept("/use"));
@@ -3310,6 +3317,56 @@ private slots:
         debugger.StepOver();
         QVERIFY(debugger.GetPlayerState().lastStep.contains("已使用 风·灭虚"));
         QCOMPARE(debugger.GetPlayerState().lastSkill, QStringLiteral("风·灭虚"));
+    }
+
+    void namedMacroNavigationAndDebugging()
+    {
+        Workbench window;
+        window.resize(1120, 820);
+        window.show();
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *nav = window.findChild<QComboBox *>("macroNavigator");
+        auto *check = window.findChild<QAction *>("checkMacro");
+        auto *session = window.findChild<DebugSession *>();
+        QVERIFY(editor && nav && check && session);
+        QVERIFY(nav->isHidden());
+        const QString source = QStringLiteral("macro 起手\n/use 风·灭虚\n/switch [buff:风·灭虚] 常规循环\n\n"
+                                              "macro 常规循环\n/cast 三环套月");
+        editor->setPlainText(source);
+        editor->SetBreakpoint(6, true);
+        check->trigger();
+        QTRY_VERIFY(nav->isVisible());
+        QCOMPARE(nav->count(), 2);
+        QCOMPARE(nav->currentText(), QStringLiteral("起手"));
+        QVERIFY(QMetaObject::invokeMethod(nav, "activated", Q_ARG(int, 1)));
+        QCOMPARE(editor->textCursor().blockNumber(), 4);
+        QCOMPARE(nav->currentText(), QStringLiteral("常规循环"));
+        QCOMPARE(editor->toPlainText(), source);
+        editor->moveCursor(QTextCursor::Start);
+        QCOMPARE(nav->currentText(), QStringLiteral("起手"));
+        auto *toggle = window.findChild<QToolButton *>("debugButton");
+        toggle->click();
+        auto *run = window.findChild<QToolButton *>("debugContinueButton");
+        run->click();
+        QTRY_COMPARE(session->GetState(), DebugSession::PAUSED);
+        QCOMPARE(session->GetDebugInfo().currentMacro, QStringLiteral("常规循环"));
+        QCOMPARE(session->GetDebugInfo().lineNumber, 6);
+        QVERIFY(session->GetDebugInfo().lastStep.contains("切换"));
+        QVERIFY(QMetaObject::invokeMethod(editor, "CheckSyntax", Qt::DirectConnection));
+        QCOMPARE(nav->currentText(), QStringLiteral("常规循环"));
+        QVERIFY(!nav->isEnabled());
+        window.findChild<QToolButton *>("debugRestartButton")->click();
+        QCOMPARE(session->GetDebugInfo().currentMacro, QStringLiteral("起手"));
+        QCOMPARE(nav->currentText(), QStringLiteral("起手"));
+        QCOMPARE(session->GetDebugInfo().lineNumber, 2);
+        toggle->click();
+        QVERIFY(nav->isEnabled());
+        editor->setPlainText("macro 起手\n/switch 不存在");
+        check->trigger();
+        auto *problems = window.findChild<QTableWidget *>("macroProblems");
+        QCOMPARE(problems->rowCount(), 1);
+        QCOMPARE(problems->item(0, 0)->text(), QStringLiteral("2"));
+        QVERIFY(problems->item(0, 1)->text().contains("找不到目标宏"));
     }
 
     void convertLegacyItemCommands()

@@ -249,6 +249,7 @@ function showDebug(s) {
         ),
     );
     $("debugState").textContent =
+        (s.currentMacro ? s.currentMacro + " · " : "") +
         (s.finished ? "已结束" : s.breakpoint ? "已到断点" : "第 " + s.line + " 行") +
         " · " +
         s.frame +

@@ -1422,41 +1422,46 @@ struct SimulationTraits<season50::Rules>
 {
     static constexpr LogMode batch_log = LogMode::DAMAGE_ONLY;
 
-    // Build the four ordered lists once per worker. CanAttempt still checks
+    // Build four ordered lists per section and worker. CanAttempt still checks
     // dynamic cooldowns and exceptions for every remaining command.
     class MacroScan
     {
         static constexpr unsigned PrimaryGcd = 1, Busy = 2;
-        std::array<std::vector<Pc>, 4> lines_;
+        using Lists = std::array<std::vector<Pc>, 4>;
+        std::vector<Lists> sections_;
 
     public:
         void Prepare(const MacroProgram &program, const season50::Rules &rules)
         {
             const auto &data = rules.Data();
-            for (Pc i = 0; i < program.lines.size(); ++i) {
-                const auto &line = program.lines[i];
-                const auto  slot = line.action_slot;
-                const auto &action = *data.actions[slot];
-                unsigned blocked = 0;
-                // An unconsumed sequential command must stop the pass even
-                // when it cannot cast. Force commands may interrupt a channel.
-                if (!IsSequential(line.command)) {
-                    if (!data.enabled_actions[slot]) continue;
-                    if (data.skills[slot].gcd && action.gcd_group == 0 && action.alternate_gcd_aura == INVALID_SLOT) {
-                        blocked |= PrimaryGcd;
+            sections_.resize(program.SectionCount());
+            for (Pc section = 0; section < program.SectionCount(); ++section) {
+                auto &lists = sections_[section];
+                for (Pc i = program.First(section); i < program.Past(section); ++i) {
+                    const auto &line = program.lines[i];
+                    unsigned blocked = 0;
+                    // Switches have no skill slot. Sequential commands must still
+                    // stop the pass when the corresponding skill is unavailable.
+                    if (line.command != Command::SWITCH && !IsSequential(line.command)) {
+                        const auto slot = line.action_slot;
+                        if (!data.enabled_actions[slot]) continue;
+                        const auto &action = *data.actions[slot];
+                        if (data.skills[slot].gcd && action.gcd_group == 0 && action.alternate_gcd_aura == INVALID_SLOT) {
+                            blocked |= PrimaryGcd;
+                        }
+                        if (!action.cast_while_channeling && !IsForceCast(line.command)) blocked |= Busy;
                     }
-                    if (!action.cast_while_channeling && !IsForceCast(line.command)) blocked |= Busy;
-                }
-                for (unsigned mode = 0; mode < lines_.size(); ++mode) {
-                    if (!(mode & blocked)) lines_[mode].push_back(i);
+                    for (unsigned mode = 0; mode < lists.size(); ++mode) {
+                        if (!(mode & blocked)) lists[mode].push_back(i);
+                    }
                 }
             }
         }
 
-        const std::vector<Pc> &Lines(const State &state) const
+        const std::vector<Pc> &Lines(const State &state, Pc section) const
         {
             const bool busy = state.preparing_skill != INVALID_SLOT || state.casting_skill != INVALID_SLOT;
-            return lines_[(state.gcd_ready_at[0] > state.now ? PrimaryGcd : 0) | (busy ? Busy : 0)];
+            return sections_[section][(state.gcd_ready_at[0] > state.now ? PrimaryGcd : 0) | (busy ? Busy : 0)];
         }
     };
 };

@@ -108,7 +108,8 @@ MacroStep DescribeStep(const rt::MacroObservation &observation, const rt::Compil
                 .arg(condition.value)
                 .arg(TIME ? QStringLiteral("（帧）") : QString{});
         if (observation.next == rt::ACCEPT) {
-            step.details += item.empty() ? QStringLiteral("条件组成立，尝试施放。") : QStringLiteral("条件组成立，尝试使用装备。");
+            step.details += line.command == rt::Command::SWITCH ? QStringLiteral("条件组成立，准备切换宏。")
+                            : item.empty() ? QStringLiteral("条件组成立，尝试施放。") : QStringLiteral("条件组成立，尝试使用装备。");
         } else if (observation.next == rt::REJECT) {
             step.details += rt::IsSequential(line.command) ? QStringLiteral("条件不成立，结束本轮宏。") : QStringLiteral("条件不成立，进入下一行。");
         } else {
@@ -117,6 +118,10 @@ MacroStep DescribeStep(const rt::MacroObservation &observation, const rt::Compil
                     .arg(observation.next + 1)
                     .arg(observation.next > observation.condition + 1 ? QStringLiteral("（短路求值）") : QString{});
         }
+    } else if (line.command == rt::Command::SWITCH) {
+        step.kind = MacroStepKind::SWITCH;
+        step.outcome = QStringLiteral("已切换");
+        step.details = QStringLiteral("从「%1」第一条指令继续，保持当前帧和战斗状态。").arg(desktop::Text(source.action));
     } else {
         step.kind    = MacroStepKind::ACTION;
         step.outcome = observation.result ? QStringLiteral("成功") : QStringLiteral("受阻");
@@ -301,7 +306,10 @@ DebugSimulator::PlayerState DebugSimulator::GetPlayerState() const
     result.targetLifePercent = state.target_life;
     result.currentFrame      = state.now;
     result.currentSeconds    = JX3DPS::FramesToSeconds(state.now);
-    result.currentMacro      = desktop::ClassName(d->Class());
+    result.currentMacro = desktop::Text(simulation->CurrentMacroName());
+    if (result.currentMacro.isEmpty()) {
+        result.currentMacro = d->macro.program.sections.empty() ? desktop::ClassName(d->Class()) : QStringLiteral("起始段");
+    }
     const auto CATALOG       = desktop::Describe(d->Class());
     if (static_cast<int>(d->Class()) >= 0) {
         const int values[]{ state.qidian, state.energy, state.rage };

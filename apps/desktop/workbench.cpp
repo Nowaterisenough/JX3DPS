@@ -96,6 +96,10 @@ QString MacroHelp(desktop::Specialization specialization)
 {
     const auto CATALOG = desktop::Describe(specialization);
     const auto defaultSource = desktop::DefaultMacro(specialization);
+    QString example;
+    for (const auto &line : defaultSource.split('\n')) {
+        if (line.startsWith("/cast ")) example = line.section(' ', -1);
+    }
     QString html = QStringLiteral(
         "<h2>宏与断点调试</h2><p>/cast 每轮尝试施放；/fcast 允许打断引导；"
         "/scast 与 /sfcast 每场只成功执行一次，成功前会阻止后续行。</p>"
@@ -109,9 +113,14 @@ QString MacroHelp(desktop::Specialization specialization)
         "%1 重新调试并在首条宏前暂停，Shift+F5 停止并关闭浮窗。调试期间宏与配置锁定。</p>"
         "<p>Ctrl+Space 打开补全，回车或 Tab 插入；Ctrl+F 查找，Ctrl+H 替换，F3 / Shift+F3 定位。"
         "调试期间仍可查找。</p><p>单次记录与调试使用所选随机种子的第一场战斗；批量模拟保留汇总结果。</p>"
+        "<h3>起手与常规循环</h3><p>用 <code>macro 名称</code> 分段，每场从第一段开始。"
+        "<code>/switch 名称</code> 立即切换到目标宏，保留资源、冷却和增益。也可写成 "
+        "<code>/switch [tlife&lt;0.5] 斩杀</code>。未切换时只重复当前段。宏名不可重复或包含空格。</p>"
+        "<pre>macro 起手\n/use 风·灭虚\n/switch 常规循环\n\nmacro 常规循环\n/cast %2</pre>"
+        "<p>编辑区的宏名下拉框用于定位代码，不会改变每场的起始宏。/scast 和 /sfcast 在同一场里切回原宏时不会重置。</p>"
         "<h3>主动装备</h3><p>输入 /use 和空格，选择腰坠特效名或本心法的橙武名。支持与 /cast 相同的条件，"
         "例如 <code>/use [tlife&lt;0.5] 风·灭虚</code>。请在配装中勾选对应特效，未启用时会跳过该行。</p>")
-        .arg(QKeySequence(DebugToolbar::RestartKey).toString(QKeySequence::NativeText));
+        .arg(QKeySequence(DebugToolbar::RestartKey).toString(QKeySequence::NativeText), example.toHtmlEscaped());
     html.prepend(QStringLiteral("<p><b>%1 · 苍生铸世 50 级</b></p>").arg(desktop::ClassName(specialization)));
     for (const auto &item : CATALOG.items) {
         html += QStringLiteral("<p><code>/use %1</code>　调息 %2 秒</p>")
@@ -153,6 +162,7 @@ struct Workbench::Impl
     QWidget                *aboutPage;
     QLabel                 *emptyReport;
     CodeEditor             *editor;
+    QComboBox              *macroNavigator;
     MacroSearchBar         *search;
     SimulationOptions      *options;
     SimulationToolbar      *simToolbar;
@@ -371,10 +381,27 @@ struct Workbench::Impl
         documentLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         documentLabel->setStyleSheet(QStringLiteral("color: #92929d; padding: 2px;"));
         document_info_layout->addWidget(documentLabel, 1);
+        macroNavigator = new QComboBox(document_info);
+        macroNavigator->setObjectName(QStringLiteral("macroNavigator"));
+        macroNavigator->setAccessibleName(QStringLiteral("当前宏"));
+        macroNavigator->setToolTip(QStringLiteral("跳到宏定义。每场仍从第一段开始，战斗中用 /switch 切换。"));
+        macroNavigator->setFixedWidth(150);
+        macroNavigator->hide();
+        document_info_layout->addWidget(macroNavigator);
         editor_layout->addWidget(document_info);
         auto *macro_editor = new MacroEditor(editorPage);
         macro_editor->itemEnabled = [this](const QString &name) { return options->IsItemEnabled(name); };
         editor             = macro_editor;
+        QObject::connect(macroNavigator, &QComboBox::activated, editor, [this](int index) {
+            const auto block = editor->document()->findBlockByNumber(macroNavigator->itemData(index).toInt() - 1);
+            if (!block.isValid() || editor->isReadOnly()) return;
+            editor->setTextCursor(QTextCursor(block));
+            editor->centerCursor();
+            editor->setFocus();
+        });
+        QObject::connect(editor, &QPlainTextEdit::cursorPositionChanged, editor, [this] {
+            if (!editor->isReadOnly()) SelectMacroAt(editor->textCursor().blockNumber() + 1);
+        });
         editor->setObjectName(QStringLiteral("macroEditor"));
         editor->setFont(Resources::MonoFont());
         editor->SetSyntaxType(CodeEditor::J_X3_MACRO);
@@ -754,6 +781,7 @@ struct Workbench::Impl
                 info.currentSkill
             };
             statePanel->UpdateState(STATE);
+            if (info.lineNumber > 0) SelectMacroAt(info.lineNumber);
             QString html;
             const auto section = [&](const QString &title, const QString &body) {
                 if (body.isEmpty()) return;
@@ -761,6 +789,7 @@ struct Workbench::Impl
                             .arg(desktop::theme::AccentColor(inspector).name(), title.toHtmlEscaped(),
                                  body.toHtmlEscaped().replace('\n', QStringLiteral("<br>")));
             };
+            if (!macroNavigator->isHidden()) section(QStringLiteral("当前宏"), info.currentMacro);
             section(QStringLiteral("下一阶段"), info.condition.isEmpty() ? info.phase : info.condition);
             section(QStringLiteral("上一步执行结果"), info.lastStep.isEmpty() ? QStringLiteral("尚未执行。") : info.lastStep);
             section(QStringLiteral("资源与目标"), info.details.mid(0, info.firstBuff).join('\n'));
@@ -836,6 +865,15 @@ struct Workbench::Impl
             const auto catalog  = desktop::Describe(options->Specialization());
             const auto COMPILED = rt::MacroCompiler::Compile(std::string_view(BYTES.constData(), BYTES.size()),
                                                              rt::CatalogMacroOptions(catalog, false));
+            const auto &sections = COMPILED.first.program.sections;
+            macroNavigator->clear();
+            for (const auto &section : sections) {
+                macroNavigator->addItem(section.name.empty() ? QStringLiteral("起始段") : desktop::Text(section.name),
+                                        section.line ? section.line : 1);
+            }
+            macroNavigator->setVisible(!sections.empty());
+            // A delayed syntax check can finish after execution reached a breakpoint.
+            SelectMacroAt(editor->isReadOnly() ? editor->GetCurrentDebugLine() : editor->textCursor().blockNumber() + 1);
             macroItems.clear();
             bool legacy = false;
             for (const auto &line : COMPILED.first.program.lines) {
@@ -1320,6 +1358,8 @@ struct Workbench::Impl
         const auto STATE     = debugSession->GetState();
         const bool DEBUGGING = STATE == DebugSession::RUNNING || STATE == DebugSession::PAUSED;
         editor->setReadOnly(DEBUGGING);
+        macroNavigator->setEnabled(!DEBUGGING);
+        if (!DEBUGGING) SelectMacroAt(editor->textCursor().blockNumber() + 1);
         completeAction->setEnabled(!DEBUGGING);
         options->SetInputsEnabled(!batch && !DEBUGGING);
         results->SetInputsEnabled(!batch && !DEBUGGING);
@@ -1389,6 +1429,16 @@ struct Workbench::Impl
                                    .arg(INFO.currentFrame)
                                    .arg(INFO.currentSeconds, 0, 'f', 2)
                                    .arg(INFO.lineNumber > 0 ? QStringLiteral(" · 第 %1 行").arg(INFO.lineNumber) : QString{}));
+    }
+
+    void SelectMacroAt(int line)
+    {
+        for (int i = macroNavigator->count() - 1; i >= 0; --i) {
+            if (line >= macroNavigator->itemData(i).toInt() || i == 0) {
+                macroNavigator->setCurrentIndex(i);
+                break;
+            }
+        }
     }
 
     void UpdateMacroStatus()

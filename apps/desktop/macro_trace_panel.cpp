@@ -27,6 +27,7 @@ QString Kind(MacroStepKind kind)
         case MacroStepKind::ACTION: return QStringLiteral("动作");
         case MacroStepKind::INTERRUPTION: return QStringLiteral("引导打断");
         case MacroStepKind::SKIPPED: return QStringLiteral("跳过");
+        case MacroStepKind::SWITCH: return QStringLiteral("切换宏");
     }
     return {};
 }
@@ -129,7 +130,7 @@ MacroTracePanel::MacroTracePanel(QWidget *parent) : QWidget(parent)
     tools->setContentsMargins(0, 0, 0, 0);
     m_scope = new QComboBox(this);
     m_scope->setObjectName(QStringLiteral("macroStepScope"));
-    m_scope->addItems({ "全部步骤", "不成立 / 受阻", "条件", "动作", "跳过", "引导打断" });
+    m_scope->addItems({ "全部步骤", "不成立 / 受阻", "条件", "动作", "跳过", "引导打断", "切换宏" });
     tools->addWidget(m_scope);
     m_search = new QLineEdit(this);
     m_search->setObjectName(QStringLiteral("macroStepSearch"));

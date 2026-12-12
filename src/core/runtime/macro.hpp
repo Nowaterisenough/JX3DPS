@@ -45,7 +45,8 @@ enum class Command : std::uint8_t
     SEQUENTIAL_CAST,
     FORCE_CAST,
     SEQUENTIAL_FORCE_CAST,
-    USE
+    USE,
+    SWITCH
 };
 
 struct Condition
@@ -70,6 +71,14 @@ struct MacroLine
 static_assert(std::is_trivially_copyable_v<Condition> && sizeof(Condition) <= 24);
 static_assert(std::is_trivially_copyable_v<MacroLine> && sizeof(MacroLine) <= 16);
 
+struct MacroSection
+{
+    std::string   name;
+    Pc            first;
+    Pc            first_condition;
+    std::uint32_t line;
+};
+
 struct MacroProgram
 {
     std::vector<MacroLine> lines;
@@ -77,6 +86,17 @@ struct MacroProgram
     std::size_t            skill_count = 0;
     std::size_t            buff_count  = 0;
     std::string            source_text; // Original UTF-8 input for engine session requests.
+    // Ordinary single macros need neither a section table nor a jump table.
+    std::vector<MacroSection> sections;
+    std::vector<Pc>           switch_targets;
+
+    Pc SectionCount() const { return sections.empty() ? 1 : static_cast<Pc>(sections.size()); }
+    Pc First(Pc section) const { return sections.empty() ? 0 : sections[section].first; }
+    Pc Past(Pc section) const
+    {
+        return section + 1 < sections.size() ? sections[section + 1].first : static_cast<Pc>(lines.size());
+    }
+    std::string_view SectionName(Pc section) const { return sections.empty() ? std::string_view{} : sections[section].name; }
 };
 
 struct LineSource
@@ -378,6 +398,70 @@ private:
             ParseLine(RAW, CURRENT_LINE);
             ++line_number_;
         }
+        LinkSections();
+    }
+
+    static bool ValidMacroName(std::string_view name)
+    {
+        return !name.empty() && name.find_first_of(" \t\r\n[]") == std::string_view::npos;
+    }
+
+    void DeclareSection(std::string_view name, std::uint32_t number)
+    {
+        if (!ValidMacroName(name)) {
+            Fail("invalid macro name");
+            return;
+        }
+        auto &program = result_.program;
+        // A headerless opener before the first named section is still the entry point.
+        if (program.sections.empty() && !program.lines.empty()) program.sections.push_back({ {}, 0, 0, 0 });
+        if (!section_names_.emplace(name, static_cast<Pc>(program.sections.size())).second) {
+            Fail("duplicate macro: " + std::string(name));
+            return;
+        }
+        program.sections.push_back({ std::string(name), static_cast<Pc>(program.lines.size()),
+                                     static_cast<Pc>(program.conditions.size()), number });
+    }
+
+    void LinkSections()
+    {
+        auto &program = result_.program;
+        if (!errors_.empty()) return;
+        for (Pc i = 0; i < program.sections.size(); ++i) {
+            if (program.First(i) == program.Past(i)) {
+                errors_.push_back({ program.sections[i].line, "empty macro: " + program.sections[i].name });
+            }
+        }
+        if (switches_.empty()) return;
+        program.switch_targets.resize(program.lines.size(), REJECT);
+        for (const auto &[instruction, line, name] : switches_) {
+            const auto found = section_names_.find(name);
+            if (found == section_names_.end()) {
+                errors_.push_back({ line, "unknown macro: " + std::string(name) });
+            } else if (instruction >= program.First(found->second) && instruction < program.Past(found->second)) {
+                errors_.push_back({ line, "macro switches to itself: " + std::string(name) });
+            } else {
+                program.switch_targets[instruction] = found->second;
+            }
+        }
+        if (!errors_.empty()) return;
+        // Follow unconditional entry jumps once at compile time. Other cycles
+        // can be useful (e.g. a conditional burst phase) and depend on state.
+        std::vector<Pc> visited(program.SectionCount(), REJECT);
+        for (Pc start = 0; start < program.SectionCount(); ++start) {
+            Pc current = start;
+            while (visited[current] == REJECT) {
+                visited[current] = start;
+                const Pc first = program.First(current);
+                const auto &line = program.lines[first];
+                if (line.command != Command::SWITCH || line.condition_count) break;
+                current = program.switch_targets[first];
+                if (visited[current] == start) {
+                    errors_.push_back({ program.sections[current].line, "macro switch loop: " + program.sections[current].name });
+                    break;
+                }
+            }
+        }
     }
 
     void ParseLine(std::string_view raw, std::uint32_t number)
@@ -386,7 +470,12 @@ private:
         const auto COMMAND     = raw.substr(0, COMMAND_END);
         MacroLine  line;
         LineSource source;
-        if (COMMAND == "/cast") {
+        if (COMMAND == "macro") {
+            DeclareSection(COMMAND_END == std::string_view::npos ? std::string_view{} : Trim(raw.substr(COMMAND_END)), number);
+            return;
+        } else if (COMMAND == "/switch") {
+            line.command = Command::SWITCH;
+        } else if (COMMAND == "/cast") {
             line.command = Command::CAST;
         } else if (COMMAND == "/use") {
             line.command = Command::USE;
@@ -401,7 +490,8 @@ private:
             return;
         }
         if (COMMAND_END == std::string_view::npos) {
-            Fail(line.command == Command::USE ? "missing item name" : "missing action");
+            Fail(line.command == Command::SWITCH ? "missing macro target" :
+                 line.command == Command::USE ? "missing item name" : "missing action");
             return;
         }
         auto body = Trim(raw.substr(COMMAND_END));
@@ -416,7 +506,13 @@ private:
             }
             body = Trim(body.substr(CLOSE + 1));
         }
-        if (body.empty() || body.find_first_of("[]") != std::string_view::npos) {
+        if (line.command == Command::SWITCH) {
+            if (!ValidMacroName(body)) {
+                Fail(body.empty() ? "missing macro target" : "invalid macro name");
+                return;
+            }
+            switches_.push_back({ static_cast<Pc>(result_.program.lines.size()), number, body });
+        } else if (body.empty() || body.find_first_of("[]") != std::string_view::npos) {
             Fail(line.command == Command::USE ? "missing or invalid item name" : "missing or invalid action");
             return;
         } else if (!ParseAction(body, line)) {
@@ -450,6 +546,14 @@ private:
         return true;
     }
 
+    struct PendingSwitch
+    {
+        Pc               instruction;
+        std::uint32_t    line;
+        std::string_view target;
+    };
+    std::unordered_map<std::string_view, Pc> section_names_;
+    std::vector<PendingSwitch> switches_;
     CompileOptions            options_;
     CompiledMacro             result_;
     NameRegistry              skills_, buffs_;
@@ -595,6 +699,8 @@ public:
 
     void Reset()
     {
+        section_ = 0;
+        switches_ = 0;
         std::fill(consumed_.begin(), consumed_.end(), 0);
         if constexpr (Debug) {
             BeginPass();
@@ -605,6 +711,7 @@ public:
         requires Debug
     {
         debug_ = {};
+        debug_.instruction = program_.First(section_);
         if (program_.lines.empty()) {
             debug_.phase = DebugPhase::FINISHED;
         }
@@ -623,6 +730,7 @@ public:
     }
 
     const std::vector<std::uint8_t> &Consumed() const { return consumed_; }
+    Pc ActiveSection() const { return section_; }
 
     template <typename Action, typename BeforeLine = NoLineHook, typename Available = AllowMacroLine>
     bool EvaluateFast(State &state, Action &&action, BeforeLine before_line = {}, Available available = {})
@@ -632,7 +740,7 @@ public:
                                  action,
                                  before_line,
                                  available,
-                                 std::views::iota(Pc{ 0 }, static_cast<Pc>(program_.lines.size())));
+                                 std::views::iota(program_.First(section_), program_.Past(section_)));
     }
 
     template <class Action, class BeforeLine, class Available, class Lines>
@@ -645,12 +753,13 @@ public:
                 continue;
             }
             const auto &line = program_.lines[LINE_INDEX];
-            before_line(line);
-            if (!available(line)) {
-                if (IsSequential(line.command)) {
-                    return false;
+            const bool switching = line.command == Command::SWITCH;
+            if (!switching) {
+                before_line(line);
+                if (!available(line)) {
+                    if (IsSequential(line.command)) return false;
+                    continue;
                 }
-                continue;
             }
             Pc pc = line.condition_count ? 0 : ACCEPT;
             while (pc < REJECT) {
@@ -658,7 +767,7 @@ public:
                 const PhaseScope<Measure> CONDITION("EvaluateCondition");
                 pc = EvaluateCondition(state, c) ? c.on_true : c.on_false;
             }
-            const bool SUCCESS = pc == ACCEPT && action(state, line);
+            const bool SUCCESS = pc == ACCEPT && (switching || action(state, line));
             if (SUCCESS) {
                 CommitAction(state, LINE_INDEX);
                 return true;
@@ -686,7 +795,7 @@ public:
                 AdvanceLine();
                 return true;
             }
-            before_line(line);
+            if (line.command != Command::SWITCH) before_line(line);
             debug_.condition = line.condition_count ? 0 : ACCEPT;
             debug_.phase     = line.condition_count ? DebugPhase::CONDITION : DebugPhase::ACTION;
         } else if (debug_.phase == DebugPhase::CONDITION) {
@@ -705,7 +814,7 @@ public:
                 }
             }
         } else {
-            debug_.action_success = action(state, line);
+            debug_.action_success = line.command == Command::SWITCH || action(state, line);
             if (debug_.action_success) {
                 CommitAction(state, INDEX);
             }
@@ -722,6 +831,19 @@ private:
     void CommitAction(State &state, Pc line_index)
     {
         const auto &line = program_.lines[line_index];
+        if (line.command == Command::SWITCH) {
+            // No skill, resource or timer changes on a switch. Re-entering a section
+            // without a cast or clock advance would repeat the same decisions forever.
+            if (switch_frame_ != state.now) switches_ = 0;
+            switch_frame_ = state.now;
+            const auto target = program_.switch_targets[line_index];
+            if (++switches_ >= program_.SectionCount()) {
+                throw std::runtime_error("macro switch loop: " + std::string(program_.SectionName(target)));
+            }
+            section_ = target;
+            return;
+        }
+        switches_ = 0;
         if constexpr (TrackLastSkill) {
             state.last_skill = line.action_slot;
         }
@@ -735,11 +857,13 @@ private:
     {
         ++debug_.instruction;
         debug_.condition = LINE_ENTRY;
-        debug_.phase     = debug_.instruction == program_.lines.size() ? DebugPhase::FINISHED : DebugPhase::LINE;
+        debug_.phase     = debug_.instruction == program_.Past(section_) ? DebugPhase::FINISHED : DebugPhase::LINE;
     }
 
     const MacroProgram                                                       &program_;
     std::vector<std::uint8_t>                                                 consumed_;
+    Pc                                                                        section_ = 0, switches_ = 0;
+    tick_t                                                                    switch_frame_ = 0;
     [[no_unique_address]] std::conditional_t<Debug, DebugState, NoDebugState> debug_;
 };
 

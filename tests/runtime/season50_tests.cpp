@@ -157,6 +157,45 @@ void CheckItemMacros()
     }
 }
 
+void CheckNamedRotation()
+{
+    auto cfg = engine::Scenario("tx");
+    const auto catalog = cfg.book->Catalog();
+    constexpr auto opener = "/use 风·灭虚\n/scast 三环套月\n";
+    constexpr auto rotation = "/cast [气点>5] 无我无剑\n/cast 三环套月";
+    const auto flat = std::string(opener) + rotation;
+    const auto split = std::string("macro 起手\n") + opener + "/switch [last_skill:三环套月] 常规循环\n\nmacro 常规循环\n" + rotation;
+    auto [macro, errors] = rt::MacroCompiler::Compile(split, rt::CatalogMacroOptions(catalog));
+    CHECK(errors.empty());
+    auto [baseline, invalid] = rt::MacroCompiler::Compile(flat, rt::CatalogMacroOptions(catalog, false));
+    CHECK(invalid.empty());
+    const auto rules = rt::LoadSpecialization(cfg);
+    rt::Simulation<s50::Rules> fast(macro.program, rules), expected(baseline.program, rules);
+    rt::Simulation<s50::Rules, true> debug(macro.program, rules);
+    for (auto seed : { 42u, 712u }) {
+        fast.Start(960, seed);
+        expected.Start(960, seed);
+        debug.Start(960, seed);
+        CHECK(fast.CurrentMacroName() == "起手" && debug.CurrentMacroName() == "起手");
+        debug.SetBreakpoint(3);
+        CHECK(debug.Continue() && debug.DebugControl().paused);
+        CHECK(debug.CurrentMacroName() == "常规循环" && debug.MacroDebugState().instruction == 3);
+        CHECK(debug.GetState().last_skill == rt::CatalogMacroOptions(catalog).resolve_skill("三环套月"));
+        debug.SetBreakpoint(3, false);
+        while (!debug.Finished()) debug.Continue();
+        fast.Run();
+        expected.Run();
+        CHECK(fast.CurrentMacroName() == "常规循环");
+        CHECK(fast.Log().Intents() == expected.Log().Intents());
+        CHECK(fast.Log().Mutations() == expected.Log().Mutations());
+        CHECK(fast.Log().Intents() == debug.Log().Intents());
+        CHECK(fast.Log().Mutations() == debug.Log().Mutations());
+        CHECK(fast.TotalDamage() == debug.TotalDamage());
+    }
+    const rt::BatchOptions options{32, 42, 960, 4};
+    CHECK(rt::RunBatch(macro.program, options, rules).checksum == rt::RunBatch(baseline.program, options, rules).checksum);
+}
+
 void CheckSummaryParity()
 {
     using Summary = rt::Simulation<s50::Rules, false, false, rt::LogMode::DAMAGE_ONLY>;
@@ -1983,6 +2022,7 @@ int main(int argc, char **argv)
     CheckYouLuoPuppet();
     CheckAllBooks();
     CheckItemMacros();
+    CheckNamedRotation();
     CheckSummaryParity();
     CheckRaidBatchReference();
     CheckDotAndCastOrder();

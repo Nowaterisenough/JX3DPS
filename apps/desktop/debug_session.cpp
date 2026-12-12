@@ -166,6 +166,8 @@ void DebugSession::UpdateDebugInfo()
     m_debugInfo.targetId          = PLAYER.targetId;
     m_debugInfo.targetLifePercent = PLAYER.targetLifePercent;
     m_debugInfo.currentMacro      = PLAYER.currentMacro;
+    m_debugInfo.macroPath         = PLAYER.macroPath;
+    m_debugInfo.switchCount       = PLAYER.switchCount;
     m_debugInfo.currentSkill      = PLAYER.lastSkill;
     m_debugInfo.phase             = PLAYER.phase;
     m_debugInfo.condition         = PLAYER.condition;

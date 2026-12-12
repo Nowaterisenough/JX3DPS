@@ -3326,6 +3326,163 @@ private slots:
         QCOMPARE(debugger.GetPlayerState().lastSkill, QStringLiteral("风·灭虚"));
     }
 
+    void foldMacroSections()
+    {
+        MacroEditor editor;
+        editor.resize(460, 260);
+        editor.show();
+        const auto plainWidth = editor.LineNumberAreaWidth();
+        const QString source = QStringLiteral("macro 起手\n/use 风·灭虚\n/switch 循环\n\nmacro 循环\n"
+                                              "/cast [气点>5] 无我无剑\n/cast 三环套月");
+        editor.setPlainText(source);
+        editor.SetBreakpoint(3, true);
+        editor.moveCursor(QTextCursor::End);
+        QCoreApplication::processEvents();
+        QVERIFY(editor.HasFoldRegions());
+        QVERIFY(editor.LineNumberAreaWidth() > plainWidth);
+        auto *gutter = editor.findChild<QWidget *>("lineNumberArea");
+        QVERIFY(gutter);
+        const auto block = [&](int line) { return editor.document()->findBlockByNumber(line - 1); };
+        const auto y = [&](int line) { return editor.cursorRect(QTextCursor(block(line))).center().y(); };
+        const int before = y(5);
+        QTest::mouseClick(gutter, Qt::LeftButton, {}, QPoint(gutter->width() - 8, y(1)));
+        QVERIFY(editor.IsFolded(1));
+        QVERIFY(block(1).isVisible() && !block(2).isVisible() && !block(4).isVisible() && block(5).isVisible());
+        QVERIFY(y(5) < before);
+        QTest::mouseClick(gutter, Qt::LeftButton, {}, QPoint(9, y(6)));
+        QVERIFY(editor.HasBreakpoint(6));
+        QVERIFY(editor.HasBreakpoint(3));
+        QVERIFY(!editor.HasBreakpoint(1));
+        editor.SetAllFolded(true);
+        QVERIFY(editor.IsFolded(1) && editor.IsFolded(5));
+        QVERIFY(editor.textCursor().block().isVisible());
+        QCOMPARE(editor.toPlainText(), source);
+        QVERIFY(!editor.document()->isModified());
+        QVERIFY(!editor.document()->isUndoAvailable());
+        editor.SetCurrentDebugLine(6);
+        QVERIFY(!editor.IsFolded(5) && editor.IsFolded(1));
+        QVERIFY(block(6).isVisible());
+        QCOMPARE(editor.GetCurrentDebugLine(), 6);
+        editor.ClearCurrentDebugLine();
+        editor.SetAllFolded(false);
+        QCOMPARE(y(5), before);
+        editor.ToggleFold(5);
+        QTextCursor edit(editor.document());
+        edit.insertText("# 前置说明\n");
+        QVERIFY(editor.IsFolded(6));
+        QVERIFY(editor.HasBreakpoint(7));
+        editor.undo();
+        QVERIFY(editor.IsFolded(5));
+        QCOMPARE(editor.toPlainText(), source);
+        editor.setPlainText("/cast 三环套月\n/cast 无我无剑");
+        QVERIFY(!editor.HasFoldRegions() && block(2).isVisible());
+        QCOMPARE(editor.LineNumberAreaWidth(), plainWidth);
+    }
+
+    void findAndNavigateFoldedMacro()
+    {
+        Workbench window;
+        window.show();
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *navigator = window.findChild<QComboBox *>("macroNavigator");
+        auto *search = window.findChild<MacroSearchBar *>();
+        const auto source = QStringLiteral("macro 起手\n/use 风·灭虚\n/switch 常规\nmacro 常规\n/cast 三环套月");
+        editor->setPlainText(source);
+        window.findChild<QAction *>("checkMacro")->trigger();
+        window.findChild<QAction *>("collapseMacros")->trigger();
+        QVERIFY(editor->IsFolded(1) && editor->IsFolded(4));
+        search->Open();
+        search->findChild<QLineEdit *>("macroSearchQuery")->setText("三环套月");
+        search->Find();
+        QCOMPARE(editor->textCursor().selectedText(), QStringLiteral("三环套月"));
+        QVERIFY(editor->IsFolded(1) && !editor->IsFolded(4));
+        search->Close();
+        QVERIFY(QMetaObject::invokeMethod(navigator, "activated", Q_ARG(int, 0)));
+        QVERIFY(!editor->IsFolded(1));
+        QCOMPARE(editor->toPlainText(), source);
+        editor->setPlainText("macro 起手\n/cast 不存在\nmacro 常规\n/cast 三环套月");
+        editor->SetAllFolded(true);
+        window.findChild<QAction *>("checkMacro")->trigger();
+        auto *errors = window.findChild<QTableWidget *>("macroProblems");
+        QCOMPARE(errors->rowCount(), 1);
+        emit errors->cellActivated(0, 1);
+        QVERIFY(!editor->IsFolded(1) && editor->IsFolded(3));
+        QCOMPARE(editor->textCursor().blockNumber(), 1);
+    }
+
+    void foldingKeepsSourceLinesAndScrolling()
+    {
+        MacroEditor editor;
+        editor.resize(300, 160);
+        editor.show();
+        const auto source = QStringLiteral("macro 起手\n") + QStringLiteral("/cast [气点>5] 无我无剑\n").repeated(80)
+                            + QStringLiteral("macro 常规\n/cast 三环套月");
+        editor.setPlainText(source);
+        editor.SetBreakpoint(83, true);
+        QTRY_VERIFY(editor.verticalScrollBar()->maximum() > 0);
+        editor.ToggleFold(1);
+        QTRY_COMPARE(editor.verticalScrollBar()->maximum(), 0);
+        editor.setLineWrapMode(QPlainTextEdit::NoWrap);
+        editor.resize(310, 150);
+        QCoreApplication::processEvents();
+        QVERIFY(editor.IsFolded(1));
+        QVERIFY(!editor.document()->findBlockByNumber(80).isVisible());
+        auto *gutter = editor.findChild<QWidget *>("lineNumberArea");
+        const auto last = editor.document()->findBlockByNumber(82);
+        const auto pos = editor.cursorRect(QTextCursor(last)).center();
+        QVERIFY(editor.viewport()->rect().contains(pos));
+        QTest::mouseClick(gutter, Qt::LeftButton, {}, QPoint(9, pos.y()));
+        QVERIFY(editor.GetBreakpoints().isEmpty());
+        editor.SetCurrentDebugLine(56);
+        QVERIFY(!editor.IsFolded(1));
+        QTRY_VERIFY(editor.verticalScrollBar()->maximum() > 0);
+        QVERIFY(editor.viewport()->rect().intersects(editor.cursorRect(QTextCursor(editor.document()->findBlockByNumber(55)))));
+        QCOMPARE(editor.toPlainText(), source);
+        editor.ClearCurrentDebugLine();
+        editor.ToggleFold(1);
+        editor.moveCursor(QTextCursor::Start);
+        editor.moveCursor(QTextCursor::EndOfBlock);
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QVERIFY(!editor.IsFolded(1));
+        QVERIFY(editor.textCursor().block().isVisible());
+    }
+
+    void switchPathRecordsTransitions()
+    {
+        DebugSimulator sim;
+        sim.SetOptions(JX3DPS::engine::Scenario("tx"), 4800, 42);
+        QString error;
+        const QString source = QStringLiteral("macro 起手\n/switch [气点<0] 常规\n/switch 过渡\n"
+                                              "macro 过渡\n/switch 常规\nmacro 常规\n/cast 三环套月");
+        QVERIFY2(sim.Initialize(source, error), qPrintable(error));
+        QVERIFY(sim.SetBreakpoint(7));
+        sim.Continue();
+        const auto info = sim.GetPlayerState();
+        QCOMPARE(info.switchCount, 2u);
+        QCOMPARE(info.macroPath.size(), 3);
+        QCOMPARE(info.macroPath[0].name, QStringLiteral("起手"));
+        QCOMPARE(info.macroPath[1].name, QStringLiteral("过渡"));
+        QCOMPARE(info.macroPath[1].sourceLine, 3);
+        QCOMPARE(info.macroPath[2].sourceLine, 5);
+        QCOMPARE(info.macroPath[2].frame, 0);
+        QCOMPARE(info.macroPath.last().name, info.currentMacro);
+        QVERIFY(sim.Initialize(QStringLiteral("macro 甲\n/switch [last_skill:三环套月] 乙\n/cast 三环套月\n"
+                                             "macro 乙\n/switch [last_skill:三柴剑法] 甲\n/cast 三柴剑法"), error));
+        while (!sim.IsFinished()) sim.Continue();
+        const auto repeated = sim.GetPlayerState();
+        QVERIFY(repeated.switchCount > MacroPathLimit);
+        QCOMPARE(repeated.macroPath.size(), MacroPathLimit);
+        QCOMPARE(repeated.macroPath.last().name, repeated.currentMacro);
+        for (int i = 1; i < repeated.macroPath.size(); ++i) {
+            QVERIFY(repeated.macroPath[i].name != repeated.macroPath[i - 1].name);
+            QVERIFY(repeated.macroPath[i].frame >= repeated.macroPath[i - 1].frame);
+        }
+        sim.Reset();
+        QVERIFY(sim.GetPlayerState().macroPath.isEmpty());
+        QVERIFY(sim.Initialize("/cast 三环套月", error));
+        QVERIFY(sim.GetPlayerState().macroPath.isEmpty());
+    }
+
     void namedMacroNavigationAndDebugging()
     {
         Workbench window;
@@ -3353,21 +3510,29 @@ private slots:
         QCOMPARE(nav->currentText(), QStringLiteral("起手"));
         auto *toggle = window.findChild<QToolButton *>("debugButton");
         toggle->click();
+        auto *path = window.findChild<QLabel *>("macroSwitchPath");
+        QVERIFY(path && !path->isVisible());
+        editor->ToggleFold(5);
         auto *run = window.findChild<QToolButton *>("debugContinueButton");
         run->click();
         QTRY_COMPARE(session->GetState(), DebugSession::PAUSED);
         QCOMPARE(session->GetDebugInfo().currentMacro, QStringLiteral("常规循环"));
         QCOMPARE(session->GetDebugInfo().lineNumber, 6);
         QVERIFY(session->GetDebugInfo().lastStep.contains("切换"));
+        QVERIFY(path->isVisible() && !editor->IsFolded(5));
+        QCOMPARE(path->text(), QStringLiteral("起手 → 常规循环"));
+        QVERIFY(path->toolTip().contains("第 3 行"));
         QVERIFY(QMetaObject::invokeMethod(editor, "CheckSyntax", Qt::DirectConnection));
         QCOMPARE(nav->currentText(), QStringLiteral("常规循环"));
         QVERIFY(!nav->isEnabled());
         window.findChild<QToolButton *>("debugRestartButton")->click();
         QCOMPARE(session->GetDebugInfo().currentMacro, QStringLiteral("起手"));
+        QCOMPARE(path->text(), QStringLiteral("起手"));
         QCOMPARE(nav->currentText(), QStringLiteral("起手"));
         QCOMPARE(session->GetDebugInfo().lineNumber, 2);
         toggle->click();
         QVERIFY(nav->isEnabled());
+        QVERIFY(!path->isVisible() && path->text().isEmpty());
         editor->setPlainText("macro 起手\n/switch 不存在");
         check->trigger();
         auto *problems = window.findChild<QTableWidget *>("macroProblems");

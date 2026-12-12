@@ -1,6 +1,8 @@
 #ifndef DESKTOP_MACRO_EDITOR_H
 #define DESKTOP_MACRO_EDITOR_H
 
+#include <QMap>
+
 #include "controls/code_editor/code_editor.h"
 
 #include "runtime_catalog.h"
@@ -29,6 +31,8 @@ private:
     desktop::Specialization m_specialization = desktop::Specialization::TAI_XU;
     QCompleter             *m_completer      = nullptr;
     QStandardItemModel     *m_candidates;
+    QMap<int, QString>      m_sections;
+    void                    UpdateSections();
     int                     m_revision = -1, m_position = -1, m_begin = 0, m_end = 0;
     void                    UpdateCompletion(bool requested);
     void                    InsertCompletion(const QModelIndex &index);

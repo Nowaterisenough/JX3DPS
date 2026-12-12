@@ -213,6 +213,7 @@ void MacroSearchBar::Find(bool backwards)
     if (WRAPPED) {
         index = backwards ? static_cast<int>(m_matches.size()) - 1 : 0;
     }
+    m_editor->RevealLine(m_matches[index].blockNumber() + 1);
     m_editor->setTextCursor(m_matches[index]);
     m_editor->centerCursor();
     UpdateStatus(WRAPPED ? QStringLiteral("已循环查找") : QString{});

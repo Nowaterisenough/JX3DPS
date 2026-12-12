@@ -153,7 +153,22 @@ MacroEditor::MacroEditor(QWidget *parent) : CodeEditor(parent)
             m_completer->popup()->hide();
         }
     });
-    connect(this, &QPlainTextEdit::textChanged, this, [this] { m_completer->popup()->hide(); });
+    connect(this, &QPlainTextEdit::textChanged, this, [this] {
+        m_completer->popup()->hide();
+        UpdateSections();
+    });
+}
+
+void MacroEditor::UpdateSections()
+{
+    // Folding and /switch completion also work while the body is incomplete.
+    static const QRegularExpression header(QStringLiteral(R"(^\s*macro[ \t]+([^\s\[\]]+)\s*$)"));
+    m_sections.clear();
+    for (auto block = document()->begin(); block.isValid(); block = block.next()) {
+        const auto match = header.match(block.text());
+        if (match.hasMatch()) m_sections.insert(block.blockNumber() + 1, match.captured(1));
+    }
+    SetFoldHeaders(m_sections.keys());
 }
 
 void MacroEditor::SetSpecialization(desktop::Specialization specialization)
@@ -267,19 +282,11 @@ void MacroEditor::UpdateCompletion(bool requested)
             ADD(kind, "0 至 1 的比例，需要比较符");
         }
     } else if (context.scope == Scope::SWITCH_TARGET) {
-        // The line being edited can be incomplete, so do not require a successful compile.
-        static const QRegularExpression header(QStringLiteral(R"(^\s*macro[ \t]+([^\s\[\]]+)\s*$)"));
         QString current;
-        QList<QPair<QString, int>> sections;
-        for (auto block = document()->begin(); block.isValid(); block = block.next()) {
-            const auto match = header.match(block.text());
-            if (!match.hasMatch()) continue;
-            const auto name = match.captured(1);
-            if (block.blockNumber() <= CURSOR.blockNumber()) current = name;
-            sections.append({ name, block.blockNumber() + 1 });
-        }
-        for (const auto &[name, line] : sections)
-            if (name != current) ADD(name, tr("切换宏 · 第 %1 行").arg(line));
+        const auto next = m_sections.upperBound(CURSOR.blockNumber() + 1);
+        if (next != m_sections.cbegin()) current = std::prev(next).value();
+        for (auto it = m_sections.cbegin(); it != m_sections.cend(); ++it)
+            if (it.value() != current) ADD(it.value(), tr("切换宏 · 第 %1 行").arg(it.key()));
     } else if (context.scope == Scope::ITEM) {
         for (const auto &item : CATALOG.items) ADD(Name(item.name), ItemDescription(item.slot));
     } else if (context.scope == Scope::SKILL || context.scope == Scope::ACTION_REFERENCE) {

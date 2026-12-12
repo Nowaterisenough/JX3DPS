@@ -117,7 +117,10 @@ QString MacroHelp(desktop::Specialization specialization)
         "<code>/switch 名称</code> 立即切换到目标宏，保留资源、冷却和增益。也可写成 "
         "<code>/switch [tlife&lt;0.5] 斩杀</code>。未切换时只重复当前段。宏名不可重复或包含空格。</p>"
         "<pre>macro 起手\n/use 风·灭虚\n/switch 常规循环\n\nmacro 常规循环\n/cast %2</pre>"
-        "<p>编辑区的宏名下拉框用于定位代码，不会改变每场的起始宏。/scast 和 /sfcast 在同一场里切回原宏时不会重置。</p>"
+        "<p>编辑时可用宏名下拉框定位代码，不改变起始宏。点宏名左侧的箭头可折叠或展开一段，"
+        "「编辑」菜单可折叠或展开全部。查找或调试到隐藏行时会自动展开。</p>"
+        "<p>调试时上方显示实际切换路径，末尾高亮的是当前宏。悬停查看切换帧和来源行。"
+        "/scast 和 /sfcast 在同一场里切回原宏时不会重置。</p>"
         "<h3>主动装备</h3><p>输入 /use 和空格，选择腰坠特效名或本心法的橙武名。支持与 /cast 相同的条件，"
         "例如 <code>/use [tlife&lt;0.5] 风·灭虚</code>。请在配装中勾选对应特效，未启用时会跳过该行。</p>")
         .arg(QKeySequence(DebugToolbar::RestartKey).toString(QKeySequence::NativeText), example.toHtmlEscaped());
@@ -163,6 +166,7 @@ struct Workbench::Impl
     QLabel                 *emptyReport;
     CodeEditor             *editor;
     QComboBox              *macroNavigator;
+    MacroPathLabel         *macroPath;
     MacroSearchBar         *search;
     SimulationOptions      *options;
     SimulationToolbar      *simToolbar;
@@ -391,6 +395,9 @@ struct Workbench::Impl
         macroNavigator->setFixedWidth(150);
         macroNavigator->hide();
         document_info_layout->addWidget(macroNavigator);
+        macroPath = new MacroPathLabel(document_info);
+        macroPath->hide();
+        document_info_layout->addWidget(macroPath, 1);
         editor_layout->addWidget(document_info);
         auto *macro_editor = new MacroEditor(editorPage);
         macro_editor->itemEnabled = [this](const QString &name) { return options->IsItemEnabled(name); };
@@ -398,6 +405,7 @@ struct Workbench::Impl
         QObject::connect(macroNavigator, &QComboBox::activated, editor, [this](int index) {
             const auto block = editor->document()->findBlockByNumber(macroNavigator->itemData(index).toInt() - 1);
             if (!block.isValid() || editor->isReadOnly()) return;
+            if (editor->IsFolded(block.blockNumber() + 1)) editor->ToggleFold(block.blockNumber() + 1);
             editor->setTextCursor(QTextCursor(block));
             editor->centerCursor();
             editor->setFocus();
@@ -430,6 +438,16 @@ struct Workbench::Impl
             macro_editor->Complete();
         });
         menu->addActions({ find, replace, completeAction });
+        auto *collapseMacros = menu->addAction(QStringLiteral("折叠所有宏"));
+        auto *expandMacros = menu->addAction(QStringLiteral("展开所有宏"));
+        collapseMacros->setObjectName(QStringLiteral("collapseMacros"));
+        expandMacros->setObjectName(QStringLiteral("expandMacros"));
+        QObject::connect(collapseMacros, &QAction::triggered, editor, [this] { editor->SetAllFolded(true); });
+        QObject::connect(expandMacros, &QAction::triggered, editor, [this] { editor->SetAllFolded(false); });
+        QObject::connect(menu, &QMenu::aboutToShow, editor, [this, collapseMacros, expandMacros] {
+            collapseMacros->setVisible(editor->HasFoldRegions());
+            expandMacros->setVisible(editor->HasFoldRegions());
+        });
         auto *convertItems = menu->addAction(QStringLiteral("将旧装备指令改为 /use"));
         convertItems->setObjectName(QStringLiteral("convertItemCommands"));
         QObject::connect(convertItems, &QAction::triggered, macro_editor, &MacroEditor::ConvertItemCommands);
@@ -683,7 +701,9 @@ struct Workbench::Impl
         QObject::connect(editor, &CodeEditor::BreakpointAdded, window, UPDATE_BREAKPOINTS);
         QObject::connect(editor, &CodeEditor::BreakpointRemoved, window, UPDATE_BREAKPOINTS);
         QObject::connect(breakpointList, &QListWidget::itemActivated, window, [this](QListWidgetItem *item) {
-            editor->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(item->data(Qt::UserRole).toInt() - 1)));
+            const int line = item->data(Qt::UserRole).toInt();
+            editor->RevealLine(line);
+            editor->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(line - 1)));
             editor->centerCursor();
         });
         QObject::connect(macroSteps, &MacroTracePanel::SourceRequested, window, [this](const QString &source, int line) {
@@ -696,6 +716,7 @@ struct Workbench::Impl
                 return;
             }
             ShowEditor();
+            editor->RevealLine(line);
             editor->setTextCursor(QTextCursor(BLOCK));
             editor->centerCursor();
             editor->setFocus();
@@ -777,6 +798,8 @@ struct Workbench::Impl
             if (state == DebugSession::STOPPED) {
                 statePanel->Clear();
                 inspector->clear();
+                macroPath->SetPath({}, 0);
+                UpdateMacroHeader();
                 if (statusKind == Status::Activity) ShowStatus({});
             } else if (state == DebugSession::RUNNING || state == DebugSession::PAUSED) {
                 ShowStatus(state == DebugSession::RUNNING ? QStringLiteral("调试运行中") : QStringLiteral("调试已暂停"), Status::Activity);
@@ -790,6 +813,8 @@ struct Workbench::Impl
                 info.currentSkill
             };
             statePanel->UpdateState(STATE);
+            macroPath->SetPath(info.macroPath, info.switchCount);
+            UpdateMacroHeader();
             if (info.lineNumber > 0) SelectMacroAt(info.lineNumber);
             QString html;
             const auto section = [&](const QString &title, const QString &body) {
@@ -798,7 +823,6 @@ struct Workbench::Impl
                             .arg(desktop::theme::AccentColor(inspector).name(), title.toHtmlEscaped(),
                                  body.toHtmlEscaped().replace('\n', QStringLiteral("<br>")));
             };
-            if (!macroNavigator->isHidden()) section(QStringLiteral("当前宏"), info.currentMacro);
             section(QStringLiteral("下一阶段"), info.condition.isEmpty() ? info.phase : info.condition);
             section(QStringLiteral("上一步执行结果"), info.lastStep.isEmpty() ? QStringLiteral("尚未执行。") : info.lastStep);
             section(QStringLiteral("资源与目标"), info.details.mid(0, info.firstBuff).join('\n'));
@@ -878,7 +902,7 @@ struct Workbench::Impl
                 macroNavigator->addItem(section.name.empty() ? QStringLiteral("起始段") : desktop::Text(section.name),
                                         section.line ? section.line : 1);
             }
-            macroNavigator->setVisible(!sections.empty());
+            UpdateMacroHeader();
             // A delayed syntax check can finish after execution reached a breakpoint.
             SelectMacroAt(editor->isReadOnly() ? editor->GetCurrentDebugLine() : editor->textCursor().blockNumber() + 1);
             macroItems.clear();
@@ -902,6 +926,7 @@ struct Workbench::Impl
         });
         QObject::connect(problems, &QTableWidget::cellActivated, window, [this](int row, int) {
             const int LINE = problems->item(row, 0)->text().toInt();
+            editor->RevealLine(LINE);
             editor->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(LINE - 1)));
             editor->setFocus();
         });
@@ -1453,6 +1478,14 @@ struct Workbench::Impl
                                    .arg(INFO.currentFrame)
                                    .arg(INFO.currentSeconds, 0, 'f', 2)
                                    .arg(INFO.lineNumber > 0 ? QStringLiteral(" · 第 %1 行").arg(INFO.lineNumber) : QString{}));
+    }
+
+    void UpdateMacroHeader()
+    {
+        const bool path = !macroPath->text().isEmpty();
+        documentLabel->setVisible(!path);
+        macroNavigator->setVisible(!path && macroNavigator->count() > 0);
+        macroPath->setVisible(path);
     }
 
     void SelectMacroAt(int line)

@@ -42,6 +42,8 @@ public:
         int     lineNumber{}; // 当前执行行号（1-based）
         int     frameIndex{}; // 当前帧索引
         QString currentMacro; // 当前宏名称
+        MacroPath macroPath;
+        quint64   switchCount = 0;
         QString currentSkill; // 当前技能名称
 
         // 玩家状态

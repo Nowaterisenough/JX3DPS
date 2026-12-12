@@ -66,6 +66,8 @@ public:
         int         currentFrame;
         double      currentSeconds;
         QString     currentMacro;
+        MacroPath   macroPath;
+        quint64     switchCount = 0;
         QString     lastSkill;
         int         currentMacroLine; // 当前执行的宏行号（1-based）
         QString     phase;

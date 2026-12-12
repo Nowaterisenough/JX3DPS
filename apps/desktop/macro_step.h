@@ -6,6 +6,19 @@
 #include <QVector>
 
 inline constexpr int MacroStepHistoryLimit = 2048;
+inline constexpr int MacroPathLimit = 32;
+
+struct MacroVisit
+{
+    QString name;
+    int     frame;
+    int     sourceLine; // The /switch line, or zero for the initial section.
+
+    bool operator==(const MacroVisit &) const = default;
+};
+
+using MacroPath = QList<MacroVisit>;
+
 enum class MacroStepKind
 {
     CONDITION,

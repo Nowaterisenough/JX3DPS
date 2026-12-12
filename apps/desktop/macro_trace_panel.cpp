@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPalette>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -18,6 +19,74 @@
 #include <QVBoxLayout>
 
 #include "src/global/types.h"
+#include "controls/theme/workbench_theme.h"
+
+MacroPathLabel::MacroPathLabel(QWidget *parent) : QLabel(parent)
+{
+    setObjectName(QStringLiteral("macroSwitchPath"));
+    setTextFormat(Qt::PlainText);
+    setFixedHeight(28);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+}
+
+void MacroPathLabel::SetPath(const MacroPath &path, quint64 switchCount)
+{
+    if (m_switchCount == switchCount && m_path == path) return;
+    m_path = path;
+    m_switchCount = switchCount;
+    QStringList names, details;
+    if (switchCount >= MacroPathLimit) names.append(QStringLiteral("…"));
+    for (const auto &visit : path) {
+        names.append(visit.name);
+        details.append(visit.sourceLine == 0 ? tr("起始宏 · %1").arg(visit.name)
+            : tr("第 %1 帧 · 第 %2 行 → %3").arg(visit.frame).arg(visit.sourceLine).arg(visit.name));
+    }
+    setText(names.join(QStringLiteral(" → ")));
+    setAccessibleName(tr("宏切换路径 %1").arg(text()));
+    auto summary = tr("已切换 %1 次").arg(switchCount);
+    if (switchCount >= MacroPathLimit) summary += tr(" · 显示最近 %1 段").arg(MacroPathLimit);
+    summary += '\n' + details.join('\n');
+    setToolTip(path.isEmpty() ? QString{} : QStringLiteral("<qt>%1</qt>").arg(summary.toHtmlEscaped().replace('\n', "<br>")));
+    update();
+}
+
+void MacroPathLabel::paintEvent(QPaintEvent *)
+{
+    if (m_path.isEmpty()) return;
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const auto fm = fontMetrics();
+    const auto caption = tr("切换路径");
+    p.setPen(QColor(desktop::theme::Muted));
+    p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, caption);
+    int x = fm.horizontalAdvance(caption) + 12;
+    const auto separator = QStringLiteral("  →  ");
+    const int gap = fm.horizontalAdvance(separator);
+    const auto &current = m_path.last().name;
+    const int available = qMax(0, width() - x - 16);
+    const int currentWidth = qMin(available, fm.horizontalAdvance(current));
+    int free = available - currentWidth;
+    QString history;
+    const int ellipsis = fm.horizontalAdvance(QStringLiteral("…")) + gap;
+    auto first = m_path.size() - 1;
+    while (first > 0) {
+        const int cost = fm.horizontalAdvance(m_path[first - 1].name) + gap;
+        if (cost + ((first > 1 || m_switchCount >= MacroPathLimit) ? ellipsis : 0) > free) break;
+        history.prepend(m_path[--first].name + separator);
+        free -= cost;
+    }
+    if ((first > 0 || m_switchCount >= MacroPathLimit) && free >= ellipsis) history.prepend(QStringLiteral("…") + separator);
+    p.drawText(QRect(x, 0, width() - x, height()), Qt::AlignLeft | Qt::AlignVCenter, history);
+    x += fm.horizontalAdvance(history);
+    const auto accent = desktop::theme::AccentColor(this);
+    auto background = accent;
+    background.setAlpha(38);
+    p.setPen(Qt::NoPen);
+    p.setBrush(background);
+    p.drawRoundedRect(QRect(x, 3, currentWidth + 16, height() - 6), 5, 5);
+    p.setPen(accent);
+    p.drawText(QRect(x + 8, 0, currentWidth, height()), Qt::AlignCenter, fm.elidedText(current, Qt::ElideRight, currentWidth));
+}
 
 namespace {
 QString Kind(MacroStepKind kind)

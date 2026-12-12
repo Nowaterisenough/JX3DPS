@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QMap>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -84,6 +85,7 @@ constexpr int BREAKPOINT_LEFT_MARGIN   = 6;
 constexpr int BREAKPOINT_CIRCLE_SIZE   = 8;
 constexpr int BREAKPOINT_SPACING       = 4;
 constexpr int LINE_NUMBER_RIGHT_MARGIN = 6;
+constexpr int FOLD_WIDTH               = 16;
 
 // 语法错误相关颜色
 constexpr int ERROR_COLOR_R = 255;
@@ -248,6 +250,13 @@ public:
     QScopedPointer<JX3MacroSyntaxHighlighter> jx3MacroHighlighter;
     QSet<int>                                 breakpoints; // 断点集合（行号从1开始）
     QVector<QTextBlock>                       breakpointBlocks;
+    struct Fold
+    {
+        QTextBlock header;
+        int lastLine;
+        bool collapsed;
+    };
+    QMap<int, Fold> folds; // Original, one-based document lines, independent of wrapping.
     int                                       currentDebugLine{ -1 }; // 当前调试行（-1表示无）
 
     // 语法检测
@@ -278,7 +287,12 @@ CodeEditor::CodeEditor(QWidget *parent) : QPlainTextEdit(parent), d_ptr(new Code
     // 连接信号
     connect(this, &CodeEditor::blockCountChanged, this, &CodeEditor::UpdateLineNumberAreaWidth);
     connect(this, &CodeEditor::updateRequest, this, &CodeEditor::UpdateLineNumberArea);
-    connect(this, &CodeEditor::cursorPositionChanged, this, &CodeEditor::HighlightCurrentLine);
+    connect(this, &CodeEditor::cursorPositionChanged, this, [this] {
+        // Inserting text above a fold can move a visible cursor before the
+        // textChanged handler has updated the section's line numbers.
+        if (!textCursor().block().isVisible()) RevealLine(textCursor().blockNumber() + 1);
+        HighlightCurrentLine();
+    });
     connect(document(), &QTextDocument::contentsChange, this, &CodeEditor::SyncBreakpoints);
 
     // 连接语法检测信号
@@ -313,9 +327,10 @@ CodeEditor::CodeEditor(QWidget *parent) : QPlainTextEdit(parent), d_ptr(new Code
 
 CodeEditor::~CodeEditor()
 {
-    // Destroying the highlighter can notify the document after the private
-    // breakpoint storage has started to be destroyed.
+    // The highlighter can emit both document and editor signals after the
+    // breakpoint and folding state has started to be destroyed.
     disconnect(document(), nullptr, this, nullptr);
+    disconnect(this, nullptr, this, nullptr);
 }
 
 int CodeEditor::LineNumberAreaWidth()
@@ -335,12 +350,14 @@ int CodeEditor::LineNumberAreaWidth()
     // 为断点区域预留空间：左边距(6) + 圆圈(8) + 间距(4) + 行号 + 右边距(6)
     constexpr int BREAKPOINT_AREA_WIDTH = BREAKPOINT_LEFT_MARGIN + BREAKPOINT_CIRCLE_SIZE + BREAKPOINT_SPACING;
     const int SPACE = BREAKPOINT_AREA_WIDTH + (fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits) + LINE_NUMBER_RIGHT_MARGIN;
-    return SPACE;
+    return SPACE + (d->folds.isEmpty() ? 0 : FOLD_WIDTH);
 }
 
 void CodeEditor::UpdateLineNumberAreaWidth(int /* newBlockCount */)
 {
-    setViewportMargins(LineNumberAreaWidth(), 0, 0, 0);
+    const int width = LineNumberAreaWidth();
+    setViewportMargins(width, 0, 0, 0);
+    d_ptr->lineNumberArea->resize(width, contentsRect().height());
 }
 
 void CodeEditor::UpdateLineNumberArea(const QRect &rect, int dy)
@@ -373,6 +390,32 @@ void CodeEditor::paintEvent(QPaintEvent *event)
     // 先调用基类绘制
     QPlainTextEdit::paintEvent(event);
 
+    if (!d->folds.isEmpty()) {
+        QPainter p(viewport());
+        p.setRenderHint(QPainter::Antialiasing);
+        for (const auto &fold : std::as_const(d->folds)) {
+            if (!fold.collapsed || !fold.header.isValid()) continue;
+            QTextCursor end(fold.header);
+            end.movePosition(QTextCursor::EndOfBlock);
+            const auto caret = cursorRect(end);
+            if (caret.bottom() < 0 || caret.top() > viewport()->height()) continue;
+            const int line = fold.header.blockNumber() + 1;
+            const auto points = std::count_if(d->breakpoints.cbegin(), d->breakpoints.cend(),
+                                             [&](int value) { return value > line && value <= fold.lastLine; });
+            auto text = tr("… %1 行").arg(fold.lastLine - line);
+            if (points) text += tr(" · %1 个断点").arg(points);
+            const int x = caret.right() + 10;
+            const int width = qMin(viewport()->width() - x, fontMetrics().horizontalAdvance(text) + 12);
+            if (width <= 12) continue;
+            const QRect badge(x, caret.top() + 1, width, caret.height() - 2);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor("#35353d"));
+            p.drawRoundedRect(badge, 4, 4);
+            p.setPen(QColor(points ? "#f0adab" : "#b4b4c0"));
+            p.drawText(badge, Qt::AlignCenter, fontMetrics().elidedText(text, Qt::ElideRight, width - 8));
+        }
+    }
+
     // 如果没有语法错误，直接返回
     if (!d->syntaxCheckEnabled || d->syntaxErrors.isEmpty()) {
         return;
@@ -403,8 +446,8 @@ void CodeEditor::paintEvent(QPaintEvent *event)
         const int          LINE_NUMBER = it.key();
         const QStringList &messages    = it.value();
 
-        const QTextBlock BLOCK = document()->findBlockByLineNumber(LINE_NUMBER - 1);
-        if (!BLOCK.isValid()) {
+        const QTextBlock BLOCK = document()->findBlockByNumber(LINE_NUMBER - 1);
+        if (!BLOCK.isValid() || !BLOCK.isVisible()) {
             continue;
         }
 
@@ -433,8 +476,8 @@ void CodeEditor::HighlightCurrentLine()
     // 1. 绘制语法错误下划线（最底层）
     if (d->syntaxCheckEnabled && !d->syntaxErrors.isEmpty()) {
         for (const SyntaxError &error : d->syntaxErrors) {
-            const QTextBlock BLOCK = document()->findBlockByLineNumber(error.line - 1);
-            if (!BLOCK.isValid()) {
+            const QTextBlock BLOCK = document()->findBlockByNumber(error.line - 1);
+            if (!BLOCK.isValid() || !BLOCK.isVisible()) {
                 continue;
             }
 
@@ -451,15 +494,18 @@ void CodeEditor::HighlightCurrentLine()
 
             error_selection.format = format;
             error_selection.cursor = QTextCursor(BLOCK);
-            error_selection.cursor.setPosition(BLOCK.position() + error.column);
-            error_selection.cursor.setPosition(BLOCK.position() + error.column + error.length, QTextCursor::KeepAnchor);
+            // A previous diagnostic can outlive the text until the delayed check runs.
+            const int start = qBound(0, error.column, BLOCK.length() - 1);
+            const int end = qBound(start, error.column + error.length, BLOCK.length() - 1);
+            error_selection.cursor.setPosition(BLOCK.position() + start);
+            error_selection.cursor.setPosition(BLOCK.position() + end, QTextCursor::KeepAnchor);
             extra_selections.append(error_selection);
         }
     }
 
     // 2. 绘制调试行高亮（黄色背景）
     if (d->currentDebugLine > 0) {
-        const QTextBlock DEBUG_BLOCK = document()->findBlockByLineNumber(d->currentDebugLine - 1);
+        const QTextBlock DEBUG_BLOCK = document()->findBlockByNumber(d->currentDebugLine - 1);
         if (DEBUG_BLOCK.isValid()) {
             QTextEdit::ExtraSelection debug_selection;
             debug_selection.format.setBackground(QColor(DEBUG_BG_R, DEBUG_BG_G, DEBUG_BG_B, DEBUG_BG_ALPHA));
@@ -496,6 +542,103 @@ void CodeEditor::SetSearchMatches(const QList<QTextCursor> &matches)
     HighlightCurrentLine();
 }
 
+void CodeEditor::SetFoldHeaders(const QList<int> &lines)
+{
+    Q_D(CodeEditor);
+    QSet<int> collapsed;
+    bool wasFolded = false;
+    for (const auto &fold : std::as_const(d->folds)) {
+        if (!fold.collapsed) continue;
+        wasFolded = true;
+        if (fold.header.isValid()) collapsed.insert(fold.header.blockNumber() + 1);
+    }
+    const bool hadHeaders = !d->folds.isEmpty();
+    d->folds.clear();
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const int first = lines[i];
+        const int last = i + 1 < lines.size() ? lines[i + 1] - 1 : blockCount();
+        if (last <= first) continue;
+        const auto header = document()->findBlockByNumber(first - 1);
+        if (last == first + 1 && header.next().text().trimmed().isEmpty()) continue;
+        d->folds.insert(first, { header, last, collapsed.contains(first) });
+    }
+    if (hadHeaders != HasFoldRegions()) {
+        UpdateLineNumberAreaWidth(0);
+        d->lineNumberArea->setToolTip(d->folds.isEmpty() ? QString{} : tr("点击箭头折叠或展开宏，点击指令行号切换断点"));
+    }
+    if (wasFolded) ApplyFolds();
+    d->lineNumberArea->update();
+}
+
+bool CodeEditor::HasFoldRegions() const { return !d_ptr->folds.isEmpty(); }
+
+bool CodeEditor::IsFolded(int headerLine) const
+{
+    const auto it = d_ptr->folds.constFind(headerLine);
+    return it != d_ptr->folds.cend() && it->collapsed;
+}
+
+void CodeEditor::ToggleFold(int headerLine)
+{
+    auto it = d_ptr->folds.find(headerLine);
+    if (it == d_ptr->folds.end()) return;
+    it->collapsed = !it->collapsed;
+    ApplyFolds();
+}
+
+void CodeEditor::SetAllFolded(bool folded)
+{
+    if (!HasFoldRegions()) return;
+    for (auto &fold : d_ptr->folds) fold.collapsed = folded;
+    ApplyFolds();
+}
+
+void CodeEditor::RevealLine(int line)
+{
+    if (line < 1 || !HasFoldRegions()) return;
+    auto it = d_ptr->folds.lowerBound(line);
+    if (it == d_ptr->folds.begin()) return;
+    --it;
+    if (it->collapsed && line <= it->lastLine) ToggleFold(it.key());
+}
+
+void CodeEditor::ApplyFolds()
+{
+    Q_D(CodeEditor);
+    // Hide layout blocks only. Do not replace the document or create undo entries.
+    int hiddenThrough = 0;
+    int header = 0;
+    int moveTo = 0;
+    const int cursorLine = textCursor().blockNumber() + 1;
+    auto section = d->folds.cbegin();
+    for (auto block = document()->begin(); block.isValid(); block = block.next()) {
+        const int line = block.blockNumber() + 1;
+        const bool visible = line > hiddenThrough;
+        if (section != d->folds.cend() && line == section.key()) {
+            if (section->collapsed) {
+                header = line;
+                hiddenThrough = section->lastLine;
+            }
+            ++section;
+        }
+        if (!visible && line == cursorLine) moveTo = header;
+        if (block.isVisible() == visible && (visible || block.lineCount() == 0)) continue;
+        block.setVisible(visible);
+        block.setLineCount(visible ? qMax(1, block.layout()->lineCount()) : 0);
+    }
+    auto *layout = static_cast<QPlainTextDocumentLayout *>(document()->documentLayout());
+    layout->requestUpdate();
+    emit layout->documentSizeChanged(layout->documentSize());
+    if (moveTo) {
+        QTextCursor cursor(document()->findBlockByNumber(moveTo - 1));
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        setTextCursor(cursor);
+    }
+    HighlightCurrentLine();
+    d->lineNumberArea->update();
+    viewport()->update();
+}
+
 void CodeEditor::LineNumberAreaPaintEvent(QPaintEvent *event)
 {
     Q_D(CodeEditor);
@@ -515,6 +658,7 @@ void CodeEditor::LineNumberAreaPaintEvent(QPaintEvent *event)
     // 断点圆圈参数
     constexpr int BREAKPOINT_SIZE   = 8; // 断点圆圈直径（更小更精致）
     constexpr int BREAKPOINT_MARGIN = 6; // 断点左边距
+    const int numbersEnd = d->lineNumberArea->width() - (d->folds.isEmpty() ? 0 : FOLD_WIDTH);
 
     while (block.isValid() && top <= event->rect().bottom()) {
         if (block.isVisible() && bottom >= event->rect().top()) {
@@ -549,7 +693,7 @@ void CodeEditor::LineNumberAreaPaintEvent(QPaintEvent *event)
 
                 // 2. 重新绘制行号（黑色，覆盖在黄色背景上）
                 painter.setPen(QColor(0, 0, 0)); // 黑色行号
-                painter.drawText(TEXT_X, top, d->lineNumberArea->width() - TEXT_X - 6, fontMetrics().height(), Qt::AlignRight, NUMBER);
+                painter.drawText(TEXT_X, top, numbersEnd - TEXT_X - 6, fontMetrics().height(), Qt::AlignRight, NUMBER);
 
                 // 3. 如果有断点，重新绘制断点（黑色，覆盖在黄色背景上）
                 if (d->breakpoints.contains(LINE_NUMBER)) {
@@ -560,13 +704,21 @@ void CodeEditor::LineNumberAreaPaintEvent(QPaintEvent *event)
                 }
             } else {
                 // 正常绘制行号（无调试高亮时）
-                painter.drawText(TEXT_X, top, d->lineNumberArea->width() - TEXT_X - 6, fontMetrics().height(), Qt::AlignRight, NUMBER);
+                painter.drawText(TEXT_X, top, numbersEnd - TEXT_X - 6, fontMetrics().height(), Qt::AlignRight, NUMBER);
+            }
+            if (const auto fold = d->folds.constFind(LINE_NUMBER); fold != d->folds.cend()) {
+                painter.save();
+                painter.translate(numbersEnd + 6, top + fontMetrics().height() / 2);
+                if (fold->collapsed) painter.rotate(-90);
+                painter.setPen(QPen(QColor("#adb6c4"), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                painter.drawPolyline(QPolygonF{ {-4., -2.}, {0., 2.}, {4., -2.} });
+                painter.restore();
             }
         }
 
         block  = block.next();
         top    = bottom;
-        bottom = top + qRound(blockBoundingRect(block).height());
+        bottom = top + (block.isValid() && block.isVisible() ? qRound(blockBoundingRect(block).height()) : 0);
         ++block_number;
     }
 }
@@ -578,6 +730,14 @@ void CodeEditor::keyPressEvent(QKeyEvent *event)
         return;
     }
     Q_D(CodeEditor);
+
+    // Never join or split a line across an invisible section boundary.
+    const auto here = textCursor();
+    if (here.atBlockEnd() && IsFolded(here.blockNumber() + 1) &&
+        (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
+        ToggleFold(here.blockNumber() + 1);
+    }
+    if (here.atBlockStart() && event->key() == Qt::Key_Backspace) RevealLine(here.blockNumber());
 
     // Tab 键转换为空格
     if (event->key() == Qt::Key_Tab) {
@@ -1072,6 +1232,14 @@ void CodeEditor::SetCurrentDebugLine(int line_number)
 {
     Q_D(CodeEditor);
     d->currentDebugLine = line_number;
+    if (line_number > 0) {
+        RevealLine(line_number);
+        const auto block = document()->findBlockByNumber(line_number - 1);
+        if (block.isValid() && !viewport()->rect().intersects(cursorRect(QTextCursor(block)))) {
+            setTextCursor(QTextCursor(block));
+            centerCursor();
+        }
+    }
     d->lineNumberArea->update(); // 重绘行号区域
     HighlightCurrentLine();      // 重绘代码区域高亮
 }
@@ -1104,20 +1272,31 @@ void LineNumberArea::mousePressEvent(QMouseEvent *event)
         int        bottom = top + qRound(codeEditor->blockBoundingRect(block).height());
 
         while (block.isValid()) {
-            if (top <= event->pos().y() && event->pos().y() < bottom) {
+            if (block.isVisible() && top <= event->pos().y() && event->pos().y() < bottom) {
                 const int LINE_NUMBER = block_number + 1; // 行号从1开始
-                codeEditor->ToggleBreakpoint(LINE_NUMBER);
-                break;
+                if (codeEditor->d_ptr->folds.contains(LINE_NUMBER)) {
+                    codeEditor->ToggleFold(LINE_NUMBER);
+                } else if (!codeEditor->HasFoldRegions() || event->pos().x() < width() - FOLD_WIDTH) {
+                    codeEditor->ToggleBreakpoint(LINE_NUMBER);
+                }
+                event->accept();
+                return;
             }
 
             block  = block.next();
             top    = bottom;
-            bottom = top + qRound(codeEditor->blockBoundingRect(block).height());
+            bottom = top + (block.isValid() && block.isVisible() ? qRound(codeEditor->blockBoundingRect(block).height()) : 0);
             ++block_number;
         }
     }
 
     QWidget::mousePressEvent(event);
+}
+
+void LineNumberArea::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) event->accept();
+    else QWidget::mouseReleaseEvent(event);
 }
 
 // ============================================================================

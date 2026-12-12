@@ -159,10 +159,20 @@ struct DebugSimulator::Impl
     std::size_t                         historyCursor = 0, attributeCursor = 0;
     std::deque<rt::MacroObservation>    pendingSteps;
     std::optional<rt::MacroObservation> lastStep;
+    MacroPath                           macroPath;
+    quint64                             switchCount = 0;
 
     static void Observe(void *context, const rt::MacroObservation &step)
     {
         auto &self = *static_cast<Impl *>(context);
+        // Continue can execute multiple switches before the next UI update.
+        if (step.phase == rt::DebugPhase::ACTION && step.result &&
+            self.macro.program.lines[step.instruction].command == rt::Command::SWITCH) {
+            const auto &source = self.macro.source[step.instruction];
+            if (self.macroPath.size() == MacroPathLimit) self.macroPath.removeFirst();
+            self.macroPath.append({ desktop::Text(source.action), step.frame, static_cast<int>(source.line) });
+            ++self.switchCount;
+        }
         if (self.pendingSteps.size() == MacroStepHistoryLimit) {
             self.pendingSteps.pop_front();
         }
@@ -208,6 +218,10 @@ bool DebugSimulator::Initialize(const QString &macro_text, QString &error_messag
                                                 (static_cast<std::size_t>(d->duration) * 40) + 128);
         simulation->SetDebugObserver(&Impl::Observe, d.get());
         simulation->Start(d->duration, d->seed);
+        if (!d->macro.program.sections.empty()) {
+            const auto entry = simulation->CurrentMacroName();
+            d->macroPath.append({ entry.empty() ? QStringLiteral("起始段") : desktop::Text(entry), 0, 0 });
+        }
         d->initialBuffs = InitialBuffEvents(simulation->GetState(), d->Class());
         d->initialState = simulation->GetState();
         d->simulation   = std::move(simulation);
@@ -307,6 +321,8 @@ DebugSimulator::PlayerState DebugSimulator::GetPlayerState() const
     result.currentFrame      = state.now;
     result.currentSeconds    = JX3DPS::FramesToSeconds(state.now);
     result.currentMacro = desktop::Text(simulation->CurrentMacroName());
+    result.macroPath = d->macroPath;
+    result.switchCount = d->switchCount;
     if (result.currentMacro.isEmpty()) {
         result.currentMacro = d->macro.program.sections.empty() ? desktop::ClassName(d->Class()) : QStringLiteral("起始段");
     }
@@ -474,4 +490,6 @@ void DebugSimulator::Reset()
     d->historyCursor = d->attributeCursor = 0;
     d->pendingSteps.clear();
     d->lastStep.reset();
+    d->macroPath.clear();
+    d->switchCount = 0;
 }

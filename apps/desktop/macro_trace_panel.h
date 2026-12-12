@@ -1,20 +1,33 @@
 #ifndef DESKTOP_MACRO_TRACE_PANEL_H
 #define DESKTOP_MACRO_TRACE_PANEL_H
 
-#include <QWidget>
+#include <QLabel>
 
 #include "macro_step.h"
 
 class QCheckBox;
 class QComboBox;
 class QHBoxLayout;
-class QLabel;
 class QLineEdit;
 class QPushButton;
 class QTableView;
 class QTextBrowser;
 class QResizeEvent;
 class MacroStepModel;
+
+class MacroPathLabel final : public QLabel
+{
+public:
+    explicit MacroPathLabel(QWidget *parent);
+    void SetPath(const MacroPath &path, quint64 switchCount);
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+
+private:
+    MacroPath m_path;
+    quint64 m_switchCount = 0;
+};
 
 class MacroTracePanel : public QWidget
 {

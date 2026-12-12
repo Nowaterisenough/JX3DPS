@@ -119,6 +119,11 @@ public:
     QList<SyntaxError> GetSyntaxErrors() const;            // 获取当前语法错误列表
     void               SetSyntaxValidator(std::function<QList<SyntaxError>(const QString &)> validator);
     void               SetSearchMatches(const QList<QTextCursor> &matches);
+    bool               HasFoldRegions() const;
+    bool               IsFolded(int headerLine) const;
+    void               ToggleFold(int headerLine);
+    void               SetAllFolded(bool folded);
+    void               RevealLine(int line);
 
 signals:
     void SyntaxErrorsChanged(int count);
@@ -132,6 +137,7 @@ protected:
     void contextMenuEvent(QContextMenuEvent *event) override;
     bool event(QEvent *event) override;
     virtual QString TokenHelp(const QTextCursor &) const { return {}; }
+    void SetFoldHeaders(const QList<int> &lines);
     void paintEvent(QPaintEvent *event) override;
 
 private slots:
@@ -145,6 +151,7 @@ private:
     friend class LineNumberArea;
     QScopedPointer<CodeEditorPrivate> d_ptr;
     Q_DECLARE_PRIVATE(CodeEditor)
+    void ApplyFolds();
 
     // 格式化辅助函数
     static QString FormatCommandLine(const QString &line);         // 格式化命令行
@@ -160,6 +167,7 @@ class LineNumberArea : public QWidget
 public:
     explicit LineNumberArea(CodeEditor *editor) : QWidget(editor), codeEditor(editor)
     {
+        setObjectName(QStringLiteral("lineNumberArea"));
         setCursor(Qt::PointingHandCursor); // 设置鼠标指针为手型
     }
 
@@ -169,6 +177,7 @@ protected:
     void paintEvent(QPaintEvent *event) override { codeEditor->LineNumberAreaPaintEvent(event); }
 
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
     CodeEditor *codeEditor;

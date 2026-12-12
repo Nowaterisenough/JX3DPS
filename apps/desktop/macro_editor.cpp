@@ -153,22 +153,48 @@ MacroEditor::MacroEditor(QWidget *parent) : CodeEditor(parent)
             m_completer->popup()->hide();
         }
     });
-    connect(this, &QPlainTextEdit::textChanged, this, [this] {
-        m_completer->popup()->hide();
-        UpdateSections();
-    });
+    connect(this, &QPlainTextEdit::textChanged, m_completer->popup(), &QWidget::hide);
+    connect(document(), &QTextDocument::contentsChange, this, &MacroEditor::UpdateSections);
 }
 
-void MacroEditor::UpdateSections()
+void MacroEditor::UpdateSections(int position, int removed, int added)
 {
-    // Folding and /switch completion also work while the body is incomplete.
-    static const QRegularExpression header(QStringLiteral(R"(^\s*macro[ \t]+([^\s\[\]]+)\s*$)"));
-    m_sections.clear();
-    for (auto block = document()->begin(); block.isValid(); block = block.next()) {
-        const auto match = header.match(block.text());
-        if (match.hasMatch()) m_sections.insert(block.blockNumber() + 1, match.captured(1));
+    if (!removed && !added) return;
+    const auto headerName = [](const QString &text) -> QString {
+        if (!QStringView(text).trimmed().startsWith(u"macro")) return {};
+        static const QRegularExpression header(QStringLiteral(R"(^\s*macro[ \t]+([^\s\[\]]+)\s*$)"));
+        return header.match(text).captured(1);
+    };
+
+    // In-place edits inside a body cannot move the other sections. The only special case is
+    // a single blank body line, which has no fold arrow until it contains text.
+    const auto block = document()->findBlock(position);
+    if (blockCount() == m_blockCount && block.isValid() && position + added < block.position() + block.length()) {
+        const int line = block.blockNumber() + 1;
+        if (!m_sections.contains(line) && headerName(block.text()).isEmpty() &&
+            (m_sections.isEmpty() || line > m_sections.firstKey())) {
+            if (m_sections.contains(line - 1) && (line == blockCount() || m_sections.contains(line + 1)))
+                SetFoldHeaders(m_sections.keys());
+            return;
+        }
     }
-    SetFoldHeaders(m_sections.keys());
+
+    m_blockCount = blockCount();
+    QMap<int, QString> sections;
+    bool opener = false;
+    for (auto current = document()->begin(); current.isValid(); current = current.next()) {
+        const auto text = current.text();
+        const auto name = headerName(text);
+        if (!name.isEmpty()) sections.insert(current.blockNumber() + 1, name);
+        else if (sections.isEmpty() && QStringView(text).trimmed().startsWith(u'/')) opener = true;
+    }
+    // Replaced blocks can have identical line numbers but different fold anchors.
+    SetFoldHeaders(sections.keys());
+    opener = opener && !sections.isEmpty();
+    if (sections == m_sections && opener == m_hasOpener) return;
+    m_sections = std::move(sections);
+    m_hasOpener = opener;
+    emit SectionsChanged(m_sections, m_hasOpener);
 }
 
 void MacroEditor::SetSpecialization(desktop::Specialization specialization)

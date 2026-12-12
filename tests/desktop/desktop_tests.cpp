@@ -3455,6 +3455,49 @@ private slots:
         QCOMPARE(editor.LineNumberAreaWidth(), plainWidth);
     }
 
+    void macroNavigationWhileEditing()
+    {
+        Workbench window;
+        window.show();
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *nav = window.findChild<QComboBox *>("macroNavigator");
+        editor->setPlainText(QStringLiteral("# 注释\n/switch 常规\nmacro 常规\n/cast 未写完\n/cast 三环套月\nmacro 爆发\n/use 风·灭虚"));
+        window.findChild<QAction *>("checkMacro")->trigger();
+        QVERIFY(!editor->GetSyntaxErrors().isEmpty());
+        QVERIFY(nav->isVisible());
+        QCOMPARE(nav->count(), 3);
+        QCOMPARE(nav->itemText(0), QStringLiteral("起始段"));
+        QCOMPARE(nav->itemData(1).toInt(), 3);
+        editor->ToggleFold(6);
+        QSignalSpy changed(editor, &MacroEditor::SectionsChanged);
+        QTextCursor edit(editor->document()->findBlockByNumber(3));
+        edit.movePosition(QTextCursor::EndOfBlock);
+        edit.insertText("字");
+        editor->undo();
+        QCOMPARE(changed.size(), 0);
+        QVERIFY(editor->IsFolded(6));
+        edit = QTextCursor(editor->document()->findBlockByNumber(2));
+        edit.movePosition(QTextCursor::EndOfBlock);
+        edit.insertText("循环");
+        QCOMPARE(nav->itemText(1), QStringLiteral("常规循环"));
+        QVERIFY(editor->IsFolded(6));
+        edit.insertText("\n# 说明");
+        QCOMPARE(nav->itemData(2).toInt(), 7);
+        QVERIFY(editor->IsFolded(7));
+        editor->undo();
+        QCOMPARE(nav->itemData(2).toInt(), 6);
+        editor->setPlainText(QStringLiteral("# 不是起始段\nmacro 空段\n"));
+        QCOMPARE(nav->count(), 1);
+        QVERIFY(!editor->HasFoldRegions());
+        editor->moveCursor(QTextCursor::End);
+        editor->insertPlainText("/cast 三环套月");
+        QVERIFY(editor->HasFoldRegions());
+        editor->undo();
+        QVERIFY(!editor->HasFoldRegions());
+        editor->setPlainText(QStringLiteral("/cast 三环套月"));
+        QVERIFY(nav->isHidden());
+    }
+
     void findAndNavigateFoldedMacro()
     {
         Workbench window;

@@ -21,6 +21,9 @@ public:
     void SetSpecialization(desktop::Specialization specialization);
     std::function<bool(const QString &)> itemEnabled;
 
+signals:
+    void SectionsChanged(const QMap<int, QString> &sections, bool hasOpener);
+
 protected:
     void keyPressEvent(QKeyEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
@@ -32,7 +35,9 @@ private:
     QCompleter             *m_completer      = nullptr;
     QStandardItemModel     *m_candidates;
     QMap<int, QString>      m_sections;
-    void                    UpdateSections();
+    int                     m_blockCount = 1;
+    bool                    m_hasOpener = false;
+    void                    UpdateSections(int position, int removed, int added);
     int                     m_revision = -1, m_position = -1, m_begin = 0, m_end = 0;
     void                    UpdateCompletion(bool requested);
     void                    InsertCompletion(const QModelIndex &index);

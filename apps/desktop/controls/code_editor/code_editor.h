@@ -151,7 +151,8 @@ private:
     friend class LineNumberArea;
     QScopedPointer<CodeEditorPrivate> d_ptr;
     Q_DECLARE_PRIVATE(CodeEditor)
-    void ApplyFolds();
+    void ApplyFolds(int first = 1, int last = 0);
+    void AdvanceVisibleBlock(QTextBlock &block, int &number) const;
 
     // 格式化辅助函数
     static QString FormatCommandLine(const QString &line);         // 格式化命令行

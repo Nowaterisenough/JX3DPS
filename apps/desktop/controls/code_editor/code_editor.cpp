@@ -393,12 +393,15 @@ void CodeEditor::paintEvent(QPaintEvent *event)
     if (!d->folds.isEmpty()) {
         QPainter p(viewport());
         p.setRenderHint(QPainter::Antialiasing);
-        for (const auto &fold : std::as_const(d->folds)) {
+        const auto &folds = std::as_const(d->folds);
+        for (auto it = folds.lowerBound(firstVisibleBlock().blockNumber() + 1); it != folds.cend(); ++it) {
+            const auto &fold = it.value();
             if (!fold.collapsed || !fold.header.isValid()) continue;
             QTextCursor end(fold.header);
             end.movePosition(QTextCursor::EndOfBlock);
             const auto caret = cursorRect(end);
-            if (caret.bottom() < 0 || caret.top() > viewport()->height()) continue;
+            if (caret.top() > event->rect().bottom()) break;
+            if (caret.bottom() < event->rect().top()) continue;
             const int line = fold.header.blockNumber() + 1;
             const auto points = std::count_if(d->breakpoints.cbegin(), d->breakpoints.cend(),
                                              [&](int value) { return value > line && value <= fold.lastLine; });
@@ -583,14 +586,18 @@ void CodeEditor::ToggleFold(int headerLine)
     auto it = d_ptr->folds.find(headerLine);
     if (it == d_ptr->folds.end()) return;
     it->collapsed = !it->collapsed;
-    ApplyFolds();
+    ApplyFolds(headerLine, it->lastLine);
 }
 
 void CodeEditor::SetAllFolded(bool folded)
 {
     if (!HasFoldRegions()) return;
-    for (auto &fold : d_ptr->folds) fold.collapsed = folded;
-    ApplyFolds();
+    bool changed = false;
+    for (auto &fold : d_ptr->folds) {
+        changed |= fold.collapsed != folded;
+        fold.collapsed = folded;
+    }
+    if (changed) ApplyFolds();
 }
 
 void CodeEditor::RevealLine(int line)
@@ -602,7 +609,7 @@ void CodeEditor::RevealLine(int line)
     if (it->collapsed && line <= it->lastLine) ToggleFold(it.key());
 }
 
-void CodeEditor::ApplyFolds()
+void CodeEditor::ApplyFolds(int first, int last)
 {
     Q_D(CodeEditor);
     // Hide layout blocks only. Do not replace the document or create undo entries.
@@ -610,9 +617,11 @@ void CodeEditor::ApplyFolds()
     int header = 0;
     int moveTo = 0;
     const int cursorLine = textCursor().blockNumber() + 1;
-    auto section = d->folds.cbegin();
-    for (auto block = document()->begin(); block.isValid(); block = block.next()) {
-        const int line = block.blockNumber() + 1;
+    // Sections are disjoint. A single toggle can only change its own body.
+    if (!last) last = blockCount();
+    auto section = std::as_const(d->folds).lowerBound(first);
+    auto block = document()->findBlockByNumber(first - 1);
+    for (int line = first; line <= last && block.isValid(); ++line, block = block.next()) {
         const bool visible = line > hiddenThrough;
         if (section != d->folds.cend() && line == section.key()) {
             if (section->collapsed) {
@@ -637,6 +646,20 @@ void CodeEditor::ApplyFolds()
     HighlightCurrentLine();
     d->lineNumberArea->update();
     viewport()->update();
+}
+
+void CodeEditor::AdvanceVisibleBlock(QTextBlock &block, int &number) const
+{
+    block = block.next();
+    ++number;
+    if (block.isValid() && !block.isVisible()) {
+        // The zero-based number of the first hidden line equals the one-based header line.
+        const auto fold = d_ptr->folds.constFind(number);
+        if (fold != d_ptr->folds.cend() && fold->collapsed) {
+            number = fold->lastLine;
+            block = document()->findBlockByNumber(number);
+        }
+    }
 }
 
 void CodeEditor::LineNumberAreaPaintEvent(QPaintEvent *event)
@@ -716,10 +739,9 @@ void CodeEditor::LineNumberAreaPaintEvent(QPaintEvent *event)
             }
         }
 
-        block  = block.next();
+        AdvanceVisibleBlock(block, block_number);
         top    = bottom;
         bottom = top + (block.isValid() && block.isVisible() ? qRound(blockBoundingRect(block).height()) : 0);
-        ++block_number;
     }
 }
 
@@ -1283,10 +1305,9 @@ void LineNumberArea::mousePressEvent(QMouseEvent *event)
                 return;
             }
 
-            block  = block.next();
+            codeEditor->AdvanceVisibleBlock(block, block_number);
             top    = bottom;
             bottom = top + (block.isValid() && block.isVisible() ? qRound(codeEditor->blockBoundingRect(block).height()) : 0);
-            ++block_number;
         }
     }
 
@@ -1310,17 +1331,10 @@ JX3MacroSyntaxHighlighter::JX3MacroSyntaxHighlighter(QTextDocument *parent) : QS
     // VSCode 风格配色
 
     commandFormat.setForeground(QColor(112, 185, 255));
-    const QStringList COMMAND_PATTERNS = {
-        "/cast\\b",       "/fcast\\b",      "/scast\\b",      "/sfcast\\b", "/use\\b",
-        "/switch\\b", // 切换宏命令
-        "/add_target\\b", "/set_target\\b", "/set_player\\b", "/change_target\\b", "/add_buff\\b", "/clear_buff\\b",
-        "/stop\\b",       "/continue\\b",   "/end\\b"
-    };
-    for (const QString &pattern : COMMAND_PATTERNS) {
-        rule.pattern = QRegularExpression(pattern);
-        rule.format  = commandFormat;
-        highlightingRules.append(rule);
-    }
+    rule.pattern = QRegularExpression(QStringLiteral(
+        R"(/(?:cast|fcast|scast|sfcast|use|switch|add_target|set_target|set_player|change_target|add_buff|clear_buff|stop|continue|end)\b)"));
+    rule.format = commandFormat;
+    highlightingRules.append(rule);
 
     macroFormat.setForeground(QColor(201, 173, 128));
     rule.pattern = QRegularExpression("\\bmacro\\b");
@@ -1345,29 +1359,23 @@ JX3MacroSyntaxHighlighter::JX3MacroSyntaxHighlighter(QTextDocument *parent) : QS
         "moon_power",     "skill_energy", "skill",    "noskill", "last_skill", "skill_cd", "npclevel", "nearby_enemy",
         "skill_notin_cd", "yaoxing",      "tbuff",    "tnobuff", "tbufftime",  "Duff",     "Buff",     "ebufftime"
     };
-    for (const QString &keyword : COLON_KEYWORDS) {
-        rule.pattern = QRegularExpression("\\b" + keyword + "(?=\\s*:)");
-        rule.format  = conditionFormat;
-        highlightingRules.append(rule);
-    }
+    rule.pattern = QRegularExpression(QStringLiteral(R"(\b(?:%1)(?=\s*:))").arg(COLON_KEYWORDS.join('|')));
+    rule.format = conditionFormat;
+    highlightingRules.append(rule);
 
     // 带比较运算符的关键字 (>, <, >=, <=, =)
     const QStringList COMPARISON_KEYWORDS = { "qidian", "life",  "mana",  "rage",
                                               "tlife",  "tmana", "trage", "nearby_enemy" };
-    for (const QString &keyword : COMPARISON_KEYWORDS) {
-        rule.pattern = QRegularExpression("\\b" + keyword + "(?=\\s*[><=])");
-        rule.format  = conditionFormat;
-        highlightingRules.append(rule);
-    }
+    rule.pattern = QRegularExpression(QStringLiteral(R"(\b(?:%1)(?=\s*[><=]))").arg(COMPARISON_KEYWORDS.join('|')));
+    rule.format = conditionFormat;
+    highlightingRules.append(rule);
 
     // 带等号的关键字（macro 用于宏名称，name 用于条件判断）
     const QStringList EQUAL_KEYWORDS = { "id",     "name",  "stack_num",  "duration", "distance",
                                          "shield", "level", "vulnerable", "shadows",  "style" };
-    for (const QString &keyword : EQUAL_KEYWORDS) {
-        rule.pattern = QRegularExpression("\\b" + keyword + "(?=\\s*=)");
-        rule.format  = conditionFormat;
-        highlightingRules.append(rule);
-    }
+    rule.pattern = QRegularExpression(QStringLiteral(R"(\b(?:%1)(?=\s*=))").arg(EQUAL_KEYWORDS.join('|')));
+    rule.format = conditionFormat;
+    highlightingRules.append(rule);
 
     // 独立关键字
     rule.pattern = QRegularExpression("\\bdead\\b");
@@ -1400,21 +1408,21 @@ JX3MacroSyntaxHighlighter::JX3MacroSyntaxHighlighter(QTextDocument *parent) : QS
 
 void JX3MacroSyntaxHighlighter::highlightBlock(const QString &text)
 {
-    // 应用除注释外的所有规则
-    for (const HighlightingRule &rule : highlightingRules) {
-        QRegularExpressionMatchIterator match_iterator = rule.pattern.globalMatch(text);
-        while (match_iterator.hasNext()) {
-            const QRegularExpressionMatch MATCH = match_iterator.next();
-            setFormat(MATCH.capturedStart(), MATCH.capturedLength(), rule.format);
+    if (text.isEmpty()) return;
+    // The first comment marker overrides all remaining tokens.
+    auto code = QStringView(text);
+    const auto hash = code.indexOf(u'#');
+    if (hash >= 0) code = code.first(hash);
+    const auto slash = code.indexOf(u"//");
+    if (slash >= 0) code = code.first(slash);
+    if (code.size() != text.size()) setFormat(code.size(), text.size() - code.size(), commentFormat);
+    if (code.isEmpty()) return;
+    for (const auto &rule : std::as_const(highlightingRules)) {
+        auto matches = rule.pattern.globalMatchView(code);
+        while (matches.hasNext()) {
+            const auto match = matches.next();
+            setFormat(match.capturedStart(), match.capturedLength(), rule.format);
         }
-    }
-
-    // 最后处理注释，覆盖所有其他格式
-    const QRegularExpression        COMMENT_PATTERN("(//|##?)[^\n]*");
-    QRegularExpressionMatchIterator comment_iterator = COMMENT_PATTERN.globalMatch(text);
-    while (comment_iterator.hasNext()) {
-        const QRegularExpressionMatch MATCH = comment_iterator.next();
-        setFormat(MATCH.capturedStart(), MATCH.capturedLength(), commentFormat);
     }
 }
 
@@ -1464,7 +1472,7 @@ void CodeEditor::CheckSyntax()
         return;
     }
 
-    // 执行语法检测
+    d->syntaxCheckTimer->stop();
     d->syntaxErrors = d->syntaxValidator ? d->syntaxValidator(toPlainText()) : d->syntaxChecker->Check(document());
     emit SyntaxErrorsChanged(d->syntaxErrors.size());
 

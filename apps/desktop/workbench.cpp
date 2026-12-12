@@ -1,6 +1,8 @@
 #include "workbench.h"
 #include "release_updater.h"
 
+#include <algorithm>
+#include <ranges>
 #include <string_view>
 
 #include <QCryptographicHash>
@@ -166,6 +168,7 @@ struct Workbench::Impl
     QWidget                *aboutPage;
     QLabel                 *emptyReport;
     CodeEditor             *editor;
+    rt::MacroProgram        checkedMacro;
     QString                 accentSheet;
     QPointer<QWidget>       focusedControl;
     QMetaObject::Connection focusObserver;
@@ -397,6 +400,7 @@ struct Workbench::Impl
         macroNavigator->setObjectName(QStringLiteral("macroNavigator"));
         macroNavigator->setAccessibleName(QStringLiteral("当前宏"));
         macroNavigator->setToolTip(QStringLiteral("跳到宏定义。每场仍从第一段开始，战斗中用 /switch 切换。"));
+        macroNavigator->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         macroNavigator->setFixedWidth(150);
         macroNavigator->hide();
         document_info_layout->addWidget(macroNavigator);
@@ -407,6 +411,16 @@ struct Workbench::Impl
         auto *macro_editor = new MacroEditor(editorPage);
         macro_editor->itemEnabled = [this](const QString &name) { return options->IsItemEnabled(name); };
         editor             = macro_editor;
+        QObject::connect(macro_editor, &MacroEditor::SectionsChanged, window, [this](const auto &sections, bool opener) {
+            macroNavigator->clear();
+            if (opener) macroNavigator->addItem(QStringLiteral("起始段"), 1);
+            for (auto it = sections.cbegin(); it != sections.cend(); ++it) {
+                macroNavigator->addItem(it.value(), it.key());
+                macroNavigator->setItemData(macroNavigator->count() - 1, it.value(), Qt::ToolTipRole);
+            }
+            UpdateMacroHeader();
+            SelectMacroAt(editor->isReadOnly() ? editor->GetCurrentDebugLine() : editor->textCursor().blockNumber() + 1);
+        });
         QObject::connect(macroNavigator, &QComboBox::activated, editor, [this](int index) {
             const auto block = editor->document()->findBlockByNumber(macroNavigator->itemData(index).toInt() - 1);
             if (!block.isValid() || editor->isReadOnly()) return;
@@ -899,20 +913,12 @@ struct Workbench::Impl
         editor->SetSyntaxValidator([this, convertItems](const QString &source) {
             const auto BYTES    = source.toUtf8();
             const auto catalog  = desktop::Describe(options->Specialization());
-            const auto COMPILED = rt::MacroCompiler::Compile(std::string_view(BYTES.constData(), BYTES.size()),
-                                                             rt::CatalogMacroOptions(catalog, false));
-            const auto &sections = COMPILED.first.program.sections;
-            macroNavigator->clear();
-            for (const auto &section : sections) {
-                macroNavigator->addItem(section.name.empty() ? QStringLiteral("起始段") : desktop::Text(section.name),
-                                        section.line ? section.line : 1);
-            }
-            UpdateMacroHeader();
-            // A delayed syntax check can finish after execution reached a breakpoint.
-            SelectMacroAt(editor->isReadOnly() ? editor->GetCurrentDebugLine() : editor->textCursor().blockNumber() + 1);
+            auto [compiled, diagnostics] = rt::MacroCompiler::Compile(
+                std::string_view(BYTES.constData(), BYTES.size()), rt::CatalogMacroOptions(catalog, false));
+            checkedMacro = std::move(compiled.program);
             macroItems.clear();
             bool legacy = false;
-            for (const auto &line : COMPILED.first.program.lines) {
+            for (const auto &line : checkedMacro.lines) {
                 const auto item = catalog.ItemName(line.action_slot);
                 if (item.empty()) continue;
                 legacy |= line.command == rt::Command::CAST;
@@ -921,8 +927,8 @@ struct Workbench::Impl
             }
             convertItems->setVisible(legacy);
             QList<SyntaxError> errors;
-            const auto         LINES = source.split('\n');
-            for (const auto &error : COMPILED.second) {
+            const auto LINES = diagnostics.empty() ? QStringList{} : source.split('\n');
+            for (const auto &error : diagnostics) {
                 const int LINE = static_cast<int>(error.line);
                 const int LENGTH = LINE > 0 && LINE <= LINES.size() ? std::max(1, static_cast<int>(LINES[LINE - 1].size())) : 1;
                 errors.append(SyntaxError(LINE, 0, LENGTH, SyntaxError::SYNTAX_ERROR, desktop::Diagnostic(Name(error.message))));
@@ -1094,6 +1100,7 @@ struct Workbench::Impl
         QObject::disconnect(focusObserver);
         // The highlighter can still signal document changes while Qt destroys
         // child widgets, after the workbench's Impl has gone away.
+        QObject::disconnect(editor, nullptr, window, nullptr);
         QObject::disconnect(editor->document(), nullptr, window, nullptr);
         QObject::disconnect(editor->document(), nullptr, options, nullptr);
         QObject::disconnect(options, nullptr, window, nullptr);
@@ -1386,7 +1393,8 @@ struct Workbench::Impl
     void CheckResultInputs()
     {
         if (lastInputs.isEmpty()) return;
-        const bool stale = lastMacro != editor->toPlainText() || lastInputs != options->Snapshot();
+        const bool stale = editor->document()->characterCount() - 1 != lastMacro.size() ||
+                           lastMacro != editor->toPlainText() || lastInputs != options->Snapshot();
         if (stale == staleResult) return;
         SetStale(stale);
         outputDetails->setText(stale ? QStringLiteral("上次结果 · 输入已修改") : lastSummary);
@@ -1519,12 +1527,12 @@ struct Workbench::Impl
 
     void SelectMacroAt(int line)
     {
-        for (int i = macroNavigator->count() - 1; i >= 0; --i) {
-            if (line >= macroNavigator->itemData(i).toInt() || i == 0) {
-                macroNavigator->setCurrentIndex(i);
-                break;
-            }
-        }
+        if (!macroNavigator->count()) return;
+        const auto indices = std::views::iota(0, macroNavigator->count());
+        const auto next = std::ranges::upper_bound(indices, line, {}, [this](int index) {
+            return macroNavigator->itemData(index).toInt();
+        });
+        macroNavigator->setCurrentIndex(std::max(0, int(next - indices.begin()) - 1));
     }
 
     void UpdateMacroStatus()
@@ -1567,7 +1575,6 @@ struct Workbench::Impl
     {
         // Force validation immediately, including edits still awaiting the debounce timer.
         QMetaObject::invokeMethod(editor, "CheckSyntax", Qt::DirectConnection);
-        ShowProblems();
         if (problems->rowCount() != 0) {
             ShowEditor();
             problems->show();
@@ -1676,10 +1683,9 @@ struct Workbench::Impl
                 run.iterations = 1;
                 run.workers    = 1;
             }
-            const auto SOURCE   = editor->toPlainText().toUtf8();
-            auto       compiled = rt::MacroCompiler::Compile(std::string_view(SOURCE.constData(), SOURCE.size()),
-                                                             desktop::MacroOptions(options->Specialization(), false));
-            const auto CONFIG   = options->ActiveConfig();
+            // CheckMacro just compiled this document synchronously, including pending edits.
+            auto program = std::move(checkedMacro);
+            auto config = options->ActiveConfig();
             const auto inputs = options->Snapshot();
             auto       snapshot = inputs;
             auto       values   = snapshot.value("values").toObject();
@@ -1696,9 +1702,9 @@ struct Workbench::Impl
             cancelling = false;
             progress->setValue(0);
             progress->setFormat(QStringLiteral("%p%"));
-            batch        = new BatchWorker(std::move(compiled.first.program),
+            batch        = new BatchWorker(std::move(program),
                                            run,
-                                           CONFIG,
+                                           std::move(config),
                                            window,
                                            trace,
                                            GAINS,

@@ -102,7 +102,7 @@ void SimulationToolbar::SetupUI()
     d->debugModeButton = new QToolButton(this);
     d->debugModeButton->setText("断点调试");
     d->debugModeButton->setObjectName("debugButton");
-    d->debugModeButton->setToolTip("在循环宏中显示浮动调试工具条和状态；关闭时停止调试");
+    d->debugModeButton->setToolTip("打开独立调试浮窗，拖动左侧手柄调整位置。关闭时停止调试。");
     d->debugModeButton->setCheckable(true);
     d->debugModeButton->setChecked(false);
     connect(d->debugModeButton, &QToolButton::toggled, this, [this, d](bool checked) {

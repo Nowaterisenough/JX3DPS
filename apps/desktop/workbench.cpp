@@ -102,11 +102,13 @@ QString MacroHelp(desktop::Specialization specialization)
         "bufftime、tbufftime 与 skill_cd 使用秒；调试器展示参与计算的帧数（每秒 16 帧）。</p>"
         "<p>qidian（气点）、energy（能量）、rage（怒气）使用整数；life、mana、tlife 使用 0 至 1 的比例。"
         "skill_energy 查询充能，last_skill 查询上次技能。</p>"
-        "<h3>操作</h3><p>点击行号设置断点，启动调试后停在首行。F5 继续，F6 暂停，F10 执行一行，"
-        "F11 执行一个条件或动作，Shift+F11 执行本轮，Shift+F5 停止。调试期间宏与配置锁定。</p>"
+        "<h3>操作</h3><p>点击行号设置断点，再开启“断点调试”。拖动浮窗左侧手柄可移动，双击手柄回到顶部中央。</p>"
+        "<p>F5 运行到断点或结束，F6 暂停。可直接按 F10 执行一行、F11 执行一个条件或动作、Shift+F11 执行本轮。"
+        "%1 重新调试并在首条宏前暂停，Shift+F5 停止并关闭浮窗。调试期间宏与配置锁定。</p>"
         "<p>Ctrl+Space 打开补全，回车或 Tab 插入；Ctrl+F 查找，Ctrl+H 替换，F3 / Shift+F3 定位。"
         "调试期间仍可查找。</p><p>单次记录与调试使用所选随机种子的第一场战斗；批量模拟保留汇总结果。</p>"
-        "<h3>当前心法技能（中文名 / 拼音别名）</h3><table>");
+        "<h3>当前心法技能（中文名 / 拼音别名）</h3><table>")
+        .arg(QKeySequence(DebugToolbar::RestartKey).toString(QKeySequence::NativeText));
     html.prepend(QStringLiteral("<p><b>%1 · 苍生铸世 50 级</b></p>").arg(desktop::ClassName(specialization)));
     const auto CATALOG = desktop::Describe(specialization);
     html               += QStringLiteral("<tr><th>招式</th><th>宏名称</th></tr>");
@@ -135,7 +137,7 @@ struct Workbench::Impl
     QSplitter              *body;
     QWidget                *runControls;
     QWidget                *outputPanel;
-    QLabel                 *debugHint;
+    QWidget                *profiles;
     QToolBar               *traceTools;
     QLabel                 *traceHint;
     QWidget                *statusBar;
@@ -241,7 +243,7 @@ struct Workbench::Impl
         configurationScroll->setAlignment(Qt::AlignLeft | Qt::AlignTop);
         options = new SimulationOptions;
         configurationScroll->setWidget(options);
-        auto *profiles = options->TakeProfileBar();
+        profiles = options->TakeProfileBar();
         profiles->setMaximumWidth(590);
         bar->addWidget(profiles, 1);
         bar->addStretch();
@@ -251,9 +253,10 @@ struct Workbench::Impl
         run_controls->setContentsMargins(0, 0, 0, 0);
         run_controls->setSpacing(8);
         bar->addWidget(runControls);
-        debugHint = new QLabel(QStringLiteral("断点调试中  ·  F5 继续  ·  F10 单步"), run_bar);
-        debugHint->setProperty("muted", true);
-        bar->addWidget(debugHint);
+        debugPosition = new QLabel(run_bar);
+        debugPosition->setObjectName("debugPosition");
+        debugPosition->setStyleSheet(QStringLiteral("color: #82c8ff; font-size: 13px;"));
+        bar->addWidget(debugPosition);
         run_bar->setFixedHeight(54);
 
         options->setObjectName(QStringLiteral("simulationOptions"));
@@ -558,11 +561,7 @@ struct Workbench::Impl
         debugSession = new DebugSession(window);
         debugToolbar = new DebugToolbar(window);
         debugToolbar->setObjectName(QStringLiteral("macroDebugToolbar"));
-        debugToolbar->SetAnchorWidget(editor);
-        debugPosition = new QLabel(document_info);
-        debugPosition->setObjectName(QStringLiteral("debugPosition"));
-        debugPosition->setStyleSheet(QStringLiteral("color: #63cfe8; padding: 2px; font-size: 12px;"));
-        document_info_layout->addWidget(debugPosition);
+        debugToolbar->SetAnchorWidget(run_bar);
         const auto DEBUG_ACTION =
             [&](const QString &text, const char *name, QStyle::StandardPixmap icon, const QString &tip, auto callback) {
                 auto *item = action(text, name, {}, callback);
@@ -591,7 +590,7 @@ struct Workbench::Impl
             StartDebug();
         });
         DEBUG_ACTION(QStringLiteral("停止"), "debugStop", QStyle::SP_MediaStop, QStringLiteral("停止调试（Shift+F5）"), [this] {
-            debugSession->Stop();
+            debugToggle->setChecked(false);
         });
         debugTabs = new desktop::SegmentedTabs(macroSplit);
         debugTabs->setObjectName(QStringLiteral("debugTabs"));
@@ -602,8 +601,7 @@ struct Workbench::Impl
         macroSplit->setSizes({ 400, 270 });
         inspector = new QTextBrowser(debugTabs);
         inspector->setObjectName(QStringLiteral("debugInspector"));
-        inspector->setPlaceholderText(
-            QStringLiteral("点击“开始调试”，在首条宏前暂停。运行状态、技能冷却与增益将在这里显示。"));
+        inspector->setPlaceholderText(QStringLiteral("用浮窗或 F10 逐行执行，F11 查看单个条件或动作。"));
         debugTabs->addTab(inspector, QStringLiteral("运行状态"));
         macroSteps = new MacroTracePanel(debugTabs);
         debugTabs->addTab(macroSteps, QStringLiteral("执行轨迹"));
@@ -778,7 +776,7 @@ struct Workbench::Impl
         QObject::connect(debugToolbar, &DebugToolbar::StepOverClicked, window, [this] { Step(1); });
         QObject::connect(debugToolbar, &DebugToolbar::StepOutClicked, window, [this] { Step(2); });
         QObject::connect(debugToolbar, &DebugToolbar::RestartClicked, window, [this] { StartDebug(); });
-        QObject::connect(debugToolbar, &DebugToolbar::StopClicked, debugSession, &DebugSession::Stop);
+        QObject::connect(debugToolbar, &DebugToolbar::StopClicked, window, [this] { debugToggle->setChecked(false); });
 
         const auto shortcut = [this](const QKeySequence &key, auto callback) {
             auto *item = new QShortcut(key, window);
@@ -802,10 +800,10 @@ struct Workbench::Impl
             if (batch) {
                 CancelBatch();
             } else {
-                debugSession->Stop();
+                debugToggle->setChecked(false);
             }
         });
-        shortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F5), [this] {
+        shortcut(QKeySequence(DebugToolbar::RestartKey), [this] {
             if (!batch && simToolbar->IsDebugModeEnabled()) {
                 StartDebug();
             }
@@ -1309,7 +1307,9 @@ struct Workbench::Impl
         exportAction->setEnabled(!events.isEmpty());
         const bool DEBUG_MODE = simToolbar->IsDebugModeEnabled();
         runControls->setVisible(!DEBUG_MODE);
-        debugHint->setVisible(DEBUG_MODE);
+        // Leave the center free for the independent debug window, even at
+        // minimum width. The macro viewport never has to host its controls.
+        profiles->setMaximumWidth(DEBUG_MODE ? 395 : 590);
         outputPanel->setVisible(!DEBUG_MODE);
         UpdateReport();
         debugToggle->setEnabled(!batch);
@@ -1325,14 +1325,15 @@ struct Workbench::Impl
         window->findChild<QAction *>(QStringLiteral("debugContinue"))->setEnabled(!batch && STATE == DebugSession::PAUSED);
         window->findChild<QAction *>(QStringLiteral("debugPause"))->setEnabled(!batch && STATE == DebugSession::RUNNING);
         for (const auto *name : { "debugStepOver", "debugStepInto", "debugStepOut" }) {
-            window->findChild<QAction *>(QString::fromLatin1(name))->setEnabled(!batch && STATE == DebugSession::PAUSED);
+            window->findChild<QAction *>(QString::fromLatin1(name))->setEnabled(!batch && DEBUG_MODE &&
+                (STATE == DebugSession::STOPPED || STATE == DebugSession::PAUSED));
         }
-        window->findChild<QAction *>(QStringLiteral("debugStop"))->setEnabled(!batch && STATE != DebugSession::STOPPED);
+        window->findChild<QAction *>(QStringLiteral("debugStop"))->setEnabled(!batch && DEBUG_MODE);
         debugToolbar->SetDebugState(STATE == DebugSession::RUNNING    ? DebugToolbar::RUNNING
                                     : STATE == DebugSession::PAUSED   ? DebugToolbar::PAUSED
                                     : STATE == DebugSession::FINISHED ? DebugToolbar::FINISHED
                                                                       : DebugToolbar::STOPPED);
-        if (DEBUG_MODE && !batch && shell->pages->currentWidget() == homePage && homeEditor->isVisible()) {
+        if (DEBUG_MODE && !batch && shell->pages->currentWidget() == homePage) {
             debugToolbar->ShowFloating();
         } else {
             debugToolbar->HideFloating();
@@ -1343,7 +1344,7 @@ struct Workbench::Impl
     {
         const auto STATE = debugSession->GetState();
         if (STATE == DebugSession::STOPPED) {
-            debugPosition->setText(QStringLiteral("点击行号设置断点 · 浮动工具条开始调试"));
+            debugPosition->setText(QStringLiteral("F5 运行至断点  ·  F10 单步  ·  F11 进入"));
             return;
         }
         const auto INFO  = debugSession->GetDebugInfo();

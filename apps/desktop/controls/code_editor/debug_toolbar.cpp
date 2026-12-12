@@ -1,103 +1,123 @@
 #include "debug_toolbar.h"
 
-#include <QDebug>
-#include <QFont>
-#include <QFontDatabase>
-#include <QGraphicsDropShadowEffect>
+#include <optional>
+
+#include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
-#include <QSizePolicy>
+#include <QScreen>
 #include <QStackedWidget>
-#include <QStringList>
-#include <QStyle>
-#include <QToolButton>
 
-// 自定义暂停按钮 - 绘制两个实心竖条
-class PauseButton : public QToolButton
+namespace {
+constexpr int Shadow = 7;
+constexpr int ButtonSize = 28;
+
+enum class Glyph { Play, Pause, Over, Into, Out, Restart, Stop };
+
+// Draw in logical pixels so the controls stay legible without an icon font.
+class DebugButton final : public QToolButton
 {
 public:
-    explicit PauseButton(QWidget *parent = nullptr) : QToolButton(parent) { }
+    DebugButton(Glyph glyph, const char *name, const QString &label, const QString &key, QWidget *parent) :
+        QToolButton(parent), glyph_(glyph)
+    {
+        setObjectName(QString::fromLatin1(name));
+        setAccessibleName(label);
+        setToolTip(label + "  (" + key + ')');
+        setFixedSize(ButtonSize, ButtonSize);
+        setFocusPolicy(Qt::NoFocus);
+        setCursor(Qt::PointingHandCursor);
+    }
 
 protected:
-    void paintEvent(QPaintEvent *event) override
+    void paintEvent(QPaintEvent *) override
     {
-        QToolButton::paintEvent(event);
-
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-
-        // 获取按钮颜色
-        QColor color = property("toolbarColorRole").toString() == "pause" ? QColor(116, 191, 241) : QColor(187, 187, 187); // #bbbbbb
-
-        if (!isEnabled()) {
-            color = QColor(90, 93, 94); // #5a5d5e
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        if (isEnabled() && (underMouse() || isDown())) {
+            p.setBrush(isDown() ? QColor("#51515a") : QColor("#414149"));
+            p.drawRoundedRect(rect(), 5, 5);
         }
-
-        // 在按钮中心绘制两个竖条
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(color);
-
-        const int     CENTER_X    = width() / 2;
-        const int     CENTER_Y    = height() / 2;
-        constexpr int BAR_WIDTH   = 1; // 非常细的线条
-        constexpr int BAR_HEIGHT  = 12;
-        constexpr int BAR_SPACING = 5; // 增加间距
-
-        // 左竖条
-        painter.drawRect(CENTER_X - BAR_WIDTH - (BAR_SPACING / 2), CENTER_Y - (BAR_HEIGHT / 2), BAR_WIDTH, BAR_HEIGHT);
-        // 右竖条
-        painter.drawRect(CENTER_X + (BAR_SPACING / 2), CENTER_Y - (BAR_HEIGHT / 2), BAR_WIDTH, BAR_HEIGHT);
+        p.translate(width() / 2., height() / 2.);
+        QColor color("#82c8ff");
+        if (glyph_ == Glyph::Play || glyph_ == Glyph::Restart) color = QColor("#8dd9a8");
+        if (glyph_ == Glyph::Stop) color = QColor("#f48783");
+        if (!isEnabled()) color = QColor("#666675");
+        p.setPen(QPen(color, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        switch (glyph_) {
+            case Glyph::Play:
+                p.drawPolygon(QPolygonF{{-4.5, -6.5}, {6, 0}, {-4.5, 6.5}});
+                break;
+            case Glyph::Pause:
+                p.setPen(QPen(color, 2.6, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(QPointF(-3, -5.5), QPointF(-3, 5.5));
+                p.drawLine(QPointF(3, -5.5), QPointF(3, 5.5));
+                break;
+            case Glyph::Over: {
+                QPainterPath arc;
+                arc.moveTo(-7, 0);
+                arc.cubicTo(-6, -7, 4, -7, 6.5, 0);
+                p.drawPath(arc);
+                p.drawPolyline(QPolygonF{{2, 0}, {6.5, 0}, {6.5, -4.5}});
+                p.setBrush(color);
+                p.drawEllipse(QPointF(0, 5), 1.35, 1.35);
+                break;
+            }
+            case Glyph::Into:
+            case Glyph::Out:
+                if (glyph_ == Glyph::Out) p.scale(1., -1.);
+                p.drawLine(QPointF(0, -7), QPointF(0, 1.5));
+                p.drawPolyline(QPolygonF{{-4, -2.5}, {0, 1.5}, {4, -2.5}});
+                p.setBrush(color);
+                p.drawEllipse(QPointF(0, 6), 1.25, 1.25);
+                break;
+            case Glyph::Restart:
+                p.drawArc(QRectF(-6, -6, 12, 12), 90 * 16, -300 * 16);
+                p.drawPolyline(QPolygonF{{-5.5, -6.5}, {-5.5, -2.5}, {-1.5, -2.5}});
+                break;
+            case Glyph::Stop:
+                p.setBrush(color);
+                p.setPen(Qt::NoPen);
+                p.drawRoundedRect(QRectF(-5.5, -5.5, 11, 11), 1.5, 1.5);
+                break;
+        }
     }
+
+private:
+    Glyph glyph_;
 };
+} // namespace
 
 class DebugToolbarPrivate
 {
 public:
-    explicit DebugToolbarPrivate(DebugToolbar *q) : dragStartPos(), q_ptr(q) { }
-
-    DebugToolbar::DebugState state{ DebugToolbar::STOPPED };
-
-    QStackedWidget *playPauseStack{};
-    QToolButton    *continueButton{ nullptr };
-    QToolButton    *pauseButton{ nullptr };
-    QToolButton    *stepOverButton{ nullptr };
-    QToolButton    *stepIntoButton{ nullptr };
-    QToolButton    *stepOutButton{ nullptr };
-    QToolButton    *restartButton{ nullptr };
-    QToolButton    *stopButton{ nullptr };
-
-    // 拖动相关
-    bool              dragging{ false };
-    QPoint            dragStartPos;
-    QPoint            savedRelativePos; // 保存相对于父窗口的位置
+    DebugToolbar::DebugState state = DebugToolbar::STOPPED;
+    QStackedWidget *playPause{};
+    QToolButton *play{}, *pause{}, *over{}, *into{}, *out{}, *restart{}, *stop{};
+    QWidget *grip{};
     QPointer<QWidget> anchor;
-
-private:
-    DebugToolbar *q_ptr;
-    Q_DECLARE_PUBLIC(DebugToolbar)
+    std::optional<QPoint> relativePosition;
+    QPoint grabOffset;
+    bool requested = false;
+    bool dragging = false;
 };
 
-// ============================================================================
-// DebugToolbar Implementation
-// ============================================================================
-
-DebugToolbar::DebugToolbar(QWidget *parent) : QWidget(parent), d_ptr(new DebugToolbarPrivate(this))
+DebugToolbar::DebugToolbar(QWidget *parent) :
+    QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint),
+    d_ptr(new DebugToolbarPrivate)
 {
-    // 设置为浮窗
-    // 使用 Tool 而非 Popup，允许点击穿透到下方窗口
-    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint);
+    setWindowTitle(tr("调试控制"));
+    setAccessibleName(windowTitle());
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
-
-    // 安装事件过滤器以监听父窗口移动
-    if (parent != nullptr) {
-        parent->installEventFilter(this);
-    }
-
+    setFocusPolicy(Qt::NoFocus);
+    if (parent) parent->installEventFilter(this);
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this] { UpdateFloatingPosition(); });
     SetupUI();
 }
 
@@ -106,446 +126,201 @@ DebugToolbar::~DebugToolbar() = default;
 void DebugToolbar::SetupUI()
 {
     Q_D(DebugToolbar);
+    auto *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(Shadow + 3, Shadow + 4, Shadow + 5, Shadow + 4);
+    layout->setSpacing(1);
+    layout->setSizeConstraint(QLayout::SetFixedSize);
 
-    // 加载 Fluent System Icons 字体（需要 Regular 与 Filled 以便控制线条粗细）
-    const QString FALLBACK_FAMILY = QStringLiteral("Segoe Fluent Icons");
-    QString       regular_family;
-    QString       filled_family;
+    d->grip = new QWidget(this);
+    d->grip->setObjectName("dragHandle");
+    d->grip->setFixedSize(20, ButtonSize);
+    d->grip->setCursor(Qt::OpenHandCursor);
+    d->grip->setToolTip(tr("拖动调试浮窗 · 双击恢复顶部居中"));
+    d->grip->setAccessibleName(tr("拖动调试浮窗"));
+    layout->addWidget(d->grip);
 
-    struct FontCandidate
-    {
-        QString  path;
-        QString *outFamily;
+    d->playPause = new QStackedWidget(this);
+    d->playPause->setFixedSize(ButtonSize, ButtonSize);
+    d->play = new DebugButton(Glyph::Play, "debugContinueButton", tr("开始调试"), "F5", d->playPause);
+    d->pause = new DebugButton(Glyph::Pause, "debugPauseButton", tr("暂停"), "F6", d->playPause);
+    d->playPause->addWidget(d->play);
+    d->playPause->addWidget(d->pause);
+    layout->addWidget(d->playPause);
+    connect(d->play, &QToolButton::clicked, this, &DebugToolbar::ContinueClicked);
+    connect(d->pause, &QToolButton::clicked, this, &DebugToolbar::PauseClicked);
+
+    const auto add = [&](Glyph glyph, const char *name, const QString &label, const QString &key, auto signal) {
+        auto *button = new DebugButton(glyph, name, label, key, this);
+        connect(button, &QToolButton::clicked, this, signal);
+        layout->addWidget(button);
+        return button;
     };
-
-    const FontCandidate FONT_SOURCES[] = {
-        { QStringLiteral(":/resources/fonts/FluentSystemIcons-Regular.ttf"), &regular_family },
-        { QStringLiteral(":/resources/fonts/FluentSystemIcons-Filled.ttf"),  &filled_family  },
-    };
-
-    for (const FontCandidate &source : FONT_SOURCES) {
-        const int FONT_ID = QFontDatabase::addApplicationFont(source.path);
-        if (FONT_ID != -1) {
-            const QStringList FAMILIES = QFontDatabase::applicationFontFamilies(FONT_ID);
-            if (!FAMILIES.isEmpty()) {
-                *source.outFamily = FAMILIES.front();
-                qDebug() << "Loaded Fluent System Icons font:" << *source.outFamily << "from" << source.path;
-            }
-        } else {
-            qDebug() << "Failed to load Fluent System Icons font from" << source.path;
-        }
-    }
-
-    const QString PRIMARY_FAMILY =
-        !regular_family.isEmpty() ? regular_family : (!filled_family.isEmpty() ? filled_family : FALLBACK_FAMILY);
-    const QString ACTION_FAMILY = !regular_family.isEmpty() ? regular_family : PRIMARY_FAMILY;
-    const QString ARROW_FAMILY  = !filled_family.isEmpty() ? filled_family : PRIMARY_FAMILY;
-    const QString DRAG_FAMILY   = !filled_family.isEmpty() ? filled_family : PRIMARY_FAMILY;
-
-    if (PRIMARY_FAMILY == FALLBACK_FAMILY) {
-        qDebug() << "Falling back to Segoe Fluent Icons";
-    }
-    // VSCode 调试工具栏尺寸：更紧凑，预留阴影空间
-    const int SHADOW_MARGIN = 16; // 阴影边距（上下左右各 8px）
-    setFixedHeight(35 + SHADOW_MARGIN);
-    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-
-    // VSCode 精确样式
-    setStyleSheet(QString(R"(
-        QToolButton {
-            background-color: transparent;
-            border: none;
-            border-radius: 3px;
-            padding: 0px;
-            min-width: 28px;
-            min-height: 28px;
-            max-width: 28px;
-            max-height: 28px;
-            color: #cbd2dc;
-            font-family: "%1";
-        }
-        QToolButton:hover {
-            background-color: rgba(38, 115, 235, 0.22);
-        }
-        QToolButton:pressed {
-            background-color: rgba(90, 93, 94, 0.5);
-        }
-        QToolButton:disabled {
-            color: #5a5d5e;
-        }
-        QToolButton[toolbarColorRole="pause"] {
-            color: #74bff1;
-        }
-        QToolButton[toolbarColorRole="pause"]:disabled {
-            color: #5a5d5e;
-        }
-        QToolButton[toolbarColorRole="primary"] {
-            color: #76b5ff;
-        }
-        QToolButton[toolbarColorRole="primary"]:disabled {
-            color: #5a5d5e;
-        }
-        QToolButton[toolbarColorRole="stop"] {
-            color: #ee7873;
-        }
-        QToolButton[toolbarColorRole="warning"] { color: #ffb23e; }
-        QToolButton[toolbarColorRole="warning"]:disabled { color: #5a5d5e; }
-        QToolButton[toolbarColorRole="stop"]:disabled {
-            color: #5a5d5e;
-        }
-        QLabel {
-            color: #5a5d5e;
-        }
-        QLabel#dragHandle {
-            color: #7f7f7f;
-            font-size: 18px;
-            padding: 0px 6px;
-        }
-    )")
-                      .arg(PRIMARY_FAMILY));
-
-    auto     *layout        = new QHBoxLayout(this);
-    // 设置边距以留出阴影空间
-    const int SHADOW_RADIUS = 8;
-    layout->setContentsMargins(6 + SHADOW_RADIUS, 4 + SHADOW_RADIUS, 6 + SHADOW_RADIUS, 4 + SHADOW_RADIUS);
-    layout->setSpacing(0);
-    layout->setAlignment(Qt::AlignVCenter);
-    layout->setSizeConstraint(QLayout::SetMinimumSize);
-
-    // 拖拽手柄（三个竖点）
-    auto *drag_handle = new QLabel(QStringLiteral(u"\uE57E"), this); // Fluent: drag_20_filled
-    drag_handle->setObjectName("dragHandle");
-    drag_handle->setFixedWidth(26);
-    drag_handle->setAlignment(Qt::AlignCenter);
-    drag_handle->setCursor(Qt::SizeAllCursor);
-    QFont drag_font(DRAG_FAMILY);
-    drag_font.setPointSizeF(18.0);
-    drag_handle->setFont(drag_font);
-    layout->addWidget(drag_handle);
-
-    // 小间距
-    layout->addSpacing(2);
-
-    const auto APPLY_COLOR_ROLE = [](QToolButton *button, const char *role) {
-        if (!button || !role) {
-            return;
-        }
-        button->setProperty("toolbarColorRole", role);
-        if (button->style()) {
-            button->style()->unpolish(button);
-            button->style()->polish(button);
-        }
-    };
-
-    const auto SET_ICON_FONT = [&](QToolButton *button, const QString &family, qreal point_size) {
-        if (!button) {
-            return;
-        }
-        QFont font(family);
-        font.setPointSizeF(point_size);
-        button->setFont(font);
-    };
-
-    // 继续/暂停按钮 - 使用 QStackedWidget 保证占据相同空间
-    d->playPauseStack = new QStackedWidget(this);
-    d->playPauseStack->setFixedSize(28, 28);
-
-    d->continueButton = new QToolButton(d->playPauseStack);
-    d->continueButton->setObjectName(QStringLiteral("debugContinueButton"));
-    d->continueButton->setAccessibleName(QStringLiteral("开始或继续调试"));
-    d->continueButton->setText(QStringLiteral(u"\uF605")); // Fluent: play_20_regular
-    d->continueButton->setToolTip(QStringLiteral("继续 (F5)"));
-    connect(d->continueButton, &QToolButton::clicked, this, &DebugToolbar::ContinueClicked);
-    SET_ICON_FONT(d->continueButton, ACTION_FAMILY, 13.4);
-    APPLY_COLOR_ROLE(d->continueButton, "primary");
-
-    d->pauseButton = new PauseButton(d->playPauseStack);
-    d->pauseButton->setObjectName(QStringLiteral("debugPauseButton"));
-    d->pauseButton->setAccessibleName(QStringLiteral("暂停调试"));
-    d->pauseButton->setToolTip(QStringLiteral("暂停 (F6)"));
-    connect(d->pauseButton, &QToolButton::clicked, this, &DebugToolbar::PauseClicked);
-    APPLY_COLOR_ROLE(d->pauseButton, "pause");
-
-    d->playPauseStack->addWidget(d->continueButton);
-    d->playPauseStack->addWidget(d->pauseButton);
-    d->playPauseStack->setCurrentWidget(d->continueButton);
-
-    layout->addWidget(d->playPauseStack);
-
-    layout->addSpacing(4);
-
-    // 单步跳过
-    d->stepOverButton = new QToolButton(this);
-    d->stepOverButton->setObjectName(QStringLiteral("debugStepOverButton"));
-    d->stepOverButton->setAccessibleName(QStringLiteral("执行一行"));
-    d->stepOverButton->setText(QStringLiteral(u"\uE10F")); // Fluent: arrow_step_over_20_filled
-    d->stepOverButton->setToolTip(QStringLiteral("单步跳过 (F10)"));
-    connect(d->stepOverButton, &QToolButton::clicked, this, &DebugToolbar::StepOverClicked);
-    layout->addWidget(d->stepOverButton);
-    SET_ICON_FONT(d->stepOverButton, ARROW_FAMILY, 14.6);
-    APPLY_COLOR_ROLE(d->stepOverButton, "pause"); // 使用蓝色
-
-    // 单步进入
-    d->stepIntoButton = new QToolButton(this);
-    d->stepIntoButton->setObjectName(QStringLiteral("debugStepIntoButton"));
-    d->stepIntoButton->setAccessibleName(QStringLiteral("执行一个条件或动作"));
-    d->stepIntoButton->setText(QStringLiteral(u"\uE0FC")); // Fluent: arrow_step_in_20_filled
-    d->stepIntoButton->setToolTip(QStringLiteral("单步进入 (F11)"));
-    connect(d->stepIntoButton, &QToolButton::clicked, this, &DebugToolbar::StepIntoClicked);
-    layout->addWidget(d->stepIntoButton);
-    SET_ICON_FONT(d->stepIntoButton, ARROW_FAMILY, 14.6);
-    APPLY_COLOR_ROLE(d->stepIntoButton, "pause"); // 使用蓝色
-
-    // 单步跳出
-    d->stepOutButton = new QToolButton(this);
-    d->stepOutButton->setObjectName(QStringLiteral("debugStepOutButton"));
-    d->stepOutButton->setAccessibleName(QStringLiteral("执行本轮宏"));
-    d->stepOutButton->setText(QStringLiteral(u"\uE10B")); // Fluent: arrow_step_out_20_filled
-    d->stepOutButton->setToolTip(QStringLiteral("单步跳出 (Shift+F11)"));
-    connect(d->stepOutButton, &QToolButton::clicked, this, &DebugToolbar::StepOutClicked);
-    layout->addWidget(d->stepOutButton);
-    SET_ICON_FONT(d->stepOutButton, ARROW_FAMILY, 14.6);
-    APPLY_COLOR_ROLE(d->stepOutButton, "pause"); // 使用蓝色
-
-    layout->addSpacing(4);
-
-    // 重启
-    d->restartButton = new QToolButton(this);
-    d->restartButton->setObjectName(QStringLiteral("debugRestartButton"));
-    d->restartButton->setAccessibleName(QStringLiteral("重新调试"));
-    d->restartButton->setText(QStringLiteral(u"\uF13D")); // Fluent: arrow_clockwise_20_regular
-    d->restartButton->setToolTip(QStringLiteral("重启 (Ctrl+Shift+F5)"));
-    connect(d->restartButton, &QToolButton::clicked, this, &DebugToolbar::RestartClicked);
-    layout->addWidget(d->restartButton);
-    SET_ICON_FONT(d->restartButton, ACTION_FAMILY, 13.4);
-    APPLY_COLOR_ROLE(d->restartButton, "warning");
-
-    layout->addSpacing(4);
-
-    // 停止
-    d->stopButton = new QToolButton(this);
-    d->stopButton->setObjectName(QStringLiteral("debugStopButton"));
-    d->stopButton->setAccessibleName(QStringLiteral("停止调试"));
-    d->stopButton->setText(QStringLiteral(u"\uF72A")); // Fluent: stop_20_regular
-    d->stopButton->setToolTip(QStringLiteral("停止 (Shift+F5)"));
-    connect(d->stopButton, &QToolButton::clicked, this, &DebugToolbar::StopClicked);
-    layout->addWidget(d->stopButton);
-    SET_ICON_FONT(d->stopButton, ACTION_FAMILY, 13.4);
-    APPLY_COLOR_ROLE(d->stopButton, "stop");
-
-    // 初始状态
+    d->over = add(Glyph::Over, "debugStepOverButton", tr("单步跳过 · 执行一行"), "F10", &DebugToolbar::StepOverClicked);
+    d->into = add(Glyph::Into, "debugStepIntoButton", tr("单步进入 · 执行一个条件或动作"), "F11", &DebugToolbar::StepIntoClicked);
+    d->out = add(Glyph::Out, "debugStepOutButton", tr("单步跳出 · 执行本轮宏"), "Shift+F11", &DebugToolbar::StepOutClicked);
+    layout->addSpacing(8);
+    d->restart = add(Glyph::Restart, "debugRestartButton", tr("重新调试 · 在首条宏前暂停"),
+                     QKeySequence(RestartKey).toString(QKeySequence::NativeText), &DebugToolbar::RestartClicked);
+    d->stop = add(Glyph::Stop, "debugStopButton", tr("停止调试"), "Shift+F5", &DebugToolbar::StopClicked);
     UpdateButtonStates();
-
-    // 根据内容自适应宽度
-    const QSize hint = layout->sizeHint();
-    setFixedWidth(hint.width());
+    layout->activate();
 }
 
 void DebugToolbar::SetDebugState(DebugState state)
 {
     Q_D(DebugToolbar);
-    if (d->state != state) {
-        d->state = state;
-        UpdateButtonStates();
-    }
+    if (d->state == state) return;
+    d->state = state;
+    UpdateButtonStates();
 }
 
 DebugToolbar::DebugState DebugToolbar::GetDebugState() const
 {
-    Q_D(const DebugToolbar);
-    return d->state;
+    return d_ptr->state;
 }
 
 void DebugToolbar::UpdateButtonStates()
 {
     Q_D(DebugToolbar);
-
-    switch (d->state) {
-        case STOPPED:
-        case FINISHED:
-            // 未启动与完成后禁用单步；完成后仍可重启或停止。
-            d->playPauseStack->setCurrentWidget(d->continueButton);
-            d->continueButton->setEnabled(true);
-            d->stepOverButton->setEnabled(false);
-            d->stepIntoButton->setEnabled(false);
-            d->stepOutButton->setEnabled(false);
-            d->restartButton->setEnabled(d->state == FINISHED);
-            d->stopButton->setEnabled(d->state == FINISHED);
-            d->continueButton->setToolTip(d->state == FINISHED ? QStringLiteral("重新调试（F5）") : QStringLiteral("开始调试（F5）"));
-            break;
-
-        case RUNNING:
-            // 运行状态：显示暂停按钮，禁用步进按钮
-            d->playPauseStack->setCurrentWidget(d->pauseButton);
-            d->pauseButton->setEnabled(true);
-            d->stepOverButton->setEnabled(false);
-            d->stepIntoButton->setEnabled(false);
-            d->stepOutButton->setEnabled(false);
-            d->restartButton->setEnabled(true);
-            d->stopButton->setEnabled(true);
-            break;
-
-        case PAUSED:
-            // 暂停状态：所有按钮可用
-            d->playPauseStack->setCurrentWidget(d->continueButton);
-            d->continueButton->setEnabled(true);
-            d->continueButton->setToolTip(QStringLiteral("继续（F5）"));
-            d->stepOverButton->setEnabled(true);
-            d->stepIntoButton->setEnabled(true);
-            d->stepOutButton->setEnabled(true);
-            d->restartButton->setEnabled(true);
-            d->stopButton->setEnabled(true);
-            break;
-    }
+    const bool running = d->state == RUNNING;
+    const bool canStep = d->state == STOPPED || d->state == PAUSED;
+    d->playPause->setCurrentWidget(running ? d->pause : d->play);
+    const auto label = d->state == STOPPED ? tr("开始调试") : d->state == FINISHED ? tr("从头运行") : tr("继续");
+    d->play->setAccessibleName(label);
+    d->play->setToolTip(label + "  (F5)");
+    d->over->setEnabled(canStep);
+    d->into->setEnabled(canStep);
+    d->out->setEnabled(canStep);
+    d->restart->setEnabled(d->state != STOPPED);
 }
 
 void DebugToolbar::SetAnchorWidget(QWidget *anchor)
 {
     Q_D(DebugToolbar);
-    if (d->anchor) {
-        d->anchor->removeEventFilter(this);
-    }
-    d->anchor           = anchor;
-    d->savedRelativePos = {};
-    if (anchor != nullptr) {
-        anchor->installEventFilter(this);
-    }
-    if (isVisible()) {
-        UpdateFloatingPosition();
-    }
+    if (d->anchor) d->anchor->removeEventFilter(this);
+    d->anchor = anchor;
+    d->relativePosition.reset();
+    if (anchor) anchor->installEventFilter(this);
+    UpdateFloatingPosition();
 }
 
-QRect DebugToolbar::FloatingBounds() const
+QPoint DebugToolbar::OnScreen(QPoint position) const
 {
-    Q_D(const DebugToolbar);
-    const auto *anchor = d->anchor ? d->anchor.data() : parentWidget();
-    return (anchor != nullptr) ? QRect(anchor->mapToGlobal(QPoint(0, 0)), anchor->size()) : geometry();
+    // The anchor supplies a default location, never a drag boundary.
+    auto *target = QGuiApplication::screenAt(position + rect().center());
+    if (!target) target = parentWidget() ? parentWidget()->screen() : screen();
+    if (!target) return position;
+    const auto bounds = target->availableGeometry();
+    position.setX(qBound(bounds.left(), position.x(), qMax(bounds.left(), bounds.right() + 1 - width())));
+    position.setY(qBound(bounds.top(), position.y(), qMax(bounds.top(), bounds.bottom() + 1 - height())));
+    return position;
 }
 
 void DebugToolbar::UpdateFloatingPosition()
 {
     Q_D(DebugToolbar);
-    const auto BOUNDS   = FloatingBounds();
-    auto       position = BOUNDS.topLeft() + QPoint(qMax(0, BOUNDS.width() - width() - 8), 8);
-    if ((parentWidget() != nullptr) && !d->savedRelativePos.isNull()) {
-        position = parentWidget()->mapToGlobal(d->savedRelativePos);
+    auto *owner = parentWidget();
+    auto *anchor = d->anchor ? d->anchor.data() : owner;
+    if (!d->requested || !anchor || !anchor->isVisible() || (owner && owner->isMinimized())) {
+        d->dragging = false;
+        d->grip->setCursor(Qt::OpenHandCursor);
+        hide();
+        return;
     }
-    position.setX(qBound(BOUNDS.left(), position.x(), qMax(BOUNDS.left(), BOUNDS.right() - width() + 1)));
-    position.setY(qBound(BOUNDS.top(), position.y(), qMax(BOUNDS.top(), BOUNDS.bottom() - height() + 1)));
-    move(position);
-    if (parentWidget() != nullptr) {
-        d->savedRelativePos = parentWidget()->mapFromGlobal(position);
+    if (d->dragging) return;
+    const auto position = d->relativePosition && owner
+        ? owner->mapToGlobal(*d->relativePosition)
+        : anchor->mapToGlobal(anchor->rect().center()) - rect().center();
+    move(OnScreen(position));
+    if (!isVisible()) {
+        show();
+        raise();
     }
 }
 
 void DebugToolbar::ShowFloating()
 {
+    d_ptr->requested = true;
     UpdateFloatingPosition();
-    show();
 }
 
 void DebugToolbar::HideFloating()
 {
-    hide();
+    d_ptr->requested = false;
+    UpdateFloatingPosition();
 }
 
-void DebugToolbar::paintEvent(QPaintEvent *event)
+void DebugToolbar::paintEvent(QPaintEvent *)
 {
-    Q_UNUSED(event);
-
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-
-    // 先清空整个区域为透明
-    painter.setCompositionMode(QPainter::CompositionMode_Source);
-    painter.fillRect(rect(), Qt::transparent);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-
-    const int SHADOW_RADIUS = 8;
-    const int BORDER_RADIUS = 8;
-
-    // 计算内容区域（去除阴影边距）
-    const QRect content_rect = rect().adjusted(SHADOW_RADIUS, SHADOW_RADIUS, -SHADOW_RADIUS, -SHADOW_RADIUS);
-
-    // 绘制阴影 - 使用裁剪方式，只绘制外部阴影
-    for (int i = 1; i <= SHADOW_RADIUS; ++i) {
-        // 计算当前层的透明度（离内容越远越淡）
-        // 使用指数衰减让内圈更深，外圈更淡
-        const qreal PROGRESS = qreal(i) / SHADOW_RADIUS;
-        const int   ALPHA    = int(42 * qPow(1.0 - PROGRESS, 2.5));
-
-        // 外层矩形
-        const QRectF outer_rect = content_rect.adjusted(-i, -i, i, i);
-        // 内层矩形（用于裁剪）
-        const QRectF inner_rect = content_rect.adjusted(-(i - 1), -(i - 1), (i - 1), (i - 1));
-
-        // 创建外部路径和内部路径
-        QPainterPath outer_path;
-        outer_path.addRoundedRect(outer_rect, BORDER_RADIUS, BORDER_RADIUS);
-
-        QPainterPath inner_path;
-        inner_path.addRoundedRect(inner_rect, BORDER_RADIUS, BORDER_RADIUS);
-
-        // 使用减法得到环形区域（只有边缘阴影）
-        const QPainterPath SHADOW_PATH = outer_path.subtracted(inner_path);
-
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(0, 0, 0, ALPHA));
-        painter.drawPath(SHADOW_PATH);
+    Q_D(DebugToolbar);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+    p.fillRect(rect(), Qt::transparent);
+    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    const QRectF body = QRectF(rect()).adjusted(Shadow, Shadow, -Shadow, -Shadow);
+    p.setPen(Qt::NoPen);
+    for (int i = Shadow; i > 0; --i) {
+        p.setBrush(QColor(0, 0, 4, 4 + (Shadow - i) * 2));
+        p.drawRoundedRect(body.adjusted(-i, -i + 1, i, i + 1), 7 + i, 7 + i);
     }
-
-    // 绘制主体背景
-    QPainterPath main_path;
-    main_path.addRoundedRect(content_rect, BORDER_RADIUS, BORDER_RADIUS);
-
-    painter.fillPath(main_path, QColor("#232327"));
-
-    // 绘制边框
-    painter.setPen(QPen(QColor("#333339"), 1));
-    painter.drawPath(main_path);
+    p.setPen(QPen(QColor("#55555f"), 1));
+    p.setBrush(QColor("#2c2c32"));
+    p.drawRoundedRect(body, 7, 7);
+    const auto center = d->grip->geometry().center();
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor("#9898a3"));
+    for (int y : {-5, 0, 5})
+        for (int x : {-2, 2}) p.drawEllipse(QPointF(center + QPoint(x, y)), 1.1, 1.1);
+    p.setPen(QColor("#50505a"));
+    const int divider = d->restart->x() - 5;
+    p.drawLine(divider, center.y() - 8, divider, center.y() + 9);
 }
 
 void DebugToolbar::mousePressEvent(QMouseEvent *event)
 {
     Q_D(DebugToolbar);
-    if (event->button() == Qt::LeftButton) {
-        // 检查点击位置是否在内容区域内（排除阴影区域）
-        const int   SHADOW_RADIUS = 8;
-        const QRect content_rect  = rect().adjusted(SHADOW_RADIUS, SHADOW_RADIUS, -SHADOW_RADIUS, -SHADOW_RADIUS);
-
-        if (content_rect.contains(event->pos())) {
-            d->dragging     = true;
-            d->dragStartPos = event->globalPosition().toPoint() - frameGeometry().topLeft();
-            event->accept();
-        } else {
-            event->ignore(); // 点击阴影区域，忽略事件
-        }
+    if (event->button() != Qt::LeftButton || !d->grip->geometry().contains(event->pos())) {
+        event->ignore();
+        return;
     }
+    d->dragging = true;
+    d->grabOffset = event->globalPosition().toPoint() - pos();
+    d->grip->setCursor(Qt::ClosedHandCursor);
+    event->accept();
 }
 
 void DebugToolbar::mouseMoveEvent(QMouseEvent *event)
 {
     Q_D(DebugToolbar);
-    if (d->dragging && ((event->buttons() & Qt::LeftButton) != 0u)) {
-        QPoint new_pos = event->globalPosition().toPoint() - d->dragStartPos;
-
-        if (parentWidget() != nullptr) {
-            const auto BOUNDS = FloatingBounds();
-            new_pos.setX(qBound(BOUNDS.left(), new_pos.x(), qMax(BOUNDS.left(), BOUNDS.right() - width() + 1)));
-            new_pos.setY(qBound(BOUNDS.top(), new_pos.y(), qMax(BOUNDS.top(), BOUNDS.bottom() - height() + 1)));
-            d->savedRelativePos = parentWidget()->mapFromGlobal(new_pos);
-        }
-
-        move(new_pos);
-        event->accept();
+    if (!d->dragging || !event->buttons().testFlag(Qt::LeftButton)) {
+        event->ignore();
+        return;
     }
+    const auto position = OnScreen(event->globalPosition().toPoint() - d->grabOffset);
+    if (parentWidget()) d->relativePosition = parentWidget()->mapFromGlobal(position);
+    move(position);
+    event->accept();
 }
 
 void DebugToolbar::mouseReleaseEvent(QMouseEvent *event)
 {
     Q_D(DebugToolbar);
-    if (event->button() == Qt::LeftButton) {
+    if (event->button() == Qt::LeftButton && d->dragging) {
         d->dragging = false;
+        d->grip->setCursor(Qt::OpenHandCursor);
+        event->accept();
+    }
+}
+
+void DebugToolbar::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    Q_D(DebugToolbar);
+    if (event->button() == Qt::LeftButton && d->grip->geometry().contains(event->pos())) {
+        d->dragging = false;
+        d->grip->setCursor(Qt::OpenHandCursor);
+        d->relativePosition.reset();
+        UpdateFloatingPosition();
         event->accept();
     }
 }
@@ -553,12 +328,17 @@ void DebugToolbar::mouseReleaseEvent(QMouseEvent *event)
 bool DebugToolbar::eventFilter(QObject *watched, QEvent *event)
 {
     Q_D(DebugToolbar);
-
-    if ((watched == parentWidget() || watched == d->anchor) && isVisible() &&
-        (event->type() == QEvent::Move || event->type() == QEvent::Resize))
-    {
-        UpdateFloatingPosition();
+    if (d->requested && (watched == parentWidget() || watched == d->anchor)) {
+        switch (event->type()) {
+            case QEvent::Hide:
+            case QEvent::Show:
+            case QEvent::WindowStateChange:
+            case QEvent::Move:
+            case QEvent::Resize:
+                UpdateFloatingPosition();
+                break;
+            default: break;
+        }
     }
-
     return QWidget::eventFilter(watched, event);
 }

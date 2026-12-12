@@ -2357,7 +2357,7 @@ private slots:
         QVERIFY(editor->GetBreakpoints().contains(2));
         selection->setCurrentIndex(1);
         QVERIFY(editor->GetBreakpoints().contains(3));
-        window.findChild<QToolButton *>("debugButton")->click();
+        QVERIFY(!window.findChild<QToolButton *>("debugButton")->isChecked());
         window.findChild<QAction *>("singleTrace")->trigger();
         QTRY_COMPARE(window.findChild<QTableWidget *>("resultHistory")->rowCount(), 1);
         QTRY_VERIFY(selection->isEnabled());
@@ -2623,7 +2623,16 @@ private slots:
         QVERIFY(details->isVisible());
         QVERIFY(!analysis->isVisible());
         QVERIFY(play->isEnabled());
-        QVERIFY(!step->isEnabled());
+        QVERIFY(step->isEnabled() && into->isEnabled());
+        QVERIFY(floating->windowFlags().testFlag(Qt::WindowDoesNotAcceptFocus));
+        QVERIFY(floating->testAttribute(Qt::WA_ShowWithoutActivating));
+        QVERIFY(step->toolTip().contains("F10"));
+        QVERIFY(into->toolTip().contains("F11"));
+        QVERIFY(floating->findChild<QToolButton *>("debugStepOutButton")->toolTip().contains("Shift+F11"));
+        for (const auto *button : floating->findChildren<QToolButton *>()) {
+            QCOMPARE(button->focusPolicy(), Qt::NoFocus);
+            QVERIFY(!button->accessibleName().isEmpty());
+        }
         play->click();
         QTRY_COMPARE(session->GetState(), DebugSession::PAUSED);
         QCOMPARE(editor->GetCurrentDebugLine(), 1);
@@ -2643,27 +2652,42 @@ private slots:
         QCOMPARE(editor->document(), document);
         QCOMPARE(editor->toPlainText(), SOURCE);
 
-        const auto WITHIN_EDITOR = [&] {
-            return QRect(editor->mapToGlobal(QPoint(0, 0)), editor->size()).contains(floating->geometry());
+        const auto *runBar = window.findChild<QWidget *>("runBar");
+        const auto centered = [&] {
+            const auto center = runBar->mapToGlobal(runBar->rect().center());
+            return (center - floating->geometry().center()).manhattanLength() <= 2;
         };
-        QTRY_VERIFY(WITHIN_EDITOR());
-        const auto   PREVIOUS_POSITION = floating->pos();
-        const QPoint HANDLE(20, floating->height() / 2);
-        const QPoint DRAG(-12, 60);
-        QTest::mousePress(floating, Qt::LeftButton, Qt::NoModifier, HANDLE);
-        QMouseEvent movement(QEvent::MouseMove, QPointF(HANDLE + DRAG), QPointF(floating->mapToGlobal(HANDLE) + DRAG), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(floating, &movement);
-        QTest::mouseRelease(floating, Qt::LeftButton, Qt::NoModifier, HANDLE);
-        QVERIFY(floating->pos() != PREVIOUS_POSITION);
-        QVERIFY(WITHIN_EDITOR());
-        const auto RELATIVE_POSITION = window.mapFromGlobal(floating->pos());
+        QTRY_VERIFY(centered());
+        QVERIFY(!floating->geometry().intersects(QRect(editor->mapToGlobal(QPoint()), editor->size())));
+        const auto *profile = window.findChild<QWidget *>("configurationSchemes");
+        QVERIFY(!floating->geometry().intersects(QRect(profile->mapToGlobal(QPoint()), profile->size())));
+        auto *grip = floating->findChild<QWidget *>("dragHandle");
+        QVERIFY(grip);
+        const auto origin = floating->pos();
+        const auto handle = grip->rect().center();
+        const QPoint delta(-210, 80);
+        QTest::mousePress(grip, Qt::LeftButton, Qt::NoModifier, handle);
+        QMouseEvent move(QEvent::MouseMove, QPointF(handle + delta), QPointF(grip->mapToGlobal(handle) + delta),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(grip, &move);
+        QTest::mouseRelease(grip, Qt::LeftButton, Qt::NoModifier, handle);
+        QCOMPARE(floating->pos(), origin + delta);
+        const auto relative = window.mapFromGlobal(floating->pos());
         window.move(window.pos() + QPoint(10, 10));
         QCoreApplication::processEvents();
-        QCOMPARE(window.mapFromGlobal(floating->pos()), RELATIVE_POSITION);
+        QCOMPARE(window.mapFromGlobal(floating->pos()), relative);
+        QTest::mouseDClick(grip, Qt::LeftButton, {}, handle);
+        window.resize(1206, 860);
+        QTRY_VERIFY(centered());
+        QCOMPARE(session->GetDebugInfo().phase, PHASE);
+        QCOMPARE(session->GetDebugInfo().lineNumber, LINE);
 
         const auto screenshot = [&](const QString &suffix) {
             if (!qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
                 return;
+            }
+            if (suffix == "-floating-debug.png") {
+                QVERIFY(floating->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-debug-toolbar.png"));
             }
             for (auto *bar : window.findChildren<QTabBar *>()) {
                 if (bar->isVisible() && bar->property("segmentedControl").toBool()) {
@@ -2681,10 +2705,13 @@ private slots:
         QCoreApplication::processEvents();
         QVERIFY(steps->viewport()->visibleRegion().boundingRect().contains(steps->visualRect(steps->model()->index(0, 0))));
         screenshot(QStringLiteral("-floating-steps.png"));
-        window.resize(1280, 840);
+        window.resize(1120, 820);
         QCoreApplication::processEvents();
-        QCOMPARE(window.size(), QSize(1280, 840));
-        QTRY_VERIFY(WITHIN_EDITOR());
+        QCOMPARE(window.size(), QSize(1120, 820));
+        QTRY_VERIFY(centered());
+        QVERIFY(!floating->geometry().intersects(QRect(profile->mapToGlobal(QPoint()), profile->size())));
+        const auto *position = window.findChild<QLabel *>("debugPosition");
+        QVERIFY(!floating->geometry().intersects(QRect(position->mapToGlobal(QPoint()), position->size())));
         screenshot(QStringLiteral("-floating-compact.png"));
         window.findChild<QPushButton *>("nav_analysis")->click();
         QTRY_VERIFY(analysis->isVisible());
@@ -2716,12 +2743,93 @@ private slots:
         QTRY_COMPARE(session->GetState(), DebugSession::FINISHED);
         QCOMPARE(floating->GetDebugState(), DebugToolbar::FINISHED);
         QVERIFY(!step->isEnabled());
+        QVERIFY(play->toolTip().contains(QStringLiteral("从头运行")));
+        QVERIFY(restart->toolTip().contains(QStringLiteral("在首条宏前暂停")));
+        QVERIFY(restart->toolTip().contains(QKeySequence(DebugToolbar::RestartKey).toString(QKeySequence::NativeText)));
         QVERIFY(restart->isEnabled());
+        restart->click();
+        QCOMPARE(session->GetState(), DebugSession::PAUSED);
+        QCOMPARE(session->GetDebugInfo().currentFrame, 0);
         QVERIFY(stop->isEnabled());
         stop->click();
         QCOMPARE(session->GetState(), DebugSession::STOPPED);
+        QVERIFY(!toggle->isChecked() && !floating->isVisible());
+        QVERIFY(window.findChild<QToolButton *>("startButton")->isVisible());
         QVERIFY(window.close());
         QVERIFY(!floating->isVisible());
+    }
+
+    void debugToolbarScreenBounds()
+    {
+        QWidget owner;
+        const auto screen = owner.screen()->availableGeometry();
+        owner.resize(380, 180);
+        owner.move(screen.center() - owner.rect().center());
+        owner.show();
+        DebugToolbar floating(&owner);
+        floating.ShowFloating();
+        QTRY_VERIFY(floating.isVisible());
+        auto *grip = floating.findChild<QWidget *>("dragHandle");
+        const auto handle = grip->rect().center();
+        QTest::mousePress(grip, Qt::LeftButton, {}, handle);
+        const QPoint target(-100000, -100000);
+        QMouseEvent move(QEvent::MouseMove, QPointF(grip->mapFromGlobal(target)), QPointF(target),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(grip, &move);
+        QTest::mouseRelease(grip, Qt::LeftButton, {}, handle);
+        QVERIFY(screen.contains(floating.geometry()));
+        QVERIFY(!owner.geometry().contains(floating.geometry()));
+        const auto dragged = floating.pos();
+        owner.showMinimized();
+        QTRY_VERIFY(!floating.isVisible());
+        owner.showNormal();
+        QTRY_VERIFY(floating.isVisible());
+        QCOMPARE(floating.pos(), dragged);
+        QTest::mouseDClick(grip, Qt::LeftButton, {}, handle);
+        QTRY_VERIFY(owner.geometry().contains(floating.geometry()));
+        floating.HideFloating();
+        QVERIFY(!floating.isVisible());
+    }
+
+    void debugWindowStartsWithOneStep()
+    {
+        Workbench window;
+        window.resize(1120, 820);
+        window.show();
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *toggle = window.findChild<QToolButton *>("debugButton");
+        auto *floating = window.findChild<DebugToolbar *>("macroDebugToolbar");
+        auto *session = window.findChild<DebugSession *>();
+        editor->setPlainText("/cast [qidian>=8] 无我无剑\n/cast 三环套月");
+        toggle->click();
+        editor->setFocus();
+        QTRY_VERIFY(floating->isVisible());
+        QTRY_VERIFY(editor->hasFocus());
+        QCOMPARE(session->GetState(), DebugSession::STOPPED);
+        QTest::mouseClick(floating->findChild<QToolButton *>("debugStepIntoButton"), Qt::LeftButton);
+        QCOMPARE(session->GetState(), DebugSession::PAUSED);
+        QVERIFY(session->GetDebugInfo().condition.contains("qidian"));
+        // A tool window can share the active appearance of its owner on macOS.
+        QCOMPARE(QGuiApplication::focusWindow(), window.windowHandle());
+        QVERIFY(editor->hasFocus());
+        window.findChild<QToolButton *>("focusMacro")->click();
+        QTRY_VERIFY(floating->isVisible());
+        QVERIFY(!floating->geometry().intersects(QRect(editor->mapToGlobal(QPoint()), editor->size())));
+        window.hide();
+        QTRY_VERIFY(!floating->isVisible());
+        window.show();
+        window.activateWindow();
+        QTRY_VERIFY(floating->isVisible());
+        QCOMPARE(session->GetState(), DebugSession::PAUSED);
+        auto *out = floating->findChild<QToolButton *>("debugStepOutButton");
+        QTest::mouseClick(out, Qt::LeftButton);
+        QVERIFY(!session->GetDebugInfo().lastStep.isEmpty());
+        QTest::keyClick(window.windowHandle(), Qt::Key_F5, Qt::ShiftModifier);
+        QTRY_VERIFY(!floating->isVisible());
+        QVERIFY(!toggle->isChecked());
+        QCOMPARE(session->GetState(), DebugSession::STOPPED);
     }
 
     void attributeGainBatch()

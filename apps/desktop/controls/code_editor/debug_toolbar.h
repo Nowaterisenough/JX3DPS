@@ -1,6 +1,7 @@
 #ifndef DEBUG_TOOLBAR_H
 #define DEBUG_TOOLBAR_H
 
+#include <QKeySequence>
 #include <QToolButton>
 #include <QWidget>
 
@@ -31,6 +32,8 @@ public:
     explicit DebugToolbar(QWidget *parent = nullptr);
     ~DebugToolbar() override;
 
+    static constexpr auto RestartKey = Qt::CTRL | Qt::SHIFT | Qt::Key_F5;
+
     // 调试状态
     enum DebugState
     {
@@ -43,7 +46,8 @@ public:
     void       SetDebugState(DebugState state);
     DebugState GetDebugState() const;
 
-    // 显示/隐藏浮窗
+    // The anchor sets the default position. The user can drag the window
+    // anywhere on a screen and double-click the grip to return to it.
     void SetAnchorWidget(QWidget *anchor);
     void ShowFloating();
     void HideFloating();
@@ -63,12 +67,13 @@ protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void  SetupUI();
     void  UpdateButtonStates();
-    QRect FloatingBounds() const;
+    QPoint OnScreen(QPoint position) const;
     void  UpdateFloatingPosition();
 
     QScopedPointer<DebugToolbarPrivate> d_ptr;

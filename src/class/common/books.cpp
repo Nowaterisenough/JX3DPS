@@ -122,7 +122,7 @@ Preparation Prepare(const Config &input)
     });
     const bool has_legendary = legendary != std::end(LegendaryWeapons);
     const auto enabled = [&](std::string_view choice) {
-        if (has_legendary && (choice == Legendary || (!b.weapon_effect.empty() && choice == b.weapon_effect))) return true;
+        if (has_legendary && b.LegendaryChoice(choice)) return true;
         return choice.empty() || std::ranges::find(config.talents, choice) != config.talents.end() ||
                std::ranges::find(config.recipes, choice) != config.recipes.end() ||
                std::ranges::find(config.equipment, choice) != config.equipment.end();

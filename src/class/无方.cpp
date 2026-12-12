@@ -40,8 +40,8 @@ Book 无方()
 {
     Builder b("wf", "无方", R"(# 魔盒宏适配 https://www.jx3box.com/macro/111461
 # 沾衣铺寒，香繁轮提前读川乌；普通轮等药雾结束再读
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 鉴魄证身
 /cast [buff:千枝绽蕊&bufftime:紫伏<6&cd:沾衣未妨<6] 千枝伏藏
 /cast [bufftime:紫伏<2&温寒<-2] 苍棘缚地
 /cast [cd:苍棘缚地>19] 沾衣未妨
@@ -85,7 +85,7 @@ Book 无方()
     b.secondary_damage(29695, "鉴魄证身", { 12, 1, 1276, 0, 0, 0, false, { .pve = 379 }, { { b.buff("相使"), 0, { .attack = 154 }, "" } } });
     b.damage(27555, "钩吻断肠", { 11, 1, 120, 0, 0, 0, false, { .pve = 379 }, { { b.buff("相使"), 0, { .attack = 154 }, "" } } });
     b.dot("逆乱", "逆乱(DOT)");
-    b.cast("使用橙武", 800, 0, 0, { .choice = "鉴魄证身" }, { b.apply("橙武", 1), b.reset("川乌射罔") });
+    b.legendary("鉴魄证身", 800, "鉴魄证身", { b.apply("橙武", 1), b.reset("川乌射罔") });
     Step extra_warm              = temperature(b, 1, "无方中和");
     extra_warm.empowered_channel = true;
     b.cast("川乌射罔",

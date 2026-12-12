@@ -15,8 +15,8 @@ static void 记录毒性(EffectContext &frame, const Step &step)
 Book 毒经()
 {
     Builder b("dj", "毒经", R"(# 魔盒连缘爆发与循环 https://www.jx3box.com/macro/107317
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 承瞑愿
 /cast [nobuff:凤凰蛊] 凤凰蛊
 /cast [nobuff:嗜蛊|buff:引魂&buff:令怖<2&skill_cd:连缘蛊<2] 灵蛊
 /cast 灵蛇引
@@ -333,7 +333,7 @@ Book 毒经()
     };
     b.state({0, "承瞑愿", 96, 0, 1}, false);
     b.secondary_damage(39036, "赤蝎", {0, 21, 2034, 0, 0, 0, false, {.pve = 266}});
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.apply("承瞑愿")});
+    b.legendary("承瞑愿", 800, Legendary, {b.apply("承瞑愿")});
     constexpr std::array<std::string_view, 5> poisons{ "蝎心", "蛇影", "百足", "蟾啸", "千丝" };
     for (int i = 0; i < 5; ++i) {
         const auto n = poisons[i];

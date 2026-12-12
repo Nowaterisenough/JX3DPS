@@ -98,6 +98,65 @@ void CheckAllBooks()
     }
 }
 
+void CheckItemMacros()
+{
+    for (const auto &book : s50::Books()) {
+        const auto catalog = book.Catalog();
+        const auto options = rt::CatalogMacroOptions(catalog);
+        const auto pendant = book.ItemForEquipment(s50::WindPendant);
+        const auto weapon = book.ItemForEquipment("橙武·1240品");
+        CHECK(catalog.items.size() == 2 && pendant == "风·灭虚" && !weapon.empty() && pendant != weapon);
+        CHECK(book.ItemForEquipment(s50::WaterWeapon).empty());
+        for (const auto &tier : s50::LegendaryWeapons) CHECK(book.ItemForEquipment(tier.name) == weapon);
+        CHECK(!book.default_macro.contains("使用风腰坠") && !book.default_macro.contains("使用橙武"));
+        auto [preset, errors] = rt::MacroCompiler::Compile(book.default_macro, options);
+        CHECK(errors.empty());
+        CHECK(std::ranges::count(preset.program.lines, rt::Command::USE, &rt::MacroLine::command) == 2);
+        for (const auto &item : catalog.items) {
+            CHECK(std::ranges::count(preset.program.lines, item.slot, &rt::MacroLine::action_slot) == 1);
+            const auto name = std::string(item.name);
+            const auto source = "# items\n/use [skill_cd:" + name + "=0] " + name;
+            auto [macro, problems] = rt::MacroCompiler::Compile(source, options);
+            CHECK(problems.empty());
+            CHECK(macro.source.front().line == 2 && macro.source.front().action == name);
+            CHECK(macro.program.lines.front().action_slot == item.slot);
+            CHECK(macro.program.conditions.front().slot == item.slot);
+            CHECK(catalog.ActionName(item.slot) == name);
+            const auto legacy = item.name == pendant ? "使用风腰坠" : "使用橙武";
+            CHECK(options.resolve_skill(legacy) == item.slot);
+            CHECK(!rt::MacroCompiler::Compile("/cast " + name, options).second.empty());
+        }
+        auto config = engine::Scenario(book.code);
+        config.equipment = { "风特效腰坠", "橙武·1240品" };
+        auto previous = std::string(book.default_macro);
+        for (const auto &item : catalog.items) {
+            const auto pos = previous.find(item.name, previous.find("/use"));
+            CHECK(pos != std::string::npos);
+            previous.replace(pos, item.name.size(), item.name == pendant ? "使用风腰坠" : "使用橙武");
+            previous.replace(previous.rfind("/use", pos), 4, "/cast");
+        }
+        auto [legacy, invalid] = rt::MacroCompiler::Compile(previous, options);
+        CHECK(invalid.empty());
+        auto data = s50::Prepare(config);
+        rt::Simulation<s50::Rules> current(preset.program, s50::Rules(data), 10000, 30000);
+        rt::Simulation<s50::Rules> original(legacy.program, s50::Rules(data), 10000, 30000);
+        for (auto *sim : { &current, &original }) {
+            sim->Start(4800, 42);
+            sim->Run();
+        }
+        CHECK(current.TotalDamage() == original.TotalDamage());
+        CHECK(current.Log().Intents() == original.Log().Intents());
+        CHECK(current.Log().Mutations() == original.Log().Mutations());
+    }
+    const auto options = rt::CatalogMacroOptions(s50::Find("tx")->Catalog());
+    for (const auto invalid : { "/use", "/use [气点>3]", "/use 使用橙武", "/use 志介", "/use 三环套月",
+                                "/use 橙武·1240品", "/use [气点>3 风·灭虚" }) {
+        auto [macro, errors] = rt::MacroCompiler::Compile(std::string("/cast 三环套月\n") + invalid, options);
+        CHECK(!errors.empty() && errors.front().line == 2);
+        CHECK(macro.program.lines.empty());
+    }
+}
+
 void CheckSummaryParity()
 {
     using Summary = rt::Simulation<s50::Rules, false, false, rt::LogMode::DAMAGE_ONLY>;
@@ -1923,6 +1982,7 @@ int main(int argc, char **argv)
     CheckPublishedInputs();
     CheckYouLuoPuppet();
     CheckAllBooks();
+    CheckItemMacros();
     CheckSummaryParity();
     CheckRaidBatchReference();
     CheckDotAndCastOrder();

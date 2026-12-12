@@ -77,8 +77,8 @@ inline QString DisplayName(std::string_view name)
 
 inline QString SkillName(Specialization value, rt::Slot skill)
 {
-    const auto SKILLS = Describe(value).skills;
-    return skill < SKILLS.size() ? DisplayName(SKILLS[skill].name) : QStringLiteral("未知技能");
+    const auto catalog = Describe(value);
+    return skill < catalog.skills.size() ? DisplayName(catalog.ActionName(skill)) : QStringLiteral("未知技能");
 }
 
 inline QString DefaultMacro(Specialization value)

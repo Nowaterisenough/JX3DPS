@@ -15,6 +15,9 @@ int main(void)
     jx3dps_engine *a = jx3dps_create();
     jx3dps_engine *b = jx3dps_create();
     CHECK(a && b && jx3dps_abi_version() == 1);
+    const char *schools = jx3dps_call(a, "{\"op\":\"schools\"}");
+    CHECK(strstr(schools, "\"items\"") && strstr(schools, "/use 风·灭虚") && strstr(schools, "/use 志介"));
+    CHECK(!strstr(schools, "使用风腰坠") && !strstr(schools, "使用橙武"));
     const char *preset = "{\"op\":\"start\",\"scenario\":\"mw\",\"seconds\":10,\"iterations\":1,\"seed\":\"42\"}";
     CHECK(strstr(jx3dps_call(a, preset), "\"completed\":0"));
     char reference[8192];

@@ -1132,7 +1132,7 @@ JX3MacroSyntaxHighlighter::JX3MacroSyntaxHighlighter(QTextDocument *parent) : QS
 
     commandFormat.setForeground(QColor(112, 185, 255));
     const QStringList COMMAND_PATTERNS = {
-        "/cast\\b",       "/fcast\\b",      "/scast\\b",      "/sfcast\\b",
+        "/cast\\b",       "/fcast\\b",      "/scast\\b",      "/sfcast\\b", "/use\\b",
         "/switch\\b", // 切换宏命令
         "/add_target\\b", "/set_target\\b", "/set_player\\b", "/change_target\\b", "/add_buff\\b", "/clear_buff\\b",
         "/stop\\b",       "/continue\\b",   "/end\\b"
@@ -1337,12 +1337,12 @@ void JX3MacroSyntaxChecker::CheckCommandLine(const QString &line, int line_numbe
 
     // 定义合法命令列表
     const QStringList VALID_COMMANDS = {
-        "/cast",          "/fcast",    "/scast",      "/sfcast", "/switch",   "/add_target", "/set_target",
+        "/cast",          "/fcast",    "/scast",      "/sfcast", "/use", "/switch",   "/add_target", "/set_target",
         "/change_target", "/add_buff", "/clear_buff", "/stop",   "/continue", "/end"
     };
 
     // 提取命令（第一个单词）
-    const int     SPACE_INDEX = TRIMMED.indexOf(' ');
+    const int     SPACE_INDEX = TRIMMED.indexOf(QRegularExpression(QStringLiteral("[ \\t]")));
     const QString COMMAND     = (SPACE_INDEX > 0) ? TRIMMED.left(SPACE_INDEX) : TRIMMED;
 
     // 检查命令是否合法
@@ -1353,8 +1353,8 @@ void JX3MacroSyntaxChecker::CheckCommandLine(const QString &line, int line_numbe
         return;
     }
 
-    // 检查 cast 命令是否有技能参数
-    if ((COMMAND == "/cast" || COMMAND == "/fcast" || COMMAND == "/scast" || COMMAND == "/sfcast")) {
+    if (COMMAND == "/cast" || COMMAND == "/fcast" || COMMAND == "/scast" || COMMAND == "/sfcast" ||
+        COMMAND == "/use") {
         const QString AFTER_COMMAND = TRIMMED.mid(COMMAND.length()).trimmed();
 
         // 检查是否有条件表达式（方括号）
@@ -1380,7 +1380,8 @@ void JX3MacroSyntaxChecker::CheckCommandLine(const QString &line, int line_numbe
 
         if (skill_part.isEmpty()) {
             const int COLUMN = static_cast<int>(line.indexOf(COMMAND)) + COMMAND.length();
-            errors.append(SyntaxError(line_number, COLUMN, 1, SyntaxError::SYNTAX_ERROR, QString("%1 命令缺少技能名称").arg(COMMAND)));
+            errors.append(SyntaxError(line_number, COLUMN, 1, SyntaxError::SYNTAX_ERROR,
+                                      COMMAND == "/use" ? QStringLiteral("/use 后请填写装备名称") : QString("%1 命令缺少技能名称").arg(COMMAND)));
         }
     }
 

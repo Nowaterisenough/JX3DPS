@@ -20,8 +20,8 @@ static void 重弩齐射(EffectContext &frame, const Step &step)
 Book 天罗诡道()
 {
     Builder b("tlgd", "天罗诡道", R"(# 魔盒宏适配 https://www.jx3box.com/macro/109864
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 回霆
 /cast [nobuff:机关存在] 千机变
 /cast [tnobuff:重弩&skill_notin_cd:鬼斧神工] 重弩
 /cast [tnobuff:重弩&buff:鬼斧弹药] 重弩
@@ -368,7 +368,7 @@ Book 天罗诡道()
     b.recipe("天绝地灭", "天绝地灭·3%伤害", { .damage = 31 }, { "天绝地灭", "天风汲雨" });
     b.state({0, "回霆", 160, 0, 2}, false);
     b.state({0, "回霆·暴雨", 0, 0, 1}, false);
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.reset("暴雨梨花针"), b.apply("回霆", 2)});
+    b.legendary("回霆", 800, Legendary, {b.reset("暴雨梨花针"), b.apply("回霆", 2)});
     b.pre_cast("暴雨梨花针", {b.remove("回霆·暴雨"), b.when("回霆", b.apply("回霆·暴雨")), b.remove("回霆")});
     b.post_damage("暴雨梨花针", {b.when("回霆·暴雨", b.hit("暴雨梨花针·额外", 2))});
     b.post_cast("暴雨梨花针", {b.remove("回霆·暴雨")});

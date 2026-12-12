@@ -4,8 +4,8 @@ namespace JX3DPS::runtime::season50 {
 Book 傲血战意()
 {
     Builder b("axzy", "傲血战意", R"(# 魔盒宏适配 https://www.jx3box.com/macro/111255
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 寒锋凌日
 /cast [nobuff:骑御&buff:牧云&skill_cd:撼如雷<1.5&战意>2] 任驰骋
 /cast [buff:骑御] 撼如雷
 /cast [buff:骑御&战意<3] 断魂刺
@@ -208,7 +208,7 @@ Book 傲血战意()
         }
     });
     b.state({1911, "寒锋凌日", 96, 0, 1}, false);
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.apply("寒锋凌日"), b.gain(0, 5)});
+    b.legendary("寒锋凌日", 800, Legendary, {b.apply("寒锋凌日"), b.gain(0, 5)});
     b.no_cooldown_during("龙吟", "寒锋凌日");
     b.post_cast("龙牙", {b.when("寒锋凌日", b.hit("画角闻龙")), b.when("寒锋凌日", b.gain(0, 5))});
     b.legendary_damage({ "穿云·一", "穿云·二", "龙吟" });

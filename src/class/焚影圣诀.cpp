@@ -4,8 +4,8 @@ namespace JX3DPS::runtime::season50 {
 Book 焚影圣诀()
 {
     Builder b("fysj", "焚影圣诀", R"(# 魔盒宏适配 https://www.jx3box.com/macro/110739
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 圣火渡
 /cast [buff:日月齐光] 光明相
 /cast 生死劫·日
 /cast 生死劫·月
@@ -290,7 +290,7 @@ Book 焚影圣诀()
     b.recipe("驱夜断愁", "驱夜断愁·5%伤害", { .damage = 51 }, { "驱夜断愁" });
     b.recipe("驱夜断愁", "驱夜断愁·5%会心", { .critical = 500 }, { "驱夜断愁" });
     b.recipe("驱夜断愁", "驱夜断愁·4%会心", { .critical = 400 }, { "驱夜断愁" });
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.apply("圣火渡", 4)});
+    b.legendary("圣火渡", 800, Legendary, {b.apply("圣火渡", 4)});
     for (auto name : {"净世破魔击·日", "生死劫·日"}) b.post_cast(name, {b.when("圣火渡", b.gain(1, 100))});
     for (auto name : {"净世破魔击·月", "生死劫·月"}) b.post_cast(name, {b.when("圣火渡", b.gain(0, 100))});
     for (auto name : {"赤日轮", "幽月轮", "烈日斩", "银月斩", "净世破魔击·日", "净世破魔击·月", "生死劫·日", "生死劫·月"}) {

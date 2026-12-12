@@ -24,9 +24,9 @@ static void 消耗唤灵印(EffectContext &frame, const Step &step)
 Book 山海心诀()
 {
     Builder b("shxj", "山海心诀", R"(# 魔盒宏适配 https://www.jx3box.com/macro/107307
-/cast 使用风腰坠
+/use 风·灭虚
 /cast [箭矢=8&buff:首次汇灵|last_skill:没石饮羽|last_skill:引风唤灵] 聚势摧霆
-/cast 使用橙武
+/use 穹霄待游
 /cast [箭矢<3|buff:首次汇灵] 汇灵合契
 /cast [箭矢>=7|箭矢=0] 引风唤灵
 /cast [唤灵印<4] 弛律召野
@@ -68,7 +68,7 @@ Book 山海心诀()
     b.damage(39092, "饮羽簇", { 73, 1, 439, 2048, 0, 0, true, { .pve = 133 }, {} });
     b.secondary_damage(36580, "月弦激星", { 20, 2, 744, 0, 0, 0, true, { .pve = 133 }, {} });
     b.state({ 0, "金乌箭", 0, 0, 8 }, false);
-    b.cast("使用橙武", 800, 0, 0, { .choice = "月弦激星" }, { b.gain(0, 8), b.apply("金乌箭", 8), b.apply("橙武", 1), b.apply("橙武劲风", 1), b.reset("饮羽簇") });
+    b.legendary("穹霄待游", 800, "月弦激星", { b.gain(0, 8), b.apply("金乌箭", 8), b.apply("橙武", 1), b.apply("橙武劲风", 1), b.reset("饮羽簇") });
     b.cast("劲风簇",
            0,
            24,

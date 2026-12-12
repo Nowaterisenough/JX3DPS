@@ -21,8 +21,8 @@ static void 乱洒续毒(EffectContext &frame, const Step &step)
 Book 花间游()
 {
     Builder b("hjy", "花间游", R"(# 魔盒宏适配 https://www.jx3box.com/macro/111067
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 烂柯
 /cast 水月无间
 /cast [last_skill:玉石俱焚] 乱洒青荷
 /cast 墨海临源
@@ -187,7 +187,7 @@ Book 花间游()
     b.timing_recipe("钟林毓秀", "钟林毓秀·运功减8帧", "钟林毓秀", 0, -8);
     b.recipe("钟林毓秀", "钟林毓秀·延长3秒", {}, {});
     b.state({0, "烂柯", 64, 0, 1}, false);
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.apply("烂柯")});
+    b.legendary("烂柯", 800, Legendary, {b.apply("烂柯")});
     b.no_cooldown_during("玉石俱焚", "烂柯");
     // 烂柯窗口内玉石先刷新已有三毒，再执行本体引爆；收招重新挂商阳、钟林，供下一轮使用。
     for (auto dot : {"商阳指", "钟林毓秀", "兰摧玉折"}) b.pre_cast("玉石俱焚", {b.when("烂柯", b.refresh_existing(dot))});

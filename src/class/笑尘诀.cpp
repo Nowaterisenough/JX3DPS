@@ -4,8 +4,8 @@ namespace JX3DPS::runtime::season50 {
 Book 笑尘诀()
 {
     Builder b("xcj", "笑尘诀", R"(# 苍狂：苍龙起手、铺灼烧、时乘接狂龙 https://www.jx3box.com/macro/111035
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 青龙映夜
 /cast [skill_energy:落水打狗=2|last_skill:亢龙有悔&skill_notin_cd:蜀犬吠日&buff:苍龙] 落水打狗
 /cast [last_skill:龙跃于渊&mana=1] 时乘六龙
 /cast [mana=1&buff:苍龙&cd:蜀犬吠日>22&tbufftime:灼烧<20] 龙跃于渊
@@ -362,7 +362,7 @@ Book 笑尘诀()
     b.recipe("龙啸九天", "龙啸九天·5%伤害", { .damage = 51 }, { "龙啸九天" });
     b.secondary_damage(32898, "醉影·一", {15, 1, 500, 0, 0, 0, true});
     apply_buffs("醉影·一");
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.apply("青龙映夜")});
+    b.legendary("青龙映夜", 800, Legendary, {b.apply("青龙映夜")});
     b.no_cooldown_during("亢龙有悔", "青龙映夜");
     b.pre_cast("亢龙有悔", {b.remove("神兵亢龙"), b.when("青龙映夜", b.apply("神兵亢龙"))});
     for (auto hit : palms) b.pre_damage(hit, {b.buff("神兵亢龙"), 0, {.damage = 451}});

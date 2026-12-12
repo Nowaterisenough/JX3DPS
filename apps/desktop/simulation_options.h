@@ -17,6 +17,7 @@ class QDoubleSpinBox;
 class QLineEdit;
 class QVBoxLayout;
 class QComboBox;
+class QStackedWidget;
 class QTabWidget;
 class QDialog;
 class QAction;
@@ -65,6 +66,7 @@ public:
     desktop::GainComparisonMode     GainMode() const;
     bool                            AutoCalculateGains() const;
     void                            ShowEquipment();
+    bool                            IsItemEnabled(const QString &name) const;
     void                            CloseAuxiliaryWindows();
     bool                            CheckFlowMacro(QString &error) const;
     void                            FocusFlowMacro();
@@ -95,6 +97,7 @@ private:
     QTabBar                                  *m_permanentsInPanel;
     QDialog                                  *m_attributeEditor;
     QDialog                                  *m_equipmentDialog;
+    QStackedWidget                           *m_equipmentPages;
     CodeEditor                               *m_flowEditor;
     desktop::FlowTimelineEditor              *m_flowTimeline;
     QLabel                                   *m_flowStatus;

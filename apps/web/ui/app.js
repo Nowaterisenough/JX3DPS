@@ -56,6 +56,9 @@ function setSchool(next) {
     const spec = schools.get(next);
     $("schoolRules").hidden = !spec;
     $("schoolSkills").textContent = spec?.skills.join("、") ?? "";
+    $("schoolItems").textContent = spec?.items?.length
+        ? `主动装备（需勾选对应特效）　${spec.items.map(name => `/use ${name}`).join("　")}`
+        : "";
     $("schoolChoices").replaceChildren();
     $("permanentChoices").replaceChildren();
     if (spec) {

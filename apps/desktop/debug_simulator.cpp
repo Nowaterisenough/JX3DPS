@@ -23,13 +23,14 @@ namespace {
 using Simulator = JX3DPS::runtime::Simulation<desktop::TracedRules<JX3DPS::runtime::season50::Rules>, true>;
 namespace rt    = JX3DPS::runtime;
 
-QString ActionDetails(const rt::ActionDiagnostic &action, bool success, desktop::Specialization specialization)
+QString ActionDetails(const rt::ActionDiagnostic &action, bool success, desktop::Specialization specialization, std::string_view item)
 {
     using Reason = rt::ActionBlockReason;
     QString text;
     switch (action.reason) {
         case Reason::NONE:
-            text = success ? QStringLiteral("施放成功（伤害可能延后结算）。") : QStringLiteral("施放失败。");
+            if (success && !item.empty()) text = QStringLiteral("已使用 %1。").arg(desktop::Text(item));
+            else text = success ? QStringLiteral("施放成功（伤害可能延后结算）。") : QStringLiteral("施放失败。");
             break;
         case Reason::PREPARING:
             text = QStringLiteral("正在运功 %1：剩余 %2 帧。")
@@ -41,7 +42,9 @@ QString ActionDetails(const rt::ActionDiagnostic &action, bool success, desktop:
                        .arg(desktop::SkillName(specialization, action.subject))
                        .arg(action.actual);
             break;
-        case Reason::SKILL_COOLDOWN: text = QStringLiteral("技能冷却：剩余 %1 帧。").arg(action.actual); break;
+        case Reason::SKILL_COOLDOWN:
+            text = (item.empty() ? QStringLiteral("技能冷却：剩余 %1 帧。") : QStringLiteral("装备冷却：剩余 %1 帧。")).arg(action.actual);
+            break;
         case Reason::GLOBAL_COOLDOWN: text = QStringLiteral("公共冷却：剩余 %1 帧。").arg(action.actual); break;
         case Reason::QIDIAN:
             text = QStringLiteral("当前%1 %2；至少需要 %3。")
@@ -58,7 +61,10 @@ QString ActionDetails(const rt::ActionDiagnostic &action, bool success, desktop:
         case Reason::DISTANCE:
             text = QStringLiteral("目标距离 %1；最大距离 %2。").arg(action.actual).arg(action.required);
             break;
-        case Reason::MISSING_TALENT: text = QStringLiteral("未选择该技能所需奇穴。"); break;
+        case Reason::MISSING_TALENT:
+            text = item.empty() ? QStringLiteral("未选择该技能所需奇穴。")
+                                : QStringLiteral("配装中未启用 %1。").arg(desktop::Text(item));
+            break;
         case Reason::MISSING_BUFF: text = QStringLiteral("缺少该技能所需增益。"); break;
     }
     if (action.interrupted != rt::INVALID_SLOT) {
@@ -71,6 +77,7 @@ MacroStep DescribeStep(const rt::MacroObservation &observation, const rt::Compil
 {
     const auto &source = macro.source[observation.instruction];
     const auto &line   = macro.program.lines[observation.instruction];
+    const auto item    = desktop::Describe(specialization).ItemName(line.action_slot);
     MacroStep   step;
     step.ordinal    = observation.ordinal;
     step.frame      = observation.frame;
@@ -101,7 +108,7 @@ MacroStep DescribeStep(const rt::MacroObservation &observation, const rt::Compil
                 .arg(condition.value)
                 .arg(TIME ? QStringLiteral("（帧）") : QString{});
         if (observation.next == rt::ACCEPT) {
-            step.details += QStringLiteral("条件组成立，尝试施放。");
+            step.details += item.empty() ? QStringLiteral("条件组成立，尝试施放。") : QStringLiteral("条件组成立，尝试使用装备。");
         } else if (observation.next == rt::REJECT) {
             step.details += rt::IsSequential(line.command) ? QStringLiteral("条件不成立，结束本轮宏。") : QStringLiteral("条件不成立，进入下一行。");
         } else {
@@ -113,7 +120,7 @@ MacroStep DescribeStep(const rt::MacroObservation &observation, const rt::Compil
     } else {
         step.kind    = MacroStepKind::ACTION;
         step.outcome = observation.result ? QStringLiteral("成功") : QStringLiteral("受阻");
-        step.details = ActionDetails(observation.action, observation.result, specialization);
+        step.details = ActionDetails(observation.action, observation.result, specialization, item);
         step.details +=
             observation.result || rt::IsSequential(line.command) ? QStringLiteral(" 结束本轮宏。") : QStringLiteral(" 进入下一行。");
     }
@@ -306,8 +313,7 @@ DebugSimulator::PlayerState DebugSimulator::GetPlayerState() const
     result.details << QStringLiteral("目标气血 %1% · 距离 %2").arg(state.target_life * 100, 0, 'f', 2).arg(state.target_distance, 0, 'f', 2);
 
     if (state.last_skill != JX3DPS::runtime::INVALID_SLOT && state.last_skill < CATALOG.skills.size()) {
-        result.lastSkill = QString::fromUtf8(CATALOG.skills[state.last_skill].name.data(),
-                                             static_cast<int>(CATALOG.skills[state.last_skill].name.size()));
+        result.lastSkill = desktop::Text(CATALOG.ActionName(state.last_skill));
     }
     if (!simulation->Finished() && debug.instruction < d->macro.source.size()) {
         result.currentMacroLine = static_cast<int>(d->macro.source[debug.instruction].line);
@@ -370,11 +376,11 @@ DebugSimulator::PlayerState DebugSimulator::GetPlayerState() const
     result.firstCooldown = result.details.size();
     for (const Slot SKILL : CATALOG.castable) {
         if (state.SkillReadyAt(SKILL) == std::numeric_limits<JX3DPS::tick_t>::max()) {
-            result.details << QStringLiteral("%1：当前不可用").arg(NAME(CATALOG.skills[SKILL].name));
+            result.details << QStringLiteral("%1：当前不可用").arg(NAME(CATALOG.ActionName(SKILL)));
             continue;
         }
         result.details << QStringLiteral("%1：冷却 %2 秒，充能 %3")
-                              .arg(NAME(CATALOG.skills[SKILL].name))
+                              .arg(NAME(CATALOG.ActionName(SKILL)))
                               .arg(REMAINING(state.SkillReadyAt(SKILL)), 0, 'f', 4)
                               .arg(state.skill_energy[SKILL]);
     }

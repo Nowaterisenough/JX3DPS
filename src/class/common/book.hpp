@@ -392,6 +392,7 @@ struct Book
     std::vector<Hit>              hits;
     std::vector<Aura>             auras;
     std::vector<Slot>             castable;
+    std::vector<NameBinding>      items;
     std::vector<std::string_view> skill_aliases, buff_aliases;
     std::vector<std::string_view> talents, recipes, equipment, preset_only_recipes;
     std::vector<std::pair<std::string_view, std::string_view>> recipe_groups;
@@ -402,9 +403,25 @@ struct Book
     int                                                        stance_haste = 0;
     void (*adjust)(Prepared &) = nullptr;
 
+    bool LegendaryChoice(std::string_view choice) const
+    {
+        return choice == Legendary || (!weapon_effect.empty() && choice == weapon_effect);
+    }
+
+    std::string_view ItemForEquipment(std::string_view gear) const
+    {
+        const bool tier = std::ranges::find(LegendaryWeapons, gear, &LegendaryTier::name) != std::end(LegendaryWeapons);
+        for (const auto &item : items) {
+            const auto choice = actions[item.slot].choice;
+            if (choice == gear || (tier && LegendaryChoice(choice))) return item.name;
+        }
+        return {};
+    }
+
     SkillCatalog Catalog() const
     {
         SkillCatalog result{ skills, buffs, castable, skill_aliases, buff_aliases };
+        result.items = items;
         for (std::size_t i = 0; i < resources.size(); ++i) {
             result.resources.at(i) = { resources[i].name, resources[i].low < 0, resources[i].macro_alias };
         }

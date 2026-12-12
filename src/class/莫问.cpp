@@ -17,8 +17,8 @@ static void 双曲超然(EffectContext &frame, const Step &step)
 Book 莫问()
 {
     Builder b("mw", "莫问", R"(# 魔盒宏适配 https://www.jx3box.com/macro/110213
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 志介
 /fcast [last_skill:宫] 羽
 /fcast [last_skill:宫] 角
 /cast [skill_energy:羽<1&skill_notin_cd:角] 孤影化双
@@ -73,7 +73,7 @@ Book 莫问()
     b.cast("角", 0, 24, 0, { .range = 20 }, { b.hit("角"), b.apply("角") });
     b.cast("宫", 0, 24, 28, { .range = 20 }, { b.hit("宫") });
     b.cast("徵", 0, 24, 0, { .pulses = 3, .spacing = 15, .range = 20 }, { b.hit("徵") });
-    b.cast("使用橙武", 800, 0, 0, { .choice = "神兵·羽" }, { b.reset("羽"), b.apply("神兵·羽", 3) });
+    b.legendary("志介", 800, "神兵·羽", { b.reset("羽"), b.apply("神兵·羽", 3) });
     // 羽命中后，商、角各提前结算最多两跳，沿用各自的快照并扣除实际结算的跳数。
     b.cast("羽",
            96,

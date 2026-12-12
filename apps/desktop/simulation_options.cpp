@@ -412,7 +412,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     filters->addWidget(gear_search, 1);
     filters->addWidget(matches);
     equipment_dialog_layout->addLayout(filters);
-    auto *equipment_stack = new QStackedWidget;
+    auto *equipment_stack = m_equipmentPages = new QStackedWidget;
     equipment_dialog_layout->addWidget(equipment_stack, 2);
     const auto filter = [gear_search, equipment_stack, matches] {
         auto *page = equipment_stack->currentWidget();
@@ -423,6 +423,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
             int shown = 0;
             for (auto *box : group->findChildren<QCheckBox *>()) {
                 const bool match = box->text().contains(query, Qt::CaseInsensitive) || group->title().contains(query) ||
+                                   box->property("macroItem").toString().contains(query) ||
                                    box->property("enchantSlot").toString().contains(query);
                 box->setVisible(match);
                 checked += box->isChecked();
@@ -555,6 +556,11 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
             const int n = grid->count();
             grid->addWidget(box, n / 3, n % 3);
             box->setToolTip(slot.empty() ? box->text() : desktop::Text(slot) + " · " + box->text());
+            if (const auto item = book.ItemForEquipment(name); !item.empty()) {
+                const auto itemName = desktop::Text(item);
+                box->setProperty("macroItem", itemName);
+                box->setToolTip(box->toolTip() + tr("\n宏指令  /use %1").arg(itemName));
+            }
             connect(box, &QCheckBox::toggled, this, filter);
         }
         if (book.equipment.empty()) {
@@ -1071,13 +1077,25 @@ QAction *SimulationOptions::GainsAction() const
     return m_gameGains->calculate;
 }
 
+bool SimulationOptions::IsItemEnabled(const QString &name) const
+{
+    const auto *page = m_equipmentPages->currentWidget();
+    if (!page || name.isEmpty()) return false;
+    for (const auto *box : page->findChildren<QCheckBox *>()) {
+        if (box->isChecked() && box->property("macroItem").toString() == name) return true;
+    }
+    return false;
+}
+
 void SimulationOptions::ShowEquipment()
 {
     const auto  spec = Specialization();
     const auto &book = desktop::School(spec);
     auto        info = desktop::Info(spec);
     QJsonArray  skills, recipes;
+    const auto catalog = book.Catalog();
     for (auto slot : book.castable) {
+        if (!catalog.ItemName(slot).empty()) continue;
         skills.append(QJsonObject{
             { "skillName", desktop::Text(book.skills[slot].name) }
         });

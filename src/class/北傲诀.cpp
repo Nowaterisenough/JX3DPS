@@ -27,8 +27,8 @@ static void 返还狂意(EffectContext &frame, const Step &step)
 Book 北傲诀()
 {
     Builder b("baj", "北傲诀", R"(# 魔盒宏适配 https://www.jx3box.com/macro/84258
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 悬翎在握
 /cast [buff:四面楚歌可用] 四面楚歌
 /cast [buff:秀明尘身&狂意>70&nobuff:疏狂] 西楚悲歌
 /cast 上将军印
@@ -317,7 +317,7 @@ Book 北傲诀()
     });
     b.state({34119, "沉舟", 288, 48, 1}, true, true, true);
     b.dot("沉舟", "沉舟(DOT)");
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.reset("上将军印"), b.reset("醉斩白蛇"), b.reset("破釜沉舟"),
+    b.legendary("悬翎在握", 800, Legendary, {b.reset("上将军印"), b.reset("醉斩白蛇"), b.reset("破釜沉舟"),
             b.gain(0, 100), b.gain(1, 100), b.gain(2, 100), b.apply("悬翎在握"), b.apply("橙武破釜", 3), b.apply("四面楚歌可用")});
     b.no_cooldown_during("破釜沉舟", "橙武破釜");
     b.no_cooldown_during("醉斩白蛇", "悬翎在握");

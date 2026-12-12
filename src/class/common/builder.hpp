@@ -123,6 +123,14 @@ public:
         b_.castable.push_back(slot);
     }
 
+    // Keep the internal action distinct from same-named damage (e.g. 鉴魄证身).
+    // Old macros still resolve the original action, including /scast and /fcast.
+    void legendary(std::string_view name, int cooldown, std::string_view choice, std::vector<Step> steps)
+    {
+        cast("使用橙武", cooldown, 0, 0, { .choice = choice }, std::move(steps));
+        b_.items.push_back({ name, b_.castable.back() });
+    }
+
     Step hit(std::string_view n, int count = 1) { return { Op::Hit, skill(n), count }; }
 
     Step hits_per_point(std::string_view n, int resource) { return { Op::HitsPerPoint, skill(n), resource }; }
@@ -489,6 +497,7 @@ public:
         b_.equipment.push_back(WindPendant);
         b_.equipment.push_back(WaterWeapon);
         cast("使用风腰坠", 2880, 0, 0, { .choice = WindPendant }, { apply("风·灭虚") });
+        b_.items.push_back({ "风·灭虚", b_.castable.back() });
         if (b_.default_talents.empty()) {
             b_.default_talents = b_.talents;
         }

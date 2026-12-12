@@ -44,7 +44,8 @@ enum class Command : std::uint8_t
     CAST,
     SEQUENTIAL_CAST,
     FORCE_CAST,
-    SEQUENTIAL_FORCE_CAST
+    SEQUENTIAL_FORCE_CAST,
+    USE
 };
 
 struct Condition
@@ -116,6 +117,7 @@ struct CompileOptions
     };
 
     std::array<ResourceName, 3> resources{};
+    std::function<Slot(std::string_view)> resolve_item;
 };
 
 class MacroCompiler
@@ -386,6 +388,8 @@ private:
         LineSource source;
         if (COMMAND == "/cast") {
             line.command = Command::CAST;
+        } else if (COMMAND == "/use") {
+            line.command = Command::USE;
         } else if (COMMAND == "/scast") {
             line.command = Command::SEQUENTIAL_CAST;
         } else if (COMMAND == "/fcast") {
@@ -397,7 +401,7 @@ private:
             return;
         }
         if (COMMAND_END == std::string_view::npos) {
-            Fail("missing action");
+            Fail(line.command == Command::USE ? "missing item name" : "missing action");
             return;
         }
         auto body = Trim(raw.substr(COMMAND_END));
@@ -413,11 +417,9 @@ private:
             body = Trim(body.substr(CLOSE + 1));
         }
         if (body.empty() || body.find_first_of("[]") != std::string_view::npos) {
-            Fail("missing or invalid action");
+            Fail(line.command == Command::USE ? "missing or invalid item name" : "missing or invalid action");
             return;
-        }
-        line.action_slot = Resolve(body, false);
-        if (line.action_slot == INVALID_SLOT) {
+        } else if (!ParseAction(body, line)) {
             return;
         }
         result_.program.lines.push_back(line);
@@ -427,6 +429,25 @@ private:
             source.action = body;
             result_.source.push_back(std::move(source));
         }
+    }
+
+    bool ParseAction(std::string_view body, MacroLine &line)
+    {
+        // Equipment uses the same action slot, cooldown and eligibility checks as
+        // the old cast spelling. Only the compiler needs to distinguish names.
+        const Slot item = options_.resolve_item ? options_.resolve_item(body) : INVALID_SLOT;
+        if (line.command == Command::USE) {
+            if (item == INVALID_SLOT || item >= options_.skill_count) {
+                return Fail("unknown usable item: " + std::string(body));
+            }
+            line.action_slot = item;
+        } else if (item != INVALID_SLOT) {
+            return Fail("item requires /use: " + std::string(body));
+        } else {
+            line.action_slot = Resolve(body, false);
+            if (line.action_slot == INVALID_SLOT) return false;
+        }
+        return true;
     }
 
     CompileOptions            options_;

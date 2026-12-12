@@ -20,6 +20,8 @@ enum class Scope
     COMMAND,
     CONDITION,
     SKILL,
+    ACTION_REFERENCE,
+    ITEM,
     BUFF
 };
 
@@ -30,7 +32,7 @@ struct Context
     QString prefix;
 };
 
-const QStringList Commands{ "/cast", "/fcast", "/scast", "/sfcast" };
+const QStringList Commands{ "/cast", "/fcast", "/scast", "/sfcast", "/use" };
 const QStringList BuffConditions{ "buff", "nobuff", "tbuff", "tnobuff", "bufftime", "tbufftime" };
 const QStringList SkillConditions{ "cd", "skill_cd", "skill_notin_cd", "skill_energy", "last_skill", "notlast_skill" };
 
@@ -62,7 +64,8 @@ Context CompletionContext(const QString &text, int cursor)
     if (cursor <= command_end) {
         return RANGE(Scope::COMMAND, start, command_end);
     }
-    if (!Commands.contains(text.mid(start, command_end - start))) {
+    const auto command = text.mid(start, command_end - start);
+    if (!Commands.contains(command)) {
         return {};
     }
     int body = command_end;
@@ -102,7 +105,7 @@ Context CompletionContext(const QString &text, int cursor)
             if (colon >= 0 && cursor > colon) {
                 const auto KIND = text.mid(begin, colon - begin).trimmed();
                 return RANGE(BuffConditions.contains(KIND)    ? Scope::BUFF
-                             : SkillConditions.contains(KIND) ? Scope::SKILL
+                             : SkillConditions.contains(KIND) ? Scope::ACTION_REFERENCE
                                                               : Scope::NONE,
                              colon + 1,
                              comparison);
@@ -116,7 +119,8 @@ Context CompletionContext(const QString &text, int cursor)
         }
         body = CLOSE + 1;
     }
-    return RANGE(Scope::SKILL, body, static_cast<int>(text.size()));
+    return RANGE(command == "/use" ? Scope::ITEM : Scope::SKILL,
+                 body, static_cast<int>(text.size()));
 }
 
 QString Name(std::string_view text)
@@ -138,7 +142,7 @@ MacroEditor::MacroEditor(QWidget *parent) : CodeEditor(parent)
     m_completer->setMaxVisibleItems(8);
     m_completer->popup()->setFont(font());
     m_completer->popup()->setStyleSheet(QStringLiteral(
-        "QAbstractItemView { background: #20252b; color: #d4d4d4; border: 1px solid #48515e; padding: 4px; }"
+        "QAbstractItemView { background: #20252b; color: #d4d4d4; border: 1px solid #48515e; padding: 0; }"
         "QAbstractItemView::item { padding: 4px 8px; }"
         "QAbstractItemView::item:selected { background: #264f78; color: white; }"));
     connect(m_completer, QOverload<const QModelIndex &>::of(&QCompleter::activated), this, &MacroEditor::InsertCompletion);
@@ -165,6 +169,46 @@ void MacroEditor::Complete()
     UpdateCompletion(true);
 }
 
+void MacroEditor::ConvertItemCommands()
+{
+    if (isReadOnly()) return;
+    const auto catalog = desktop::Describe(m_specialization);
+    const auto [macro, errors] = desktop::rt::MacroCompiler::Compile(toPlainText().toStdString(),
+                                                                    desktop::rt::CatalogMacroOptions(catalog));
+    if (!errors.empty()) return;
+    // Edit only the two tokens, so line numbers, conditions and breakpoints survive.
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+    for (size_t i = 0; i < macro.source.size(); ++i) {
+        const auto &line = macro.program.lines[i];
+        const auto item = catalog.ItemName(line.action_slot);
+        if (line.command != desktop::rt::Command::CAST || item.empty()) continue;
+        const auto &source = macro.source[i];
+        const auto block = document()->findBlockByNumber(static_cast<int>(source.line) - 1);
+        const auto text = block.text();
+        const auto old = Name(source.action);
+        const int command = block.position() + text.indexOf("/cast");
+        const int action = block.position() + text.lastIndexOf(old);
+        edit.setPosition(action);
+        edit.setPosition(action + old.size(), QTextCursor::KeepAnchor);
+        edit.insertText(Name(item));
+        edit.setPosition(command);
+        edit.setPosition(command + 5, QTextCursor::KeepAnchor);
+        edit.insertText(QStringLiteral("/use"));
+    }
+    edit.endEditBlock();
+}
+
+QString MacroEditor::ItemDescription(desktop::rt::Slot slot) const
+{
+    const auto &school = desktop::School(m_specialization);
+    const auto name = Name(school.Catalog().ItemName(slot));
+    const auto kind = school.actions[slot].choice == desktop::rt::season50::WindPendant ? tr("腰坠特效") : tr("橙武");
+    auto text = tr("%1 · 调息 %2 秒").arg(kind).arg(JX3DPS::FramesToSeconds(school.skills[slot].cooldown));
+    if (itemEnabled) text += itemEnabled(name) ? tr(" · 已启用") : tr(" · 未启用，模拟时跳过");
+    return text;
+}
+
 void MacroEditor::UpdateCompletion(bool requested)
 {
     m_completer->popup()->hide();
@@ -173,7 +217,8 @@ void MacroEditor::UpdateCompletion(bool requested)
     }
     const auto CURSOR  = textCursor();
     const auto context = CompletionContext(CURSOR.block().text(), CURSOR.positionInBlock());
-    if (context.scope == Scope::NONE || (!requested && context.prefix.isEmpty())) {
+    if (context.scope == Scope::NONE || (!requested && context.prefix.isEmpty() &&
+        context.scope != Scope::ITEM)) {
         return;
     }
     m_candidates->clear();
@@ -189,6 +234,7 @@ void MacroEditor::UpdateCompletion(bool requested)
     const auto CATALOG = desktop::Describe(m_specialization);
     if (context.scope == Scope::COMMAND) {
         ADD("/cast", "每轮尝试施放");
+        ADD("/use", "使用腰坠特效或当前心法的橙武");
         ADD("/fcast", "允许打断引导");
         ADD("/scast", "每场只执行一次；成功前阻止后续行");
         ADD("/sfcast", "每场只执行一次；允许打断引导");
@@ -216,8 +262,14 @@ void MacroEditor::UpdateCompletion(bool requested)
         for (const auto &kind : { "life", "mana", "tlife" }) {
             ADD(kind, "0 至 1 的比例，需要比较符");
         }
-    } else if (context.scope == Scope::SKILL) {
+    } else if (context.scope == Scope::ITEM) {
+        for (const auto &item : CATALOG.items) ADD(Name(item.name), ItemDescription(item.slot));
+    } else if (context.scope == Scope::SKILL || context.scope == Scope::ACTION_REFERENCE) {
         for (const auto SKILL : CATALOG.castable) {
+            if (const auto item = CATALOG.ItemName(SKILL); !item.empty()) {
+                if (context.scope == Scope::ACTION_REFERENCE) ADD(Name(item), ItemDescription(SKILL));
+                continue;
+            }
             ADD(Name(CATALOG.skills[SKILL].name), Name(CATALOG.skillAliases[SKILL]));
             if (CATALOG.skillAliases[SKILL] != CATALOG.skills[SKILL].name) ADD(Name(CATALOG.skillAliases[SKILL]), Name(CATALOG.skills[SKILL].name));
         }
@@ -308,7 +360,8 @@ QString MacroEditor::TokenHelp(const QTextCursor &cursor) const
 {
     const auto line = cursor.block().text();
     const auto token = CompletionContext(line, cursor.positionInBlock());
-    if (token.scope != Scope::SKILL && token.scope != Scope::BUFF) return {};
+    if (token.scope != Scope::SKILL && token.scope != Scope::BUFF && token.scope != Scope::ITEM &&
+        token.scope != Scope::ACTION_REFERENCE) return {};
     const auto value = line.mid(token.begin, token.end - token.begin);
     const auto catalog = desktop::Describe(m_specialization);
     const auto names = desktop::MacroOptions(m_specialization);
@@ -319,8 +372,11 @@ QString MacroEditor::TokenHelp(const QTextCursor &cursor) const
         const auto &buff = catalog.buffs[slot];
         return tr("%1 · 增益上限 %2 层").arg(Name(buff.name)).arg(buff.max_stacks);
     }
-    const auto slot = names.resolve_skill(utf8);
+    const auto slot = token.scope == Scope::ITEM ? names.resolve_item(utf8) : names.resolve_skill(utf8);
     if (slot == desktop::rt::INVALID_SLOT) return {};
+    if (const auto item = catalog.ItemName(slot); !item.empty()) {
+        return tr("/use %1 · %2").arg(Name(item), ItemDescription(slot));
+    }
     const auto &skill = catalog.skills[slot];
     const auto name = Name(skill.name);
     auto text = tr("%1 · 基础调息 %2 秒 · 公共调息 %3 秒")

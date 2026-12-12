@@ -30,8 +30,8 @@ static void 击破弱点(EffectContext &frame, const Step &step)
 Book 孤锋诀()
 {
     Builder b("gfj", "孤锋诀", R"(# 魔盒宏适配 https://www.jx3box.com/macro/109838
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 一隙见瀚
 /cast [nobuff:双刀&last_skill:行云势] 灭影追风
 /cast [锐意>=100] 断云势
 /cast [buff:双刀&洄涛<2&buff:倾怒] 裂海横天
@@ -120,7 +120,7 @@ Book 孤锋诀()
     b.damage(34695,
              "界破",
              { 16, 31, 535, 0, 0, 0, true, { .pve = 61 }, {} });
-    b.cast("使用橙武", 800, 0, 0, { .choice = "橙武孤锋" }, { b.gain(0, 100), b.apply("双刀"), b.apply("橙武"), b.apply("橙武孤锋", 8) });
+    b.legendary("一隙见瀚", 800, "橙武孤锋", { b.gain(0, 100), b.apply("双刀"), b.apply("橙武"), b.apply("橙武孤锋", 8) });
     b.cast("行云势", 0, 24, 0, { .forbidden = b.buff("双刀"), .chain_window = 160 }, { b.cycle("行云势·一", 3), b.gain(0, 5) });
     b.cast("决云势", 320, 24, 0, { .forbidden = b.buff("双刀"), .charges = 3 }, { b.hit("决云势", 1), b.gain(0, 25) });
     b.cast("停云势", 192, 24, 0, { .forbidden = b.buff("双刀") }, { b.hit("停云势", 1), b.gain(0, 10) });

@@ -90,8 +90,8 @@ Book 分山劲()
 {
     Builder b("fsj", "分山劲", R"(# 魔盒宏适配 https://www.jx3box.com/macro/105778
 # 紫武：盾姿满怒起手，战前预铺二档月照连营
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 边魂不寐
 /cast [nobuff:擎刀&buff:血怒·惊涌&bufftime:血怒·惊涌<4] 雁门迢递
 /cast [nobuff:擎刀] 月照连营
 /cast [武烈值>79] 阵云结晦
@@ -478,7 +478,7 @@ Book 分山劲()
     b.state({25797, "裂伤", 288, 48, 3}, true, true, true);
     b.dot("裂伤", "裂伤(DOT)");
     // 使用橙武回 70 怒并重置盾压。边魂不寐期间盾压免调息、收招回 20 怒，绝刀收招挂裂伤。
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.gain(0, 70), b.reset("盾压"), b.apply("边魂不寐")});
+    b.legendary("边魂不寐", 800, Legendary, {b.gain(0, 70), b.reset("盾压"), b.apply("边魂不寐")});
     b.no_cooldown_during("盾压", "边魂不寐");
     b.post_cast("盾压", {b.when("边魂不寐", b.gain(0, 20))});
     b.post_cast("绝刀", {b.when("边魂不寐", b.apply("裂伤"))});

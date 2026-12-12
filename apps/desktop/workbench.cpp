@@ -94,6 +94,8 @@ QTableWidget *Table(const QStringList &headers, QWidget *parent)
 
 QString MacroHelp(desktop::Specialization specialization)
 {
+    const auto CATALOG = desktop::Describe(specialization);
+    const auto defaultSource = desktop::DefaultMacro(specialization);
     QString html = QStringLiteral(
         "<h2>宏与断点调试</h2><p>/cast 每轮尝试施放；/fcast 允许打断引导；"
         "/scast 与 /sfcast 每场只成功执行一次，成功前会阻止后续行。</p>"
@@ -107,13 +109,19 @@ QString MacroHelp(desktop::Specialization specialization)
         "%1 重新调试并在首条宏前暂停，Shift+F5 停止并关闭浮窗。调试期间宏与配置锁定。</p>"
         "<p>Ctrl+Space 打开补全，回车或 Tab 插入；Ctrl+F 查找，Ctrl+H 替换，F3 / Shift+F3 定位。"
         "调试期间仍可查找。</p><p>单次记录与调试使用所选随机种子的第一场战斗；批量模拟保留汇总结果。</p>"
-        "<h3>当前心法技能（中文名 / 拼音别名）</h3><table>")
+        "<h3>主动装备</h3><p>输入 /use 和空格，选择腰坠特效名或本心法的橙武名。支持与 /cast 相同的条件，"
+        "例如 <code>/use [tlife&lt;0.5] 风·灭虚</code>。请在配装中勾选对应特效，未启用时会跳过该行。</p>")
         .arg(QKeySequence(DebugToolbar::RestartKey).toString(QKeySequence::NativeText));
     html.prepend(QStringLiteral("<p><b>%1 · 苍生铸世 50 级</b></p>").arg(desktop::ClassName(specialization)));
-    const auto CATALOG = desktop::Describe(specialization);
-    html               += QStringLiteral("<tr><th>招式</th><th>宏名称</th></tr>");
+    for (const auto &item : CATALOG.items) {
+        html += QStringLiteral("<p><code>/use %1</code>　调息 %2 秒</p>")
+                    .arg(Name(item.name).toHtmlEscaped()).arg(JX3DPS::FramesToSeconds(CATALOG.skills[item.slot].cooldown));
+    }
+    html += QStringLiteral("<h3>当前心法技能（中文名 / 拼音别名）</h3><table>");
+    html += QStringLiteral("<tr><th>招式</th><th>宏名称</th></tr>");
 
     for (const auto slot : CATALOG.castable) {
+        if (!CATALOG.ItemName(slot).empty()) continue;
         html += QStringLiteral("<tr><td>%1</td><td>%2</td></tr>").arg(Name(CATALOG.skills[slot].name), Name(CATALOG.skillAliases[slot]));
     }
     html += QStringLiteral("</table><h3>增益名称（可用于宏）</h3><table>");
@@ -121,7 +129,7 @@ QString MacroHelp(desktop::Specialization specialization)
         html += QStringLiteral("<tr><td>%1</td><td>%2</td></tr>").arg(Name(CATALOG.buffs[slot].name), Name(CATALOG.buffAliases[slot]));
     }
     html += QStringLiteral("</table><h3>当前心法默认宏</h3><pre>") +
-            desktop::DefaultMacro(specialization).toHtmlEscaped() + QStringLiteral("</pre>");
+            defaultSource.toHtmlEscaped() + QStringLiteral("</pre>");
     return html;
 }
 } // namespace
@@ -180,6 +188,7 @@ struct Workbench::Impl
     QDialog                            *analysisDialog;
     QWidget                            *editorPage;
     QLabel                             *macroStatus;
+    QStringList                         macroItems;
     QLabel                             *meanDps;
     QLabel                             *outputDetails;
     QLabel                             *dpsRange;
@@ -364,6 +373,7 @@ struct Workbench::Impl
         document_info_layout->addWidget(documentLabel, 1);
         editor_layout->addWidget(document_info);
         auto *macro_editor = new MacroEditor(editorPage);
+        macro_editor->itemEnabled = [this](const QString &name) { return options->IsItemEnabled(name); };
         editor             = macro_editor;
         editor->setObjectName(QStringLiteral("macroEditor"));
         editor->setFont(Resources::MonoFont());
@@ -390,6 +400,12 @@ struct Workbench::Impl
             macro_editor->Complete();
         });
         menu->addActions({ find, replace, completeAction });
+        auto *convertItems = menu->addAction(QStringLiteral("将旧装备指令改为 /use"));
+        convertItems->setObjectName(QStringLiteral("convertItemCommands"));
+        QObject::connect(convertItems, &QAction::triggered, macro_editor, &MacroEditor::ConvertItemCommands);
+        QObject::connect(menu, &QMenu::aboutToShow, macro_editor, [convertItems, macro_editor] {
+            convertItems->setEnabled(!macro_editor->isReadOnly());
+        });
         menu->addSeparator();
         auto *wrap = menu->addAction(QStringLiteral("长行自动换行"));
         wrap->setObjectName(QStringLiteral("wrapMacro"));
@@ -419,6 +435,8 @@ struct Workbench::Impl
         problems->hide();
         editor_layout->addWidget(problems);
         macroStatus = new QLabel(QStringLiteral("点击行号设置断点 · Ctrl+Space 补全"), editorPage);
+        macroStatus->setObjectName(QStringLiteral("macroStatus"));
+        macroStatus->setTextFormat(Qt::PlainText);
         macroStatus->setStyleSheet(QStringLiteral("color: #92929d; font-size: 12px;"));
         macroStatus->setWordWrap(true);
         editor_layout->addWidget(macroStatus);
@@ -813,10 +831,21 @@ struct Workbench::Impl
         shortcut(QKeySequence(Qt::SHIFT | Qt::Key_F3), [this] { search->Find(true); });
 
         QObject::connect(editor, &CodeEditor::SyntaxErrorsChanged, window, [this](int) { ShowProblems(); });
-        editor->SetSyntaxValidator([this](const QString &source) {
+        editor->SetSyntaxValidator([this, convertItems](const QString &source) {
             const auto BYTES    = source.toUtf8();
+            const auto catalog  = desktop::Describe(options->Specialization());
             const auto COMPILED = rt::MacroCompiler::Compile(std::string_view(BYTES.constData(), BYTES.size()),
-                                                             desktop::MacroOptions(options->Specialization(), false));
+                                                             rt::CatalogMacroOptions(catalog, false));
+            macroItems.clear();
+            bool legacy = false;
+            for (const auto &line : COMPILED.first.program.lines) {
+                const auto item = catalog.ItemName(line.action_slot);
+                if (item.empty()) continue;
+                legacy |= line.command == rt::Command::CAST;
+                const auto name = desktop::Text(item);
+                if (!macroItems.contains(name)) macroItems.append(name);
+            }
+            convertItems->setVisible(legacy);
             QList<SyntaxError> errors;
             const auto         LINES = source.split('\n');
             for (const auto &error : COMPILED.second) {
@@ -845,7 +874,10 @@ struct Workbench::Impl
         QObject::connect(editor->document(), &QTextDocument::modificationChanged, window, [this] { UpdateTitle(); });
         QObject::connect(editor->document(), &QTextDocument::contentsChanged, options, &SimulationOptions::ClearAttributeGains);
         QObject::connect(editor->document(), &QTextDocument::contentsChanged, window, [this] { CheckResultInputs(); });
-        QObject::connect(options, &SimulationOptions::InputsChanged, window, [this] { CheckResultInputs(); });
+        QObject::connect(options, &SimulationOptions::InputsChanged, window, [this] {
+            CheckResultInputs();
+            UpdateMacroStatus();
+        });
         QObject::connect(results, &ResultsPanel::InputsRequested, window, [this](const QString &source, const QJsonObject &configuration) {
             if (batch || editor->isReadOnly() || !ReplaceDraft()) {
                 return;
@@ -1359,6 +1391,25 @@ struct Workbench::Impl
                                    .arg(INFO.lineNumber > 0 ? QStringLiteral(" · 第 %1 行").arg(INFO.lineNumber) : QString{}));
     }
 
+    void UpdateMacroStatus()
+    {
+        const auto count = problems->rowCount();
+        if (count) {
+            macroStatus->setText(QStringLiteral("宏有 %1 处错误，点击“检查宏”查看详情").arg(count));
+            macroStatus->setToolTip(problems->item(0, 1)->text());
+            return;
+        }
+        QStringList parts{ QStringLiteral("语法检查通过") };
+        for (const auto &item : macroItems) {
+            parts << (options->IsItemEnabled(item) ? QStringLiteral("%1 已启用") : QStringLiteral("%1 未启用")).arg(item);
+        }
+        const auto hint = QStringLiteral("点击行号设置断点 · %1 补全")
+                              .arg(QKeySequence(Qt::CTRL | Qt::Key_Space).toString(QKeySequence::NativeText));
+        if (macroItems.isEmpty()) parts << hint;
+        macroStatus->setText(parts.join(QStringLiteral(" · ")));
+        macroStatus->setToolTip(macroItems.isEmpty() ? hint : QStringLiteral("未启用的装备会跳过，可在「配装」中按名称搜索并勾选。\n") + hint);
+    }
+
     void ShowProblems()
     {
         const auto ERRORS = editor->GetSyntaxErrors();
@@ -1367,8 +1418,7 @@ struct Workbench::Impl
             problems->setItem(row, 0, new QTableWidgetItem(QString::number(ERRORS[row].line)));
             problems->setItem(row, 1, new QTableWidgetItem(ERRORS[row].message));
         }
-        macroStatus->setText(ERRORS.isEmpty() ? QStringLiteral("语法检查通过 · 点击行号设置断点 · Ctrl+Space 补全")
-                                              : QStringLiteral("宏有 %1 处错误，点击“检查宏”查看详情").arg(ERRORS.size()));
+        UpdateMacroStatus();
         if (ERRORS.isEmpty()) {
             problems->hide();
         }

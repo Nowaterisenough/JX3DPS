@@ -5,8 +5,8 @@ Book 凌海诀()
 {
     Builder b("lhj", "凌海诀", R"(# 魔盒宏适配 https://www.jx3box.com/macro/110612
 # 天地两页按体态切换，地面在下次起伞前放逐波、振翅
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 孤游万里
 /cast 物化天行
 /cast [bufftime:物化天行>26] 振翅图南
 /cast [skill_cd:浮游天地<3.5&tnobuff:天行] 翼绝云天
@@ -263,7 +263,7 @@ Book 凌海诀()
     b.state({0, "孤游万里", 96, 0, 1}, false);
     b.state({19557, "御波驾澜", 288, 48, 3}, true, true, true);
     b.dot("御波驾澜", "御波驾澜(DOT)");
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.apply("孤游万里")});
+    b.legendary("孤游万里", 800, Legendary, {b.apply("孤游万里")});
     for (auto name : {"木落雁归", "溟海御波", "逐波灵游"}) {
         b.no_cooldown_during(name, "孤游万里");
         b.post_cast(name, {b.when("孤游万里", b.apply("御波驾澜"))});

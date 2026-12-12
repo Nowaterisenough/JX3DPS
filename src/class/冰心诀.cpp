@@ -4,8 +4,8 @@ namespace JX3DPS::runtime::season50 {
 Book 冰心诀()
 {
     Builder b("bxj", "冰心诀", R"(# 魔盒宏适配 https://www.jx3box.com/macro/111335
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 冽心
 /cast [nobuff:化冰] 心鼓弦
 /cast 繁音急节
 /cast [nobuff:芳姿畅音] 剑影留痕
@@ -369,7 +369,7 @@ Book 冰心诀()
     b.state({18512, "气吞长江", 288, 48, 3}, true, true, true);
     b.dot("气吞长江", "气吞长江(DOT)");
     // 使用橙武立即重置剑气长江、剑破虚空并开启冽心；窗口内再施放指定招式时缩短调息、回剑舞并挂气吞长江。
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.reset("剑气长江"), b.reset("剑破虚空"), b.apply("冽心")});
+    b.legendary("冽心", 800, Legendary, {b.reset("剑气长江"), b.reset("剑破虚空"), b.apply("冽心")});
     for (auto name : {"剑气长江", "剑破虚空"}) {
         b.post_cast(name, {b.when("冽心", b.shorten(name, 48)), b.when("冽心", b.gain(0, 1)), b.when("冽心", b.apply("气吞长江"))});
     }

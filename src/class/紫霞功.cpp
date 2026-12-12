@@ -4,8 +4,8 @@ namespace JX3DPS::runtime::season50 {
 Book 紫霞功()
 {
     Builder b("zxg", "紫霞功", R"(# 魔盒宏适配 https://www.jx3box.com/macro/111458
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 赤瞳照业
 /cast [nobuff:破苍穹] 破苍穹
 /cast [last_skill:五方行尽] 紫气东来
 /cast 六合独尊
@@ -268,7 +268,7 @@ Book 紫霞功()
     b.recipe("万世不竭", "万世不竭·4%伤害", { .damage = 41 }, { "万世不竭·一", "飞剑·一", "飞剑·二", "飞剑·三", "飞剑·四", "飞剑·五" });
     b.recipe("万世不竭", "万世不竭·3%伤害", { .damage = 31 }, { "万世不竭·一", "飞剑·一", "飞剑·二", "飞剑·三", "飞剑·四", "飞剑·五" });
     b.state({1916, "赤瞳照业", 160, 0, 3}, false);
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.apply("飞剑"), b.apply("赤瞳照业", 3)});
+    b.legendary("赤瞳照业", 800, Legendary, {b.apply("飞剑"), b.apply("赤瞳照业", 3)});
     b.pre_damage("万世不竭·一", {b.buff("赤瞳照业"), 0, {.damage = 512}});
     b.post_cast("万世不竭二段", {b.when("赤瞳照业", b.apply("飞剑")), b.remove("赤瞳照业")});
     b.legendary_damage({ "四象轮回", "太极无极" });

@@ -20,6 +20,27 @@ struct SkillCatalog
     std::span<const std::string_view> skillAliases, buffAliases;
     std::span<const NameBinding>      extraBuffNames{};
     std::array<CompileOptions::ResourceName, 3> resources{};
+    std::span<const NameBinding>      items{};
+
+    Slot ItemSlot(std::string_view name) const
+    {
+        for (const auto &item : items)
+            if (item.name == name) return item.slot;
+        return INVALID_SLOT;
+    }
+
+    std::string_view ItemName(Slot slot) const
+    {
+        for (const auto &item : items)
+            if (item.slot == slot) return item.name;
+        return {};
+    }
+
+    std::string_view ActionName(Slot slot) const
+    {
+        const auto item = ItemName(slot);
+        return item.empty() ? skills[slot].name : item;
+    }
 };
 
 inline CompileOptions CatalogMacroOptions(SkillCatalog catalog, bool debug = true)
@@ -29,13 +50,15 @@ inline CompileOptions CatalogMacroOptions(SkillCatalog catalog, bool debug = tru
     options.buff_count      = catalog.buffs.size();
     options.keep_debug_info = debug;
     options.resources       = catalog.resources;
+    options.resolve_item    = [catalog](std::string_view name) { return catalog.ItemSlot(name); };
     options.resolve_skill   = [catalog](std::string_view name) {
         for (const auto slot : catalog.castable) {
             if (name == catalog.skills[slot].name || name == catalog.skillAliases[slot]) {
                 return slot;
             }
         }
-        return INVALID_SLOT;
+        // Cooldown and last-action conditions also accept the displayed item name.
+        return catalog.ItemSlot(name);
     };
     options.resolve_buff = [catalog](std::string_view name) {
         for (std::size_t slot = 0; slot < catalog.buffs.size() && slot < INVALID_SLOT; ++slot) {

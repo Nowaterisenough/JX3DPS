@@ -34,8 +34,8 @@ static Step meridians(Builder &b, std::string_view hit, std::string_view rupture
 Book 周天功()
 {
     Builder b("ztg", "周天功", R"(# 魔盒宏适配 https://www.jx3box.com/macro/110017
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 龙影蔷微
 /cast 骤风劈风
 /cast [任脉>=100&督脉>=100] 引窍
 /cast [tnobuff:风萦] 劈风令
@@ -219,7 +219,7 @@ Book 周天功()
     b.timing_recipe("抟风令", "抟风令·调息减2秒", "抟风令", -32, 0);
     b.timing_recipe("抟风令", "抟风令·调息减3秒", "抟风令", -48, 0);
     b.state({0, "龙影蔷微", 160, 0, 3}, false);
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.gain(0, 100), b.gain(1, 100), b.apply("龙影蔷微", 3)});
+    b.legendary("龙影蔷微", 800, Legendary, {b.gain(0, 100), b.gain(1, 100), b.apply("龙影蔷微", 3)});
     for (auto name : {"引窍", "破穴"}) {
         b.pre_damage(name, {b.buff("龙影蔷微"), 0, {.damage = 1024}});
         b.post_cast(name, {b.when("龙影蔷微", b.gain(0, 30)), b.when("龙影蔷微", b.gain(1, 30)), b.remove("龙影蔷微")});

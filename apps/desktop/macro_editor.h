@@ -15,7 +15,9 @@ class MacroEditor : public CodeEditor
 public:
     explicit MacroEditor(QWidget *parent = nullptr);
     void Complete();
+    void ConvertItemCommands();
     void SetSpecialization(desktop::Specialization specialization);
+    std::function<bool(const QString &)> itemEnabled;
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -30,6 +32,7 @@ private:
     int                     m_revision = -1, m_position = -1, m_begin = 0, m_end = 0;
     void                    UpdateCompletion(bool requested);
     void                    InsertCompletion(const QModelIndex &index);
+    QString                 ItemDescription(desktop::rt::Slot slot) const;
 };
 
 #endif

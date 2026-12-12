@@ -2128,6 +2128,8 @@ private slots:
                 QTRY_VERIFY(dialog->isVisible());
                 QVERIFY(dialog->isWindow() && !dialog->isModal());
                 QVERIFY(browser->toPlainText().contains(QStringLiteral("/cast")));
+                QVERIFY(browser->toPlainText().contains(QStringLiteral("/use 寒崖听籁")));
+                QVERIFY(!browser->toPlainText().contains(QStringLiteral("使用橙武")));
                 QCOMPARE(pages->currentWidget(), current_page);
                 QVERIFY(nav->isChecked());
                 QCOMPARE(options->Snapshot(), snapshot);
@@ -3167,8 +3169,28 @@ private slots:
         QCOMPARE(candidates(), (QStringList{ "/scast", "/sfcast" }));
         QVERIFY(accept("/scast"));
         QCOMPARE(editor.toPlainText(), QStringLiteral("/scast"));
+        input("/u");
+        QCOMPARE(candidates(), (QStringList{ "/use" }));
+        QVERIFY(accept("/use"));
+        QTest::keyClick(&editor, Qt::Key_Space);
+        QVERIFY(completer->popup()->isVisible());
+        QCOMPARE(candidates().size(), 2);
+        QVERIFY(candidates().contains("风·灭虚") && candidates().contains("寒崖听籁"));
+        input("/use [tbuff:风逝>3] 寒");
+        QVERIFY(accept("寒崖听籁"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("/use [tbuff:风逝>3] 寒崖听籁"));
+        input("/use [skill_cd:风");
+        QVERIFY(accept("风·灭虚"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("/use [skill_cd:风·灭虚"));
+        editor.SetSpecialization(desktop::Specialization::MO_WEN);
+        input("/use ");
+        QVERIFY(candidates().contains("志介") && !candidates().contains("寒崖听籁"));
+        editor.SetSpecialization(desktop::Specialization::TAI_XU);
         input("/cast ");
-        QVERIFY(candidates().size() >= static_cast<qsizetype>(desktop::School(desktop::Specialization::TAI_XU).castable.size()));
+        const auto catalog = desktop::Describe(desktop::Specialization::TAI_XU);
+        QVERIFY(candidates().size() >= static_cast<qsizetype>(catalog.castable.size() - catalog.items.size()));
+        QVERIFY(!candidates().contains("使用风腰坠") && !candidates().contains("使用橙武"));
+        QVERIFY(!candidates().contains("风·灭虚") && !candidates().contains("寒崖听籁"));
         QVERIFY(!candidates().contains(QStringLiteral("pozhao")));
         for (const auto &candidate : candidates()) {
             const auto BYTES = (QStringLiteral("/cast ") + candidate).toUtf8();
@@ -3242,6 +3264,73 @@ private slots:
         editor.Complete();
         QCOMPARE(editor.toPlainText(), QStringLiteral("/cast wu"));
         QVERIFY(!completer->popup()->isVisible());
+    }
+
+    void macroItemStatusAndDiagnostics()
+    {
+        Workbench window;
+        window.show();
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *completer = editor->findChild<QCompleter *>("macroCompleter");
+        auto *weapon = window.findChild<QCheckBox *>("equipment/tx/橙武·960品");
+        QVERIFY(weapon && completer);
+        QVERIFY(editor->toPlainText().contains("/use [tbuff:风逝>3] 寒崖听籁"));
+        auto *status = window.findChild<QLabel *>("macroStatus");
+        QVERIFY(status);
+        QTRY_VERIFY(status->text().contains("风·灭虚 已启用"));
+        QVERIFY(status->text().contains("寒崖听籁 未启用"));
+        weapon->setChecked(true);
+        QTRY_VERIFY(status->text().contains("寒崖听籁 已启用"));
+        weapon->setChecked(false);
+        const auto suggestion = [&] {
+            editor->setPlainText("/use 寒");
+            editor->moveCursor(QTextCursor::End);
+            editor->Complete();
+            return completer->completionModel()->index(0, 0).data().toString();
+        };
+        QVERIFY(suggestion().contains("未启用"));
+        weapon->setChecked(true);
+        QVERIFY(suggestion().contains("已启用"));
+        editor->setPlainText("/use 风·灭虚\n/use 志介");
+        window.findChild<QAction *>("checkMacro")->trigger();
+        auto *problems = window.findChild<QTableWidget *>("macroProblems");
+        QCOMPARE(problems->rowCount(), 1);
+        QVERIFY(problems->item(0, 1)->text().contains("主动装备"));
+        editor->setPlainText("/cast 寒崖听籁");
+        window.findChild<QAction *>("checkMacro")->trigger();
+        QCOMPARE(problems->rowCount(), 1);
+        QVERIFY(problems->item(0, 1)->text().contains("/use 寒崖听籁"));
+
+        DebugSimulator debugger;
+        QString error;
+        debugger.SetOptions(JX3DPS::engine::Scenario("tx"), 160, 42);
+        QVERIFY2(debugger.Initialize("/use 寒崖听籁\n/use 风·灭虚", error), qPrintable(error));
+        debugger.StepOver();
+        QVERIFY(debugger.GetPlayerState().lastStep.contains("未启用 寒崖听籁"));
+        debugger.StepOver();
+        QVERIFY(debugger.GetPlayerState().lastStep.contains("已使用 风·灭虚"));
+        QCOMPARE(debugger.GetPlayerState().lastSkill, QStringLiteral("风·灭虚"));
+    }
+
+    void convertLegacyItemCommands()
+    {
+        Workbench window;
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *convert = window.findChild<QAction *>("convertItemCommands");
+        QVERIFY(editor && convert && !convert->isVisible());
+        const QString source = QStringLiteral("# /cast 使用风腰坠\n  /cast\t使用风腰坠  \n/cast [tbuff:风逝>3] 使用橙武\n"
+                                              "/fcast 使用橙武\n/scast 使用风腰坠\n/cast 三环套月");
+        editor->setPlainText(source);
+        editor->SetBreakpoint(3, true);
+        QTRY_VERIFY(convert->isVisible());
+        convert->trigger();
+        QCOMPARE(editor->toPlainText(), QStringLiteral("# /cast 使用风腰坠\n  /use\t风·灭虚  \n/use [tbuff:风逝>3] 寒崖听籁\n"
+                                                       "/fcast 使用橙武\n/scast 使用风腰坠\n/cast 三环套月"));
+        QVERIFY(editor->HasBreakpoint(3));
+        QTRY_VERIFY(!convert->isVisible());
+        editor->undo();
+        QCOMPARE(editor->toPlainText(), source);
+        QVERIFY(editor->HasBreakpoint(3));
     }
 
     void macroSearchAndReplace()
@@ -4249,6 +4338,9 @@ private slots:
         auto *ring = options.findChild<QCheckBox *>("equipment/tx/落潮平");
         QVERIFY(search && weapon && ring);
         const auto snapshot = options.Snapshot();
+        search->setText("寒崖听籁");
+        QVERIFY(!weapon->isHidden() && ring->isHidden());
+        QVERIFY(weapon->toolTip().contains("/use 寒崖听籁"));
         search->setText("戒指");
         QVERIFY(weapon->isHidden() && !ring->isHidden());
         search->setText("960");

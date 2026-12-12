@@ -4,8 +4,8 @@ namespace JX3DPS::runtime::season50 {
 Book 易筋经()
 {
     Builder b("yjj", "易筋经", R"(# 魔盒宏适配 https://www.jx3box.com/macro/110807
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 万骨回澜
 /cast [nobuff:擒龙&禅那<3] 擒龙诀
 /cast [禅那>2&bufftime:罗汉金身<2] 罗汉金身
 /cast [tnobuff:横扫六合DOT|tbufftime:横扫六合DOT<2] 横扫六合
@@ -289,7 +289,7 @@ Book 易筋经()
     b.timing_recipe("普渡四方", "普渡四方·调息减4帧（二）", "普渡四方", -4, 0);
     b.state({0, "万骨回澜", 96, 0, 1}, false);
     // 万骨回澜开启时回 3 禅，窗口内守缺免调息；韦陀的三个档位都获得增伤，施放结束再回 3 禅。
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.gain(0, 3), b.apply("万骨回澜")});
+    b.legendary("万骨回澜", 800, Legendary, {b.gain(0, 3), b.apply("万骨回澜")});
     b.no_cooldown_during("守缺式", "万骨回澜");
     for (auto hit : {"韦陀献杵·一", "韦陀献杵·二", "韦陀献杵·三"}) b.pre_damage(hit, {b.buff("万骨回澜"), 0, {.damage = 1536}});
     b.post_cast("韦陀献杵", {b.when("万骨回澜", b.gain(0, 3))});

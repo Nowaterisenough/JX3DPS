@@ -216,7 +216,7 @@ public:
                         { "nextTick", m.b                        }
                     });
                 } else if (m.kind == rt::MutationKind::SKILL_COOLDOWN || m.kind == rt::MutationKind::SKILL_ENERGY) {
-                    changes.push_back({{"frame", m.frame}, {"sequence", m.sequence}, {"skill", catalog.skills[m.slot].name},
+                    changes.push_back({{"frame", m.frame}, {"sequence", m.sequence}, {"skill", catalog.ActionName(m.slot)},
                                        {m.kind == rt::MutationKind::SKILL_COOLDOWN ? "readyAt" : "charges", m.a}});
                 } else if (m.kind == rt::MutationKind::GCD) {
                     changes.push_back({{"frame", m.frame}, {"sequence", m.sequence}, {"gcdGroup", m.slot}, {"readyAt", m.a}});
@@ -433,9 +433,11 @@ Json handle(jx3dps_engine &session, const Json &j)
     if (OP == "schools") {
         Json schools = Json::array();
         for (const auto &book : rt::season50::Books()) {
-            Json skills = Json::array();
+            const auto catalog = book.Catalog();
+            Json skills = Json::array(), items = Json::array();
             for (auto slot : book.castable) {
-                skills.push_back(book.skills[slot].name);
+                if (const auto item = catalog.ItemName(slot); !item.empty()) items.push_back(item);
+                else skills.push_back(book.skills[slot].name);
             }
             Json resources = Json::array();
             for (const auto &resource : book.resources) {
@@ -455,6 +457,7 @@ Json handle(jx3dps_engine &session, const Json &j)
                 { "ruleset",   "cangsheng-50"       },
                 { "resources", std::move(resources) },
                 { "skills",    std::move(skills)    },
+                { "items",     std::move(items)     },
                 { "talents",   book.talents         },
                 { "recipes",   book.recipes         },
                 { "equipment", book.equipment       },

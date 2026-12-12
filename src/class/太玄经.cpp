@@ -4,8 +4,8 @@ namespace JX3DPS::runtime::season50 {
 Book 太玄经()
 {
     Builder b("txj", "太玄经", R"(# 魔盒宏适配 https://www.jx3box.com/macro/68824
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 葛天八阕
 /cast [skill_notin_cd:起水卦&nobuff:世降共鸣] 起水卦
 /cast [buff:水坎&buff:可施展祝由] 变卦
 /cast [buff:火离&buff:世降共鸣] 变卦
@@ -220,7 +220,7 @@ Book 太玄经()
     b.timing_recipe("起卦", "起卦·调息减48帧", "起火卦", -48, 0);
     b.recipe("变卦", "变卦·顺序变卦", {}, {});
     b.state({0, "葛天八阕", 160, 0, 3}, false);
-    b.cast("使用橙武", 800, 0, 0, {.choice = Legendary}, {b.apply("葛天八阕", 3)});
+    b.legendary("葛天八阕", 800, Legendary, {b.apply("葛天八阕", 3)});
     b.no_cooldown_during("天斗旋", "葛天八阕", true, true);
     b.no_cooldown_during("兵主逆", "葛天八阕", false, true);
     for (auto name : {"兵主逆", "天斗旋"}) b.pre_cast(name, {b.remove("葛天八阕")});

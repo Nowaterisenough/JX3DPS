@@ -12,8 +12,8 @@ void 记录傀儡公调(EffectContext &f, const Step &s)
 Book 幽罗引()
 {
     Builder b("yly", "幽罗引", R"(# 魔盒宏适配 https://www.jx3box.com/macro/105686
-/cast 使用风腰坠
-/cast 使用橙武
+/use 风·灭虚
+/use 天羊盏
 /cast [buff:天羊盏] 夹线
 /cast [nobuff:连环慢] 连环慢
 /cast 障幕虚影
@@ -159,7 +159,7 @@ Book 幽罗引()
     b.damage(43081, "夹线", {15, 1, 2600, 0, 0, 0, false, {.pve = 553}});
     b.secondary_damage(43082, "刻木(DOT)", {1, 0, 1600, 0, 5, 48, false, {.pve = 553}});
     b.dot("刻木", "刻木(DOT)");
-    b.cast("使用橙武", 960, 0, 0, {.choice = Legendary}, {b.apply("天羊盏")});
+    b.legendary("天羊盏", 960, Legendary, {b.apply("天羊盏")});
     // 天羊盏期间夹线需要 20 心络，先扣 20 再回 10，
     // 随后命中并挂刻木；选绞网时，这笔支出触发两次寄线。
     b.cast("夹线", 0, 24, 0, {.resource = 0, .cost = 20, .required = b.buff("天羊盏"), .forbidden = puppet, .choice = Legendary},

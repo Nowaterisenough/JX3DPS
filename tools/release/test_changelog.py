@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from changelog import changes, previous_release, render
+from changelog import changes, previous_release, release_base, render
 
 
 class ReleaseNotesTest(unittest.TestCase):
@@ -41,6 +41,11 @@ class ReleaseNotesTest(unittest.TestCase):
                             for n in ("v2", "draft", "v2-rc", "v1")]
                 base = previous_release(head, "v2", releases)
                 self.assertEqual(base, "v1")
+                previous = git("rev-parse", "v1^{commit}")
+                self.assertEqual(release_base("owner/repo", head, "v2", base, previous), (base, previous))
+                self.assertEqual(release_base("owner/repo", head, "v2", "", ""), ("", ""))
+                with self.assertRaises(ValueError):
+                    release_base("owner/repo", head, "v2", base, head)
                 git("tag", "v3")  # A second publication of the same commit.
                 published = [dict(tag_name=name, published_at=date, draft=False, prerelease=False)
                              for name, date in (("v3", "2026-11-03"), ("v2", "2026-11-02"), ("v1", "2026-11-01"))]

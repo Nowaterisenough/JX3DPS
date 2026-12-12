@@ -68,19 +68,19 @@ def previous_release(head, tag, releases):
     return None
 
 
-def published_benchmarks(repo, release):
-    if release is None:
-        return None
-    asset = next((a for a in release["assets"] if a["name"] == "performance.json"), None)
-    if asset is None:
-        return None
-    data = subprocess.check_output(["gh", "api", "-H", "Accept: application/octet-stream",
-                                    f"repos/{repo}/releases/assets/{asset['id']}"])
-    reports = json.loads(data)
-    sha = git("rev-parse", f"refs/tags/{release['tag_name']}^{{commit}}").strip()
-    if not reports or any(r["sha"] != sha for r in reports):
-        raise ValueError(f"performance.json does not match release {release['tag_name']}")
-    return reports
+def release_base(repo, head, tag, base=None, base_sha=None):
+    """Resolve once before the matrix. A supplied empty pair means first release."""
+    if (base is None) != (base_sha is None) or bool(base) != bool(base_sha):
+        raise ValueError("supply both previous tag and commit")
+    if base is None:
+        base = previous_release(head, tag, published_releases(repo))
+    if not base:
+        return "", ""
+    commit = git("rev-parse", "--verify", f"refs/tags/{base}^{{commit}}").strip()
+    if base == tag or (base_sha and commit != base_sha):
+        raise ValueError("previous release tag changed during the build")
+    subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], check=True)
+    return base, commit
 
 
 def changes(head, base):
@@ -140,21 +140,27 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("repo", "sha", "tag", "output"):
         parser.add_argument("--"+arg, required=True)
+    parser.add_argument("--previous-tag")
+    parser.add_argument("--previous-sha")
     source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--select-base", action="store_true", help="Pin the previous release in GitHub job outputs")
     source.add_argument("--performance", type=Path, help="Append an existing performance report")
     source.add_argument("--benchmarks", type=Path, help="Build the performance report from bench-*.json in this directory")
     args = parser.parse_args()
     head = git("rev-parse", "--verify", args.sha+"^{commit}").strip()
-    releases = list(published_releases(args.repo))
-    base = previous_release(head, args.tag, releases)
+    base, base_sha = release_base(args.repo, head, args.tag, args.previous_tag, args.previous_sha)
+    if args.select_base:
+        with open(args.output, "a", encoding="utf8") as output:
+            print(f"previous_tag={base}", file=output)
+            print(f"previous_sha={base_sha}", file=output)
+        raise SystemExit(0)
     performance = args.performance
     if args.benchmarks:
         import chart
 
-        previous = next((r for r in releases if r["tag_name"] == base), None)
         reports = [json.loads(f.read_bytes()) for f in args.benchmarks.glob("bench-*.json")]
         chart.render(reports, args.benchmarks, args.sha, args.repo, args.tag,
-                     previous_tag=base, previous_reports=published_benchmarks(args.repo, previous))
+                     previous_tag=base, previous_sha=base_sha)
         performance = args.benchmarks / "performance.md"
     commits = changes(head, base)
     notes = render(args.repo, args.tag, base, commits, author_logins(args.repo, commits))

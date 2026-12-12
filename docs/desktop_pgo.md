@@ -87,4 +87,4 @@ python tools/desktop_pgo.py --holdout --workers 20 --iterations 100000 --rounds 
 | 周天功 | 0.762 | 0.622 | 18.3% |
 | 紫霞功 | 0.940 | 0.765 | 18.6% |
 
-Release 的 `performance.md` 内容会进入发布正文，按心法列出六种构建的三轮中位数和两种 GCC 的同机普通版对照。`performance.json` 保留逐轮耗时和整数校验值。新增心法会随桌面目录和 Web Worker 的注册表进入计时，任一构建缺少心法或总伤害不一致都会阻止发布。
+Release 的 `performance.md` 只计算同一构建任务内的耗时变化。每个 GCC 任务用同一台 runner 编译和训练新旧两版，轮换测量本版普通 Release、本版 PGO 和上版 PGO。跨版本对比取两版 PGO 的三轮中位数，PGO 优化对照取本版普通 Release 与本版 PGO 的三轮中位数。`performance.json` 保留本次实测的逐轮耗时和整数校验值。无法复测上版时仍可展示本版 PGO 对照。新增心法会随桌面目录和 Web Worker 的注册表进入计时，本版任一构建缺少心法或总伤害不一致都会阻止发布。

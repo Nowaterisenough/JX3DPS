@@ -13,8 +13,12 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      previous_tag: ${{ steps.base.outputs.previous_tag }}
+      previous_sha: ${{ steps.base.outputs.previous_sha }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - name: Determine desktop version
         id: version
         shell: cmake -P {0}
@@ -32,6 +36,14 @@ jobs:
             set(tag "$ENV{GITHUB_REF_NAME}")
           endif()
           file(APPEND "$ENV{GITHUB_OUTPUT}" "tag=${tag}\n")
+      - name: Pin the published ancestor for benchmarks and release notes
+        id: base
+        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          python3 tools/release/changelog.py --select-base --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --tag "$TAG" --output "$GITHUB_OUTPUT"
   build:
     needs: version
     name: ${{ matrix.name }}
@@ -69,7 +81,6 @@ jobs:
             cc: clang
             cxx: clang++
             qt_arch: clang_64
-            cmake_arch: -DCMAKE_OSX_ARCHITECTURES=arm64
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -181,30 +192,30 @@ jobs:
           cache: true
 
       - name: Configure Release desktop
+        shell: python {0}
         env:
           JX3DPS_RELEASE_TAG: ${{ needs.version.outputs.tag }}
           JX3DPS_BUILD_ID: ${{ matrix.id }}
         run: |
-          cmake -E make_directory build/.cmake/api/v1/query
-          cmake -E touch build/.cmake/api/v1/query/toolchains-v1
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DJX3DPS_DESKTOP_WORKLOAD=ON "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" -DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${{ github.workspace }}/build/bin -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON ${{ matrix.cmake_arch }}
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools/release')
+          from measure import configure_desktop
+          configure_desktop(Path.cwd(), Path('build'), os.environ)
       - name: Name package from configured C++ compiler
         id: package
         shell: python {0}
         env:
           BUILD_ID: ${{ matrix.id }}
         run: |
-          import json, os, re
+          import os, re, sys
           from pathlib import Path
-          reply = Path('build/.cmake/api/v1/reply')
-          index = json.loads(next(reply.glob('index-*.json')).read_text())
-          toolchains = json.loads((reply / index['reply']['toolchains-v1']['jsonFile']).read_text())
-          compiler = next(t['compiler'] for t in toolchains['toolchains'] if t['language'] == 'CXX')
-          family = {'GNU': 'gcc', 'MSVC': 'msvc', 'Clang': 'clang', 'AppleClang': 'appleclang'}[compiler['id']]
+          sys.path.insert(0, 'tools/release')
+          from measure import desktop_compiler
+          family, version = desktop_compiler(Path('build'))
           build = os.environ['BUILD_ID']
-          version = compiler['version']
           if not build.endswith('-' + family) or not re.fullmatch(r'\d+(?:\.\d+)+', version):
-              raise ValueError(f'Unexpected compiler for {build}: {compiler}')
+              raise ValueError(f'Unexpected compiler for {build}: {family} {version}')
           name = f'JX3DPS-{build}-{version}'
           print(name)
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
@@ -213,7 +224,16 @@ jobs:
       - name: Build desktop
         run: cmake --build build --target JX3DPSDesktop
 
-      - name: Benchmark the Release executable
+      - name: Check out the previous release on this desktop runner
+        if: needs.version.outputs.previous_sha != ''
+        uses: actions/checkout@v6
+        continue-on-error: true
+        with:
+          ref: ${{ needs.version.outputs.previous_sha }}
+          path: benchmark-previous
+          submodules: recursive
+          persist-credentials: false
+      - name: Rebuild previous desktop and benchmark both revisions on this runner
         shell: python {0}
         env:
           BUILD_ID: ${{ matrix.id }}
@@ -221,6 +241,8 @@ jobs:
           JX3DPS_BUILD_ID: ${{ matrix.id }}
           COMPILER: ${{ steps.package.outputs.compiler }}
           RUNNER_LABEL: ${{ matrix.runner }}
+          PREVIOUS_TAG: ${{ needs.version.outputs.previous_tag }}
+          PREVIOUS_SHA: ${{ needs.version.outputs.previous_sha }}
         run: |
           import os, subprocess, sys
           from pathlib import Path
@@ -228,6 +250,8 @@ jobs:
           subprocess.run([sys.executable, 'tools/release/measure.py', '--desktop', exe,
                           '--build', os.environ['BUILD_ID'], '--compiler', os.environ['COMPILER'],
                           '--runner', os.environ['RUNNER_LABEL'], '--sha', os.environ['GITHUB_SHA'],
+                          '--previous-source', 'benchmark-previous', '--previous-tag', os.getenv('PREVIOUS_TAG', ''),
+                          '--previous-sha', os.getenv('PREVIOUS_SHA', ''),
                           '--output', 'benchmarks/bench-' + os.environ['BUILD_ID'] + '.json',
                           *(['--train-gcc-build', 'build'] if os.environ['BUILD_ID'].endswith('-gcc') else [])], check=True)
       - uses: actions/upload-artifact@v6
@@ -270,6 +294,7 @@ jobs:
 
   web:
     name: WebAssembly Emscripten
+    needs: version
     runs-on: ubuntu-24.04
     env:
       EMSDK_VERSION: 7.0.0
@@ -291,11 +316,25 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Benchmark the packaged Web worker in Chromium
+      - name: Check out the previous release on this Web runner
+        if: needs.version.outputs.previous_sha != ''
+        uses: actions/checkout@v6
+        continue-on-error: true
+        with:
+          ref: ${{ needs.version.outputs.previous_sha }}
+          path: benchmark-previous
+          submodules: recursive
+          persist-credentials: false
+      - name: Rebuild previous Web and benchmark both workers in the same Chromium instance
+        env:
+          PREVIOUS_TAG: ${{ needs.version.outputs.previous_tag }}
+          PREVIOUS_SHA: ${{ needs.version.outputs.previous_sha }}
         run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           python -m pip install playwright
           python -m playwright install --with-deps chromium
-          python tools/release/measure.py --site build-web/out --build web-wasm32-emscripten --compiler "Emscripten $EMSDK_VERSION" --runner ubuntu-24.04 --sha "$GITHUB_SHA" --output benchmarks/bench-web.json
+          python tools/release/measure.py --site build-web/out --build web-wasm32-emscripten --compiler "Emscripten $EMSDK_VERSION" --runner ubuntu-24.04 --sha "$GITHUB_SHA" --output benchmarks/bench-web.json \
+            --previous-source benchmark-previous --previous-tag "$PREVIOUS_TAG" --previous-sha "$PREVIOUS_SHA"
       - uses: actions/upload-artifact@v6
         with:
           name: JX3DPS-web-wasm32-emscripten-${{ env.EMSDK_VERSION }}
@@ -328,13 +367,16 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
           python -m pip install matplotlib
-          python tools/release/test_changelog.py
+          python -m unittest discover -s tools/release -p 'test_*.py'
       - name: Compare school timings and summarize changes since the previous release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
+          PREVIOUS_TAG: ${{ needs.version.outputs.previous_tag }}
+          PREVIOUS_SHA: ${{ needs.version.outputs.previous_sha }}
         run: |
-          python tools/release/changelog.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --tag "$TAG" --benchmarks packages --output packages/release.md
+          python tools/release/changelog.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --tag "$TAG" --benchmarks packages --output packages/release.md \
+            --previous-tag "$PREVIOUS_TAG" --previous-sha "$PREVIOUS_SHA"
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.version.outputs.tag }}

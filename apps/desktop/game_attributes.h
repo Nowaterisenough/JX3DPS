@@ -385,6 +385,7 @@ public:
         }
         mode_->setCurrentIndex(QSettings().value(QStringLiteral("interface/gainComparisonMode"), 0).toInt() == 1 ? 1 : 0);
         auto *layout = AttributeModuleBody(this, section);
+        layout->setContentsMargins(7, 6, 9, 6);
         for (int i = 0; std::cmp_less(i, GameAttributeRows.size()); ++i) {
             auto *row = rows_[i] = new AttributeComparisonRow(i, this);
             row->hovered         = [this](int index) {
@@ -394,12 +395,25 @@ public:
             };
             row->setObjectName(QStringLiteral("gameAttributeGainRow_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
             row->setProperty("attributeKey", QString::fromLatin1(GameAttributeRows[i].key));
-            auto *stack = stacks_[i] = new QStackedLayout(row);
+            auto *line = new QHBoxLayout(row);
+            line->setContentsMargins(0, 0, 0, 0);
+            line->setSpacing(3);
+            ranks_[i] = new QLabel(row);
+            ranks_[i]->setProperty("muted", true);
+            ranks_[i]->setAlignment(Qt::AlignCenter);
+            ranks_[i]->setFixedWidth(13);
+            names_[i] = new QLabel(row);
+            names_[i]->setObjectName(QStringLiteral("gameAttributeGainName_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
+            names_[i]->setFixedWidth(54);
+            line->addWidget(ranks_[i]);
+            line->addWidget(names_[i]);
+            auto *stack = stacks_[i] = new QStackedLayout;
             stack->setContentsMargins(0, 0, 0, 0);
+            line->addLayout(stack, 1);
             auto *numbers = new QWidget(row);
             auto *cells   = new QHBoxLayout(numbers);
             cells->setContentsMargins(0, 0, 0, 0);
-            cells->setSpacing(6);
+            cells->setSpacing(4);
             gains_[i] = new QLabel(QStringLiteral("--"), row);
             gains_[i]->setObjectName(QStringLiteral("gameAttributeGain_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
             gains_[i]->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -408,13 +422,9 @@ public:
                 QStringLiteral("gameAttributeGainChange_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
             changes_[i]->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             changes_[i]->setProperty("muted", true);
-            ranks_[i] = new QLabel;
-            ranks_[i]->setProperty("muted", true);
-            ranks_[i]->setAlignment(Qt::AlignCenter);
-            ranks_[i]->setFixedWidth(16);
-            cells->addWidget(ranks_[i]);
             cells->addWidget(gains_[i], 1);
-            cells->addWidget(changes_[i], 1);
+            cells->addWidget(changes_[i]);
+            changes_[i]->setMinimumWidth(50);
             stack->addWidget(numbers);
             auto *state        = new QWidget(row);
             auto *state_layout = new QHBoxLayout(state);
@@ -424,7 +434,7 @@ public:
                 QStringLiteral("gameAttributeGainStatus_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
             status_[i]->setProperty("gainStatus", true);
             status_[i]->setAlignment(Qt::AlignCenter);
-            state_layout->addWidget(status_[i], 0, Qt::AlignCenter);
+            state_layout->addWidget(status_[i], 0, Qt::AlignRight | Qt::AlignVCenter);
             stack->addWidget(state);
             layout->addWidget(row);
         }
@@ -507,7 +517,6 @@ private:
             const double delta = gain ? gain->stats.mean_damage / result.FightSeconds() - result.MeanDps() : 0;
             const auto rank = 1 + std::count_if(deltas.cbegin(), deltas.cend(), [delta](double v) { return v > delta; });
             ranks_[i]->setText(gain ? QString::number(rank) : QString{});
-            ranks_[i]->setVisible(gain != nullptr);
             rows_[i]->SetImpact(maximum > 0 ? delta / maximum : 0);
             gains_[i]->setText((gain != nullptr)
                                    ? QString::number((gain->stats.mean_damage / result.FightSeconds()) - result.MeanDps(), 'f', 2)
@@ -521,16 +530,18 @@ private:
             stacks_[i]->setCurrentIndex(STATE ? 1 : 0);
             gains_[i]->setStyleSheet((gain != nullptr) ? QStringLiteral("color: #ededf1;") : QStringLiteral("color: #92929d;"));
             const auto NAME = GameAttributeName(i, specialization_);
+            names_[i]->setText(NAME);
             rows_[i]->setAccessibleName(NAME + QStringLiteral("收益"));
             const auto TIP =
                 ((gain != nullptr)
-                     ? QStringLiteral("%1 · %2：增加 %3 点%4。左列为秒伤增量，右列为总提升比例。")
+                     ? QStringLiteral("%1 · %2：增加 %3 点%4。秒伤增量 %5，提升 %6。")
                            .arg(GainComparisonName(Mode()), NAME)
                            .arg(gain->increment)
-                           .arg(gain->attribute)
+                           .arg(gain->attribute, gains_[i]->text(), changes_[i]->text())
                      : NAME + QStringLiteral("：") + MissingGainText(i, result)) +
                 '\n' + DESCRIPTION;
             rows_[i]->setToolTip(TIP);
+            names_[i]->setToolTip(TIP);
             gains_[i]->setToolTip(TIP);
             changes_[i]->setToolTip(TIP);
             status_[i]->setToolTip(TIP);
@@ -540,7 +551,7 @@ private:
 
     SegmentedTabBar                               *mode_;
     QLabel                                        *units_;
-    std::array<QLabel *, 10>                       ranks_{};
+    std::array<QLabel *, 10>                       ranks_{}, names_{};
     Specialization                                 specialization_ = Specialization::TAI_XU;
     std::array<std::optional<SimulationResult>, 2> results_{};
     std::array<AttributeComparisonRow *, 10>       rows_{};

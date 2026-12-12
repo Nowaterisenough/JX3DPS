@@ -350,6 +350,10 @@ private slots:
             const auto *value    = window.findChild<QLabel *>("gameAttributeValue_" + KEY);
             const auto *gain_row = window.findChild<QWidget *>("gameAttributeGainRow_" + KEY);
             QVERIFY(row && value && gain_row);
+            auto *label = gain_row->findChild<QLabel *>("gameAttributeGainName_" + KEY);
+            QVERIFY(label && label->isVisible());
+            QCOMPARE(label->text(), desktop::GameAttributeName(i, desktop::Specialization::TAI_XU));
+            QVERIFY(label->width() >= label->fontMetrics().horizontalAdvance(label->text()));
             QCOMPARE(row->property("attributeKey"), gain_row->property("attributeKey"));
             QCOMPARE(row->mapTo(&window, row->rect().center()).y(), gain_row->mapTo(&window, gain_row->rect().center()).y());
             QCOMPARE(row->height(), gain_row->height());
@@ -458,6 +462,9 @@ private slots:
         QCOMPARE(gains.item(5, 1)->text(), QStringLiteral("7.00"));
         QCOMPARE(gains.item(6, 1)->text(), QStringLiteral("4.00"));
         options->SetAttributeGainResult(fixture);
+        QCOMPARE(window.findChild<QLabel *>("gameAttributeGainName_major")->text(),
+                 desktop::GameAttributeName(0, desktop::Specialization::MO_WEN));
+        QVERIFY(window.findChild<QLabel *>("gameAttributeGainName_haste")->isVisible());
         QVERIFY(window.findChild<QLabel *>("gameAttributeGain_haste")->isVisible());
         attack->setValue(21000);
         QTRY_COMPARE(window.findChild<QLabel *>("gameAttributeGain_haste")->text(), QStringLiteral("--"));
@@ -4299,6 +4306,35 @@ private slots:
         QVERIFY(panel.findChild<QTextBrowser *>("resultDetails")->toPlainText().contains(QStringLiteral("基准 #1")));
     }
 
+    void statusBarShowsProgressAndErrors()
+    {
+        QSettings().setValue("appearance/showStatus", false);
+        Workbench window;
+        window.show();
+        auto *bar = window.findChild<QWidget *>("workspaceStatus");
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *check = window.findChild<QAction *>("checkMacro");
+        auto *status = window.findChild<QLabel *>("simulationResult");
+        auto *run = window.findChild<QToolButton *>("startButton");
+        auto *cancel = window.findChild<QPushButton *>("cancelBatch");
+        QVERIFY(!bar->isVisible());
+        editor->setPlainText("/switch 缺少目标");
+        check->trigger();
+        QVERIFY(bar->isVisible());
+        QVERIFY(status->text().contains("错误"));
+        editor->setPlainText("/cast 三环套月");
+        QTRY_VERIFY(!bar->isVisible());
+        check->trigger();
+        QVERIFY(!bar->isVisible());
+        window.findChild<QSpinBox *>("iterations")->setValue(1000000);
+        run->click();
+        QVERIFY(bar->isVisible() && cancel->isVisible());
+        cancel->click();
+        QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 10000);
+        QVERIFY(!bar->isVisible());
+        QVERIFY(!status->text().contains("平均秒伤"));
+    }
+
     void staleOutputAndRandomSeed()
     {
         Workbench window;
@@ -4308,6 +4344,9 @@ private slots:
         auto *mode = window.findChild<QComboBox *>("seedMode");
         auto *start = window.findChild<QToolButton *>("startButton");
         auto *summary = window.findChild<QLabel *>("outputDetails");
+        auto *status = window.findChild<QLabel *>("simulationResult");
+        auto *bar = window.findChild<QWidget *>("workspaceStatus");
+        QVERIFY(status && bar && !bar->isVisible());
         QVERIFY(!window.findChild<QPushButton *>("rerunChangedInputs"));
         auto *editor = window.findChild<MacroEditor *>("macroEditor");
         auto *wrap = window.findChild<QAction *>("wrapMacro");
@@ -4320,7 +4359,13 @@ private slots:
         QCOMPARE(mode->currentText(), QStringLiteral("随机"));
         QTRY_VERIFY(mode->width() >= mode->sizeHint().width());
         start->click();
+        QVERIFY(bar->isVisible());
+        QVERIFY(window.findChild<QPushButton *>("cancelBatch")->isVisible());
         QTRY_VERIFY_WITH_TIMEOUT(start->isEnabled(), 10000);
+        QTRY_VERIFY(!bar->isVisible());
+        QVERIFY(status->text().isEmpty());
+        QVERIFY(summary->toolTip().contains("校验值"));
+        QVERIFY(!window.findChild<QLabel *>("meanDps")->text().isEmpty());
         QVERIFY(summary->toolTip().contains("随机"));
         QVERIFY(!summary->toolTip().contains("123456789"));
         QCOMPARE(start->text(), QStringLiteral("开始模拟"));

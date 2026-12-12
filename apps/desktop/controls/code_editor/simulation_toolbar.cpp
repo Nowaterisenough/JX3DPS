@@ -53,6 +53,7 @@ void SimulationToolbar::SetAccentColor(const QColor &accent)
             color: #5a5d5e;
         }
         QToolButton#startButton {
+            accent-color: $accent;
             border-radius: 8px;
             color: $onAccent;
             background-color: $accent;

@@ -33,7 +33,7 @@ struct GameAttributeRow
 };
 
 // Confirmed game-client screenshot in JX3BOX post 65071; runtime-only rows follow it.
-inline constexpr std::array<GameAttributeRow, 10> GameAttributeRows{
+inline constexpr std::array<GameAttributeRow, 9> GameAttributeRows{
     { { "major", "主属性", "" },
      { "attack", "攻击力", "基础攻击" },
      { "hit", "命中", "" },
@@ -42,9 +42,11 @@ inline constexpr std::array<GameAttributeRow, 10> GameAttributeRows{
      { "haste", "加速", "加速等级" },
      { "overcome", "破防", "破防等级" },
      { "strain", "无双", "无双等级" },
-     { "surplus", "破招", "破招等级" },
      { "weapon", "武器伤害", "武器伤害" } }
 };
+
+template <class T>
+using AttributeRows = std::array<T, GameAttributeRows.size()>;
 
 inline QString GameAttributeName(int row, Specialization specialization)
 {
@@ -127,7 +129,7 @@ public:
 
     explicit AttributeComparisonRow(int index, QWidget *parent = nullptr) : QWidget(parent), index_(index)
     {
-        setFixedHeight(AttributeRowHeight);
+        setMinimumHeight(AttributeRowHeight);
     }
 
     void SetHighlighted(bool highlighted)
@@ -297,9 +299,8 @@ public:
             values_[i]->setTextInteractionFlags(Qt::TextSelectableByMouse);
             cells->addWidget(names_[i]);
             cells->addWidget(values_[i], 1);
-            layout->addWidget(row);
+            layout->addWidget(row, 1);
         }
-        layout->addStretch();
         tools = AttributeModuleFooter(this, layout);
         edit  = new QPushButton(QStringLiteral("编辑数值"), this);
         edit->setObjectName(QStringLiteral("editGameAttributes"));
@@ -315,8 +316,8 @@ public:
     }
 
     void SetValues(Specialization                 specialization,
-                   const std::array<QString, 10> &values,
-                   const std::array<QString, 10> &changes  = {},
+                   const AttributeRows<QString> &values,
+                   const AttributeRows<QString> &changes  = {},
                    bool                           included = true)
     {
         const auto MODE_TIP =
@@ -349,8 +350,8 @@ public:
     }
 
 private:
-    std::array<AttributeComparisonRow *, 10> rows_{};
-    std::array<QLabel *, 10>                 names_{}, values_{};
+    AttributeRows<AttributeComparisonRow *> rows_{};
+    AttributeRows<QLabel *>                 names_{}, values_{};
 };
 
 class AttributeGainsPanel final : public QWidget
@@ -436,9 +437,8 @@ public:
             status_[i]->setAlignment(Qt::AlignCenter);
             state_layout->addWidget(status_[i], 0, Qt::AlignRight | Qt::AlignVCenter);
             stack->addWidget(state);
-            layout->addWidget(row);
+            layout->addWidget(row, 1);
         }
-        layout->addStretch();
         auto *footer = AttributeModuleFooter(this, layout);
         footer->addStretch();
         footer->addWidget(mode_);
@@ -455,7 +455,7 @@ public:
             QSettings().setValue(QStringLiteral("interface/gainComparisonMode"), mode_->currentIndex());
             Refresh();
         });
-        Clear(Specialization::TAI_XU);
+        Refresh();
     }
 
     GainComparisonMode Mode() const { return static_cast<GainComparisonMode>(mode_->currentIndex()); }
@@ -473,6 +473,7 @@ public:
 
     void Clear(Specialization specialization)
     {
+        if (specialization == specialization_ && !results_[0] && !results_[1]) return;
         specialization_ = specialization;
         results_        = {};
         Refresh();
@@ -495,13 +496,17 @@ private:
         const auto  DESCRIPTION = GainComparisonDescription(Mode());
         units_->setText(cached ? tr("排名 · 秒伤 / 提升")
                                : calculate->isChecked() ? tr("下次模拟时计算") : tr("开启自动收益后模拟"));
-        QVector<double> deltas;
+        // Rank displayed attributes only. The legacy API still returns a zero-gain surplus slot.
+        AttributeRows<const AttributeGain *> active{};
+        AttributeRows<double> deltas{};
         double maximum = 0;
         if (result.FightSeconds() > 0) {
-            for (const auto &gain : result.gains) {
-                if (gain.increment <= 0) continue;
-                deltas.append(gain.stats.mean_damage / result.FightSeconds() - result.MeanDps());
-                maximum = std::max(maximum, std::abs(deltas.back()));
+            for (int i = 0; std::cmp_less(i, active.size()); ++i) {
+                const auto *gain = GameAttributeGain(result, i);
+                if (!gain || gain->increment <= 0) continue;
+                active[i] = gain;
+                deltas[i] = gain->stats.mean_damage / result.FightSeconds() - result.MeanDps();
+                maximum = std::max(maximum, std::abs(deltas[i]));
             }
         }
         calculate->setToolTip(
@@ -510,17 +515,13 @@ private:
                 "切换此开关不会启动任务；不作用于断点调试和单次记录。收益共需三组战斗，结果按比较模式分别保留。\n%2")
                 .arg(GainComparisonName(Mode()), DESCRIPTION));
         for (int i = 0; std::cmp_less(i, GameAttributeRows.size()); ++i) {
-            const auto *gain = GameAttributeGain(result, i);
-            if ((gain != nullptr) && (gain->increment <= 0 || result.FightSeconds() <= 0)) {
-                gain = nullptr;
-            }
-            const double delta = gain ? gain->stats.mean_damage / result.FightSeconds() - result.MeanDps() : 0;
-            const auto rank = 1 + std::count_if(deltas.cbegin(), deltas.cend(), [delta](double v) { return v > delta; });
+            const auto *gain = active[i];
+            const double delta = deltas[i];
+            int rank = 1;
+            for (std::size_t j = 0; j < active.size(); ++j) rank += active[j] && deltas[j] > delta;
             ranks_[i]->setText(gain ? QString::number(rank) : QString{});
             rows_[i]->SetImpact(maximum > 0 ? delta / maximum : 0);
-            gains_[i]->setText((gain != nullptr)
-                                   ? QString::number((gain->stats.mean_damage / result.FightSeconds()) - result.MeanDps(), 'f', 2)
-                                   : QStringLiteral("--"));
+            gains_[i]->setText(gain ? QString::number(delta, 'f', 2) : QStringLiteral("--"));
             changes_[i]->setText(
                 (gain != nullptr) && result.MeanDps() > 0
                     ? QString::number(((gain->stats.mean_damage / result.FightSeconds() / result.MeanDps()) - 1) * 100, 'f', 2) + '%'
@@ -551,11 +552,11 @@ private:
 
     SegmentedTabBar                               *mode_;
     QLabel                                        *units_;
-    std::array<QLabel *, 10>                       ranks_{}, names_{};
+    AttributeRows<QLabel *>                       ranks_{}, names_{};
     Specialization                                 specialization_ = Specialization::TAI_XU;
     std::array<std::optional<SimulationResult>, 2> results_{};
-    std::array<AttributeComparisonRow *, 10>       rows_{};
-    std::array<QStackedLayout *, 10>               stacks_{};
-    std::array<QLabel *, 10>                       gains_{}, changes_{}, status_{};
+    AttributeRows<AttributeComparisonRow *>       rows_{};
+    AttributeRows<QStackedLayout *>               stacks_{};
+    AttributeRows<QLabel *>                       gains_{}, changes_{}, status_{};
 };
 } // namespace desktop

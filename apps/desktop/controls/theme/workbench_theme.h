@@ -22,10 +22,22 @@ inline constexpr const char *Success          = "#6fd99b";
 inline constexpr const char *Error            = "#f08078";
 inline constexpr int         NavigationHeight = 46;
 
-inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
+// Qt resolves palette() while polishing a QSS rule. Keep the few rules that
+// change with the school local to their controls instead of resetting the window.
+inline QString AccentStyleSheet(const QColor &accent)
 {
-    auto                                        sheet    = QStringLiteral(R"(
-        QWidget { accent-color: $accent; }
+    return QStringLiteral(R"(
+        QPushButton:focus, QToolButton:focus, QComboBox:focus, QSpinBox:focus,
+        QDoubleSpinBox:focus, QLineEdit:focus { border-color: %1; }
+        QToolButton#singleTraceButton:hover { border-color: %1; }
+        QToolButton#focusMacro:checked { color: %1; background: %2; }
+        QProgressBar::chunk { background: %1; border-radius: 4px; }
+    )").arg(accent.name(), QString::fromLatin1(Raised));
+}
+
+inline QString WorkbenchStyleSheet()
+{
+    auto sheet = QStringLiteral(R"(
         QWidget#workbenchContent, QDialog#resultAnalysis, QWidget#simulationPage,
         QWidget#workspaceBody, QWidget#settingsPage, QWidget#aboutPage {
             background: $canvas;
@@ -57,9 +69,7 @@ inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
         QToolButton#singleTraceButton {
             color: $text; background: $raised; padding: 6px 12px; border: 1px solid #414149; border-radius: 7px;
         }
-        QToolButton#singleTraceButton:hover { border-color: $accent; }
         QToolButton#singleTraceButton:disabled { color: $muted; }
-        QToolButton#focusMacro:checked { color: $accent; background: $raised; }
         QLabel#dpsRange { font-size: 12px; }
         QGroupBox {
             background: $surface; border: 1px solid $border; border-radius: 12px;
@@ -93,17 +103,12 @@ inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
         QPushButton:hover { background: $raised; color: $text; border-color: #43434b; }
         QPushButton:pressed { background: $selection; }
         QPushButton#toggleResultDetails:checked { background: $raised; color: $text; }
-        QPushButton:focus, QToolButton:focus { border-color: $accent; }
-        QPushButton[primary="true"] { background: $accent; color: $onAccent; border: 0; font-weight: 600; }
-        QPushButton[primary="true"]:hover { background: $accentHover; }
-        QPushButton[primary="true"]:pressed { background: $accentPressed; }
         QPushButton[moduleAction="true"], QToolButton[moduleAction="true"] {
             min-height: 24px; max-height: 24px; padding: 0 9px; border: 1px solid $border;
             border-radius: 7px; background: $surface; color: $text; font-weight: 400;
         }
         QPushButton[moduleAction="true"]:hover, QToolButton[moduleAction="true"]:hover { background: $raised; border-color: #47474f; }
         QPushButton[moduleAction="true"]:pressed, QToolButton[moduleAction="true"]:pressed { background: $selection; }
-        QPushButton[moduleAction="true"]:focus, QToolButton[moduleAction="true"]:focus { border-color: $accent; }
         QLabel[gainStatus="true"] { background: $raised; color: $muted; border: 0; border-radius: 4px; padding: 0 6px; }
         QPushButton:disabled, QToolButton:disabled { color: #56565f; border-color: #2c2c32; }
         QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {
@@ -117,7 +122,6 @@ inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
         QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 18px; border: 0; background: transparent; }
         QComboBox QAbstractItemView { background: $surface; color: $text; selection-background-color: $raised; border: 1px solid $border; padding: 4px; }
         QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover { border-color: #47474f; }
-        QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus { border-color: $accent; }
         QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QLineEdit:disabled { color: #72727d; }
         QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: 0; }
         QScrollBar:vertical { background: transparent; width: 5px; margin: 2px 0; }
@@ -142,7 +146,6 @@ inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
         QSplitter::handle { background: transparent; }
         QSplitter::handle:hover { background: $border; }
         QProgressBar { background: $raised; border: 0; border-radius: 4px; color: $muted; font-size: 11px; text-align: center; }
-        QProgressBar::chunk { background: $accent; border-radius: 4px; }
         QMenu { background: $surface; color: $text; border: 1px solid $border; padding: 5px; }
         QMenu::item { padding: 6px 22px; border-radius: 5px; }
         QMenu::item:selected { background: $raised; }
@@ -158,11 +161,6 @@ inline QString WorkbenchStyleSheet(const QColor &accent = DefaultAccent())
         { "$muted",     Muted     },
         { "$selection", Selection }
     };
-    const auto COLORS = MakeAccentColors(accent);
-    sheet.replace("$accentHover", COLORS.hover.name())
-        .replace("$accentPressed", COLORS.pressed.name())
-        .replace("$onAccent", COLORS.text.name())
-        .replace("$accent", COLORS.normal.name());
     for (const auto &[KEY, VALUE] : TOKENS) {
         sheet.replace(QString::fromLatin1(KEY), QString::fromLatin1(VALUE));
     }

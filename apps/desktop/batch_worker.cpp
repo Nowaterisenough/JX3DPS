@@ -158,7 +158,7 @@ void BatchWorker::run()
             }
             emit StatisticsReady(result);
             const auto STATUS = result.Complete() ? QStringLiteral("已完成。 ") : QStringLiteral("已取消，已完成部分的结果：");
-            emit ResultReady((m_calculateGains ? QStringLiteral("属性收益：%1 / 8 项完成。 ").arg(result.gains.size()) : QString{}) +
+            emit ResultReady((m_calculateGains ? QStringLiteral("属性收益已完成 %1 / %2 项。 ").arg(result.ActiveGainsCompleted()).arg(desktop::ActiveGainCount) : QString{}) +
                              STATUS + FormatStats(result.stats, JX3DPS::FramesToSeconds(m_options.duration), result.elapsedSeconds));
             return;
         }

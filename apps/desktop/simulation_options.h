@@ -2,9 +2,13 @@
 #define DESKTOP_SIMULATION_OPTIONS_H
 
 #include <array>
+#include <map>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include <QJsonObject>
+#include <QMap>
 #include <QWidget>
 
 #include "src/core/runtime/batch.hpp"
@@ -12,12 +16,12 @@
 #include "attribute_gain_mode.h"
 #include "runtime_catalog.h"
 
+class QCheckBox;
 class QSpinBox;
 class QDoubleSpinBox;
 class QLineEdit;
 class QVBoxLayout;
 class QComboBox;
-class QStackedWidget;
 class QTabWidget;
 class QDialog;
 class QAction;
@@ -78,8 +82,11 @@ signals:
     void InputsChanged();
 
 private:
-    int                               PermanentMajor(const QJsonObject &, desktop::Specialization) const;
-    QJsonObject                       Values() const;
+    std::map<std::string, std::string> SelectedPermanents(const QJsonObject &, desktop::Specialization) const;
+    void                              BindConfigurationInputs();
+    void                              QueueRefresh();
+    void                              SetCheckBox(QCheckBox *input, bool checked);
+    const QJsonObject                &Values() const { return m_values; }
     JX3DPS::runtime::season50::Config ConfigFromValues(const QJsonObject                            &values,
                                                        desktop::Specialization                       spec,
                                                        const QJsonArray                             &talents,
@@ -97,13 +104,20 @@ private:
     QTabBar                                  *m_permanentsInPanel;
     QDialog                                  *m_attributeEditor;
     QDialog                                  *m_equipmentDialog;
-    QStackedWidget                           *m_equipmentPages;
+    QMap<QString, QSpinBox *>                 m_integers;
+    QMap<QString, QDoubleSpinBox *>           m_decimals;
+    QList<QCheckBox *>                        m_checks;
+    using MacroItem = std::pair<QString, QCheckBox *>;
+    std::vector<QList<MacroItem>>             m_macroItems;
+    QJsonObject                               m_values;
+    QJsonObject                               m_talents;
     CodeEditor                               *m_flowEditor;
     desktop::FlowTimelineEditor              *m_flowTimeline;
     QLabel                                   *m_flowStatus;
     QJsonObject                               m_flowValues;
     std::vector<JX3DPS::runtime::TargetEvent> m_flowEvents;
     QString                                   m_flowSource;
+    QString                                   m_flowError;
     bool                                      m_flowInitialized = false;
     QJsonObject                               m_gainSnapshot;
     QString                                   m_panelSchool;

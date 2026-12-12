@@ -1,6 +1,8 @@
 #ifndef DESKTOP_SIMULATION_RESULT_H
 #define DESKTOP_SIMULATION_RESULT_H
 
+#include <algorithm>
+
 #include <QMetaType>
 #include <QString>
 #include <QVector>
@@ -67,7 +69,17 @@ struct SimulationResult
     desktop::GainComparisonMode   gainMode        = desktop::GainComparisonMode::SAME_VALUE;
     std::optional<FightHotspots>  hotspots;
 
-    bool Complete() const { return stats.count == options.iterations && (!gainsRequested || gains.size() == 8); }
+    int ActiveGainsCompleted() const
+    {
+        return static_cast<int>(std::ranges::count_if(gains, [](const AttributeGain &gain) {
+            return gain.attribute != desktop::LegacySurplusName;
+        }));
+    }
+
+    bool Complete() const
+    {
+        return stats.count == options.iterations && (!gainsRequested || ActiveGainsCompleted() == desktop::ActiveGainCount);
+    }
 
     double FightSeconds() const { return JX3DPS::FramesToSeconds(options.duration); }
 

@@ -29,7 +29,11 @@ public:
             "QScrollBar:vertical { background: #132221; width: 8px; margin: 0; }"
             "QScrollBar::handle:vertical { background: #405b53; min-height: 24px; border-radius: 4px; }"
             "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"));
-        QFont text_font(QStringLiteral("SimHei"));
+        // Use the workbench's bundled CJK font on systems without the Windows typeface.
+        auto text_font = font();
+#ifdef Q_OS_WIN
+        text_font.setFamily(QStringLiteral("SimHei"));
+#endif
         text_font.setPixelSize(22);
         text_font.setWeight(QFont::Normal);
         setFont(text_font);
@@ -100,7 +104,7 @@ public:
     {
         const QString start =
             QStringLiteral("<html><head><style>"
-                           "body { font-family:'SimHei'; font-size:22px; font-weight:normal; color:#ffffff; }"
+                           "body { font-size:22px; font-weight:normal; color:#ffffff; }"
                            "p { margin:0; line-height:125%; }"
                            "a { color:#00dfff; text-decoration:none; }"
                            "</style></head><body>");

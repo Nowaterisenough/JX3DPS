@@ -10,7 +10,7 @@
 namespace desktop {
 struct ActorAttributes
 {
-    JX3DPS::value_t attack = 0, weapon = 0, overcome = 0, strain = 0, surplus = 0;
+    JX3DPS::value_t attack = 0, weapon = 0, overcome = 0, strain = 0;
     double          criticalChance = 0, criticalMultiplier = 1.75, haste = 1;
     int             damagePercent = 0, strainPercent = 0, pvePercent = 0, ignoreShield = 0;
     rt::Slot        lastSkill = rt::INVALID_SLOT;

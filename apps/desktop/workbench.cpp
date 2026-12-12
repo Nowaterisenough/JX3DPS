@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include <QCryptographicHash>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -165,6 +166,10 @@ struct Workbench::Impl
     QWidget                *aboutPage;
     QLabel                 *emptyReport;
     CodeEditor             *editor;
+    QString                 accentSheet;
+    QPointer<QWidget>       focusedControl;
+    QMetaObject::Connection focusObserver;
+    QToolButton            *recordButton;
     QComboBox              *macroNavigator;
     MacroPathLabel         *macroPath;
     MacroSearchBar         *search;
@@ -514,7 +519,7 @@ struct Workbench::Impl
         divider->setFixedHeight(22);
         divider->setStyleSheet(QStringLiteral("color: #414149;"));
         run_controls->addWidget(divider);
-        auto *record = new QToolButton;
+        auto *record = recordButton = new QToolButton;
         record->setObjectName("singleTraceButton");
         record->setDefaultAction(traceAction);
         record->setToolTip(QStringLiteral("只运行一场并打开战斗回放，保留当前批跑次数。"));
@@ -974,7 +979,6 @@ struct Workbench::Impl
 
         documentClass = options->Specialization();
         macro_editor->SetSpecialization(documentClass);
-        help->setHtml(MacroHelp(documentClass));
         QObject::connect(options, &SimulationOptions::SpecializationChanged, window, [this, macro_editor] {
             drafts[static_cast<int>(documentClass)] =
                 Draft{ editor->toPlainText(), filePath, editor->document()->isModified(), editor->GetBreakpoints().values() };
@@ -991,7 +995,8 @@ struct Workbench::Impl
                 }
             }
             macro_editor->SetSpecialization(documentClass);
-            help->setHtml(MacroHelp(documentClass));
+            if (helpDialog->isVisible()) help->setHtml(MacroHelp(documentClass));
+            else help->clear();
             ClearEvents();
             lastInputs = {};
             lastMacro.clear();
@@ -1075,6 +1080,9 @@ struct Workbench::Impl
         QObject::connect(results, &ResultsPanel::ContentChanged, window, [this] {
             if (views->currentWidget() == results) UpdateReport();
         });
+        focusObserver = QObject::connect(qApp, &QApplication::focusChanged, window, [this](QWidget *, QWidget *current) {
+            UpdateFocusAccent(current);
+        });
         ApplySpecializationTheme();
         Navigate(QStringLiteral("simulation"));
         UpdateTitle();
@@ -1083,6 +1091,7 @@ struct Workbench::Impl
 
     ~Impl()
     {
+        QObject::disconnect(focusObserver);
         // The highlighter can still signal document changes while Qt destroys
         // child widgets, after the workbench's Impl has gone away.
         QObject::disconnect(editor->document(), nullptr, window, nullptr);
@@ -1094,6 +1103,23 @@ struct Workbench::Impl
         }
     }
 
+    void UpdateFocusAccent(QWidget *current)
+    {
+        // Only the focused control needs the school-specific outline. Leave custom styles untouched.
+        if (focusedControl && focusedControl->styleSheet() == accentSheet) focusedControl->setStyleSheet({});
+        focusedControl.clear();
+        if (!current || !current->styleSheet().isEmpty()) return;
+        if (!qobject_cast<QLineEdit *>(current) && !qobject_cast<QComboBox *>(current) &&
+            !qobject_cast<QAbstractSpinBox *>(current) && !qobject_cast<QPushButton *>(current) &&
+            !qobject_cast<QToolButton *>(current)) return;
+        for (auto *parent = current; parent; parent = parent->parentWidget()) {
+            if (parent != window) continue;
+            focusedControl = current;
+            current->setStyleSheet(accentSheet);
+            break;
+        }
+    }
+
     void ApplySpecializationTheme()
     {
         const auto *choice = options->findChild<QComboBox *>(QStringLiteral("specialization"));
@@ -1102,23 +1128,25 @@ struct Workbench::Impl
         if (window->property("workbenchAccent").value<QColor>() == accent) {
             return;
         }
-        window->setProperty("workbenchAccent", accent);
-        auto colors = window->palette();
-        colors.setColor(QPalette::Accent, accent);
-        colors.setColor(QPalette::Link, accent);
-        window->setPalette(colors);
-        window->setStyleSheet(desktop::theme::WorkbenchStyleSheet(accent));
         simToolbar->SetAccentColor(accent);
+        if (accentSheet.isEmpty()) window->setStyleSheet(desktop::theme::WorkbenchStyleSheet());
+        window->setProperty("workbenchAccent", accent);
+        accentSheet = desktop::theme::AccentStyleSheet(accent);
+        progress->setStyleSheet(accentSheet);
+        focusEditor->setStyleSheet(accentSheet);
+        recordButton->setStyleSheet(accentSheet);
+        if (focusedControl) focusedControl->setStyleSheet(accentSheet);
+
+        // Native dialogs and item popups do not inherit the window's palette through QSS.
+        const auto applyPalette = [&](QWidget *widget) {
+            auto colors = widget->palette();
+            colors.setColor(QPalette::Accent, accent);
+            colors.setColor(QPalette::Link, accent);
+            widget->setPalette(colors);
+        };
+        applyPalette(window);
         for (auto *widget : window->findChildren<QWidget *>()) {
-            // QSS accent-color handles descendants; native child windows also need their own palette.
-            if (widget->isWindow()) {
-                widget->setAttribute(Qt::WA_WindowPropagation);
-                auto child_colors = widget->palette();
-                child_colors.setColor(QPalette::Accent, accent);
-                child_colors.setColor(QPalette::Link, accent);
-                widget->setPalette(child_colors);
-            }
-            widget->update();
+            if (widget->isWindow() || qobject_cast<QAbstractItemView *>(widget)) applyPalette(widget);
         }
     }
 
@@ -1321,6 +1349,7 @@ struct Workbench::Impl
 
     void ShowMacroHelp()
     {
+        if (help->document()->isEmpty()) help->setHtml(MacroHelp(documentClass));
         helpDialog->show();
         helpDialog->raise();
         helpDialog->activateWindow();

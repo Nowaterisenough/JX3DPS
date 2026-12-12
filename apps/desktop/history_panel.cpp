@@ -191,7 +191,6 @@ void HistoryPanel::Refresh()
         { QStringLiteral("会心效果"),   percent(a.criticalMultiplier)                                                                       },
         { QStringLiteral("破防等级"),   QString::number(a.overcome)                                                                         },
         { QStringLiteral("无双"),       percent((JX3DPS::runtime::season50::Rating(a.strain, 7.117) / 1024.0) + (a.strainPercent / 1024.0)) },
-        { QStringLiteral("破招等级"),   QString::number(a.surplus)                                                                          },
         { QStringLiteral("加速"),       percent(a.haste - 1.0)                                                                        },
         { QStringLiteral("伤害加成"),   percent(a.damagePercent / 1024.0)                                                                   },
         { QStringLiteral("非侠士加成"), percent(a.pvePercent / 1024.0)                                                                      },

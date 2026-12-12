@@ -572,9 +572,8 @@ void ResultsPanel::ShowDetails()
         return;
     }
     const auto &r = entry->result;
-    if (has_gains) gain_note->setText(QStringLiteral("%1：实际增加点数见表格，显示平均秒伤变化。会心、加速重新模拟循环；"
-                                      "基础攻击、会效、破防、无双、破招、武器伤害使用基准战斗统计重算。"
-                                      "重跑使用相同宏与%2，差值可能含模拟波动。取消时保留完整计算的项目。")
+    if (has_gains) gain_note->setText(QStringLiteral("%1的增量见表格。会心、加速和影响配装触发的破防变化会重新模拟循环，"
+                                      "其他属性按基准战斗记录重算。重跑使用相同宏与%2，差值可能含模拟波动。取消时保留完整计算的项目。")
                            .arg(desktop::GainComparisonName(r.gainMode),
                                 r.options.random_seed ? QStringLiteral("随机种子配置") : QStringLiteral("种子")));
     m_chart->SetSelectedRun(entry->id);
@@ -602,9 +601,10 @@ void ResultsPanel::ShowDetails()
         text += QStringLiteral("没有已完成的模拟，暂无秒伤统计。\n");
     }
     if (r.gainsRequested) {
-        text += QStringLiteral("属性收益 · %1：%2 / 8 项完成（下列统计为基准战斗）。\n%3\n")
+        text += QStringLiteral("属性收益 · %1，已完成 %2 / %3 项（下列统计为基准战斗）。\n%4\n")
                     .arg(desktop::GainComparisonName(r.gainMode))
-                    .arg(r.gains.size())
+                    .arg(r.ActiveGainsCompleted())
+                    .arg(desktop::ActiveGainCount)
                     .arg(desktop::GainComparisonDescription(r.gainMode));
     }
     if (!r.Complete()) {

@@ -244,6 +244,13 @@ private slots:
             start->setAttribute(Qt::WA_UnderMouse, false);
             QCOMPARE(PIXEL(start, QPoint(10, start->height() / 2)), QColor(accent.name()));
             QCOMPARE(PIXEL(choice, QPoint(1, choice->height() / 2)), QColor(accent.name()));
+            auto *field = window.findChild<QLineEdit *>("seed");
+            field->setFocus();
+            QCoreApplication::processEvents();
+            if (field->hasFocus()) QCOMPARE(PIXEL(field, QPoint(0, field->height() / 2)), QColor(accent.name()));
+            auto *progress = window.findChild<QProgressBar *>("batchProgress");
+            progress->setValue(750);
+            QCOMPARE(PIXEL(progress, QPoint(10, progress->height() / 2)), QColor(accent.name()));
             const auto STABLE = options->Snapshot();
             window.findChild<QToolButton *>("openEquipment")->click();
             auto *equipment = window.findChild<QDialog *>("equipmentDialog");
@@ -295,6 +302,9 @@ private slots:
     void gameAttributeOrderAndEquipmentTalents()
     {
         Workbench window;
+        QVERIFY(!window.findChild<QSpinBox *>("surplus"));
+        QVERIFY(!window.findChild<QWidget *>("gameAttributeRow_surplus"));
+        QVERIFY(!window.findChild<QWidget *>("gameAttributeGainRow_surplus"));
         window.resize(1206, 860);
         window.show();
         QTest::qWait(100);
@@ -452,8 +462,10 @@ private slots:
         }
         QTableWidget gains(0, 3);
         desktop::FillGameGainTable(&gains, fixture, desktop::Specialization::MO_WEN, false);
-        QCOMPARE(gains.rowCount(), 10);
-        for (int i = 0; i < 10; ++i) {
+        QCOMPARE(gains.rowCount(), 9);
+        QCOMPARE(fixture.ActiveGainsCompleted(), 7);
+        QVERIFY(fixture.Complete());
+        for (int i = 0; i < gains.rowCount(); ++i) {
             QCOMPARE(gains.item(i, 0)->text(), desktop::GameAttributeName(i, desktop::Specialization::MO_WEN));
             QCOMPARE(gains.item(i, 0)->data(Qt::UserRole).toString(), QString::fromLatin1(desktop::GameAttributeRows[i].key));
         }
@@ -461,6 +473,7 @@ private slots:
         QCOMPARE(gains.item(2, 2)->text(), QStringLiteral("固定命中"));
         QCOMPARE(gains.item(5, 1)->text(), QStringLiteral("7.00"));
         QCOMPARE(gains.item(6, 1)->text(), QStringLiteral("4.00"));
+        QCOMPARE(gains.item(8, 1)->text(), QStringLiteral("8.00"));
         options->SetAttributeGainResult(fixture);
         QCOMPARE(window.findChild<QLabel *>("gameAttributeGainName_major")->text(),
                  desktop::GameAttributeName(0, desktop::Specialization::MO_WEN));
@@ -550,6 +563,52 @@ private slots:
         school->setCurrentIndex(school->findData("tx"));
         school->setCurrentIndex(school->findData("mw"));
         QCOMPARE(attack->value(), 12345);
+    }
+
+    void snapshotsTrackEditsBeforeRepaint()
+    {
+        SimulationOptions options;
+        const auto original = options.Snapshot();
+        auto *attack = options.findChild<QSpinBox *>("attackBase");
+        auto *seed = options.findChild<QLineEdit *>("seed");
+        auto *flow = options.findChild<CodeEditor *>("flowMacroEditor");
+        auto *food = options.findChild<QComboBox *>("permanent/外功/食品增强");
+        QVERIFY(attack && seed && flow && food);
+        attack->setValue(9017);
+        seed->setText(QStringLiteral("18446744073709551615"));
+        food->setCurrentIndex(1);
+        flow->setPlainText(QStringLiteral("/set_target distance=9"));
+        QCheckBox *recipe = nullptr;
+        QCheckBox *item = nullptr;
+        for (auto *box : options.findChildren<QCheckBox *>()) {
+            if (box->objectName().startsWith("recipe/tx/") && box->isChecked()) recipe = box;
+            if (box->objectName().startsWith("equipment/tx/") && box->isChecked() && box->property("macroItem").isValid()) item = box;
+        }
+        QVERIFY(recipe && item);
+        recipe->setChecked(false);
+        item->setChecked(false);
+        const auto name = item->property("macroItem").toString();
+        QVERIFY(!options.IsItemEnabled(name));
+        const auto edited = options.Snapshot();
+        const auto values = edited["values"].toObject();
+        QCOMPARE(values["attackBase"].toInt(), 9017);
+        QCOMPARE(values["seed"].toString(), seed->text());
+        QCOMPARE(values["distance"].toDouble(), 9.);
+        QCOMPARE(values[food->objectName()].toInt(), 1);
+        QCOMPARE(values[recipe->objectName()], QJsonValue(false));
+        QCOMPARE(values[item->objectName()], QJsonValue(false));
+        QCOMPARE(edited["flowMacro"].toString(), flow->toPlainText());
+        QString error;
+        QVERIFY2(options.RestoreSnapshot(original, error), qPrintable(error));
+        QCOMPARE(options.Snapshot(), original);
+        QVERIFY(options.IsItemEnabled(name));
+        QVERIFY2(options.RestoreSnapshot(edited, error), qPrintable(error));
+        QCOMPARE(options.Snapshot(), edited);
+        QVERIFY(!options.IsItemEnabled(name));
+        options.findChild<QAction *>("resetConfiguration")->trigger();
+        QCOMPARE(options.Snapshot(), original);
+        QCoreApplication::processEvents();
+        QCOMPARE(options.Snapshot(), original);
     }
 
     void attributeGainComparisonModes()
@@ -812,7 +871,7 @@ private slots:
         editor->appendPlainText(QStringLiteral("# 已编辑，不把上次运行的收益标成当前结果"));
         QTRY_VERIFY_WITH_TIMEOUT(calculate->isEnabled(), 10000);
         QCOMPARE(window.findChild<QLabel *>("gameAttributeGain_attack")->text(), QStringLiteral("--"));
-        QCOMPARE(window.findChild<QTableWidget *>("attributeGainsTable")->rowCount(), 10);
+        QCOMPARE(window.findChild<QTableWidget *>("attributeGainsTable")->rowCount(), 9);
         QVERIFY(editor->toPlainText().contains(QStringLiteral("已编辑")));
     }
 
@@ -966,7 +1025,11 @@ private slots:
                     const auto *attributes = window.findChild<QWidget *>("gameAttributePanel");
                     const auto *gains      = window.findChild<QWidget *>("attributeGainsModule");
                     QVERIFY(std::abs(attributes->width() - gains->width()) <= 1);
-                    QVERIFY(attributes->height() <= 270 && gains->height() <= 270);
+                    QVERIFY(attributes->height() > 270 && attributes->height() <= 368);
+                    QCOMPARE(gains->height(), attributes->height());
+                    const auto *first = gains->findChild<QWidget *>("gameAttributeGainRow_attack");
+                    QVERIFY(first->height() > desktop::AttributeRowHeight);
+                    QVERIFY(first->height() <= 32);
                     const auto *modes = gains->findChild<QTabBar *>("attributeGainMode");
                     QVERIFY(modes->visibleRegion().contains(modes->rect()));
                     for (int i = 0; i < modes->count(); ++i) {
@@ -2410,7 +2473,6 @@ private slots:
             { "LunarCriticalStrike",      500  },
             { "LunarCriticalDamagePower", 300  },
             { "LunarOvercome",            400  },
-            { "SurplusValue",             0    },
             { "Strain",                   10   },
             { "Haste",                    20   },
             { "Spirit",                   1000 },
@@ -2423,6 +2485,20 @@ private slots:
         QCOMPARE(cfg.attributes.weapon, 160);
         QCOMPARE(cfg.attributes.attack_base, 2000);
         QVERIFY(cfg.attributes.attack_by_class > 0);
+        // Current exports omit surplus. Old exports and desktop profiles still round-trip it.
+        QCOMPARE(cfg.attributes.surplus, 0);
+        data.insert("SurplusValue", 123);
+        QVERIFY2(options.ImportAttributes(data, error), qPrintable(error));
+        QCOMPARE(options.Config().attributes.surplus, 123);
+        const auto legacy = options.Snapshot();
+        auto current = legacy;
+        auto values = current["values"].toObject();
+        values.remove("surplus");
+        current["values"] = values;
+        QVERIFY2(options.RestoreSnapshot(current, error), qPrintable(error));
+        QCOMPARE(options.Config().attributes.surplus, 0);
+        QVERIFY2(options.RestoreSnapshot(legacy, error), qPrintable(error));
+        QCOMPARE(options.Snapshot(), legacy);
         auto original = options.Snapshot();
         data.remove("LunarOvercome");
         QVERIFY(!options.ImportAttributes(data, error));
@@ -2977,7 +3053,7 @@ private slots:
         QCOMPARE(result.gains[0].stats.checksum, direct.checksum);
         ResultsPanel panel;
         panel.AddResult(result, QStringLiteral("/cast gong"), {});
-        QCOMPARE(panel.findChild<QTableWidget *>("attributeGainsTable")->rowCount(), 10);
+        QCOMPARE(panel.findChild<QTableWidget *>("attributeGainsTable")->rowCount(), 9);
     }
 
     void attributeGainReplayUsesCommonPipeline()

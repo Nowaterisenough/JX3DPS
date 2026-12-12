@@ -14,7 +14,6 @@ inline ActorAttributes CurrentAttributes(const rt::season50::Rules &rules)
     v.weapon         = a.weapon;
     v.overcome       = a.overcome * (1024 + a.overcome_percent) / 1024;
     v.strain         = a.strain;
-    v.surplus        = a.surplus;
     v.criticalChance = std::clamp(p.crit_basis_points, 0, 10000) / 10000.;
     v.haste          = p.haste;
     v.criticalMultiplier = 1.75 + std::min(1280, rt::season50::Rating(a.crit_power, 3.54) + a.crit_power_percent) / 1024.;

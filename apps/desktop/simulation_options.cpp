@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <initializer_list>
 #include <utility>
 #include <vector>
@@ -71,18 +72,31 @@ QJsonObject SchoolPanel(const runtime::season50::Book &book)
              { "hasteBonus", 0 }, { "damageBonus", 0 }, { "strainBonus", 0 }, { "pveBonus", 0 }, { "ignoreShield", 0 } };
 }
 
-void ApplySchoolPanel(QWidget *form, const QJsonObject &defaults, const QJsonObject &draft)
+runtime::season50::Attributes BaseAttributes(const QJsonObject &v)
 {
-    for (auto it = defaults.begin(); it != defaults.end(); ++it) {
-        const auto value = draft.value(it.key()).isDouble() ? draft.value(it.key()) : it.value();
-        if (auto *integer = form->findChild<QSpinBox *>(it.key())) {
-            integer->setProperty("defaultValue", it.value().toInt());
-            integer->setValue(value.toInt());
-        } else if (auto *decimal = form->findChild<QDoubleSpinBox *>(it.key())) {
-            decimal->setProperty("defaultValue", it.value().toDouble());
-            decimal->setValue(value.toDouble());
-        }
-    }
+    const auto pct = [&](const char *key, int scale = 1024) {
+        return qRound(v[key].toDouble() * scale / 100.);
+    };
+    runtime::season50::Attributes a;
+    a.attack_base       = v["attackBase"].toInt();
+    a.weapon            = v["weapon"].toInt();
+    a.crit              = v["crit"].toInt();
+    a.crit_power        = v["critPower"].toInt();
+    a.overcome          = v["overcomeBase"].toInt();
+    a.strain            = v["strain"].toInt();
+    a.surplus           = v["surplus"].toInt();
+    a.haste             = v["haste"].toInt();
+    a.attack_by_class    = v["attackClass"].toInt();
+    a.attack_percent     = pct("attackBonus");
+    a.overcome_percent   = pct("overcomeBonus");
+    a.crit_basis_points  = pct("critBonus", 10000);
+    a.crit_power_percent = pct("critPowerBonus");
+    a.haste_percent      = pct("hasteBonus");
+    a.damage_percent     = pct("damageBonus");
+    a.strain_percent     = pct("strainBonus");
+    a.pve_percent        = pct("pveBonus");
+    a.ignore_shield      = pct("ignoreShield");
+    return a;
 }
 
 class ConfigurationRows final : public QFormLayout
@@ -412,7 +426,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     filters->addWidget(gear_search, 1);
     filters->addWidget(matches);
     equipment_dialog_layout->addLayout(filters);
-    auto *equipment_stack = m_equipmentPages = new QStackedWidget;
+    auto *equipment_stack = new QStackedWidget;
     equipment_dialog_layout->addWidget(equipment_stack, 2);
     const auto filter = [gear_search, equipment_stack, matches] {
         auto *page = equipment_stack->currentWidget();
@@ -469,6 +483,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         const auto  code  = desktop::Text(book.code);
         auto       *panel = new desktop::TalentPanel(spec);
         m_talentPanels.push_back(panel);
+        m_macroItems.emplace_back();
         panel->SetColumns(9);
         panel->RestoreSelection(panel->DefaultSelection());
         panel->setObjectName(QStringLiteral("talents%1").arg(index));
@@ -559,6 +574,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
             if (const auto item = book.ItemForEquipment(name); !item.empty()) {
                 const auto itemName = desktop::Text(item);
                 box->setProperty("macroItem", itemName);
+                m_macroItems.back().emplaceBack(itemName, box);
                 box->setToolTip(box->toolTip() + tr("\n宏指令  /use %1").arg(itemName));
             }
             connect(box, &QCheckBox::toggled, this, filter);
@@ -635,7 +651,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     } baseFields[] = {
         { "attackBase", "基础攻击" }, { "attackClass", "心法攻击" }, { "weapon", "武器伤害" },
         { "crit", "会心等级" }, { "critPower", "会效等级" }, { "overcomeBase", "基础破防" },
-        { "strain", "无双等级" }, { "surplus", "破招等级" }, { "haste", "加速等级" }, { "importedMajor", "已计入的主属性" }
+        { "strain", "无双等级" }, { "haste", "加速等级" }, { "importedMajor", "已计入的主属性" }
     };
     const auto initialPanel = SchoolPanel(desktop::School(Specialization()));
     for (const auto &field : baseFields) {
@@ -746,6 +762,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         });
         dialog.exec();
     });
+    BindConfigurationInputs();
     const auto updateSchool = [=, this] {
         auto spec  = Specialization();
         int  index = static_cast<int>(spec);
@@ -753,13 +770,25 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         if (m_panelSchool != code) {
             const auto defaults = SchoolPanel(desktop::School(spec));
             if (!m_panelSchool.isEmpty()) {
-                const auto values = Values();
                 QJsonObject panel;
-                for (auto it = defaults.begin(); it != defaults.end(); ++it) panel.insert(it.key(), values[it.key()]);
+                for (auto it = defaults.begin(); it != defaults.end(); ++it) panel.insert(it.key(), Values().value(it.key()));
                 m_panelDrafts.insert(m_panelSchool, panel);
             }
             m_panelSchool = code;
-            ApplySchoolPanel(this, defaults, m_panelDrafts.value(code).toObject());
+            const auto draft = m_panelDrafts.value(code).toObject();
+            for (auto it = defaults.begin(); it != defaults.end(); ++it) {
+                const auto value = draft.value(it.key()).isDouble() ? draft.value(it.key()) : it.value();
+                if (auto *integer = m_integers.value(it.key())) {
+                    integer->setProperty("defaultValue", it.value().toInt());
+                    integer->setValue(value.toInt());
+                } else if (auto *decimal = m_decimals.value(it.key())) {
+                    decimal->setProperty("defaultValue", it.value().toDouble());
+                    decimal->setValue(value.toDouble());
+                } else if (it.key() == QStringLiteral("surplus")) {
+                    // Keep the old profile field for round trips. Season 50 has no surplus input.
+                    m_values.insert(it.key(), value);
+                }
+            }
         }
         m_equipmentDialog->setWindowTitle(desktop::ClassName(spec) + " · 配装");
         talent_stack->setCurrentIndex(index);
@@ -777,6 +806,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         emit SpecializationChanged();
     };
     connect(m_specialization, &QComboBox::currentIndexChanged, this, updateSchool);
+    connect(m_specialization, &QComboBox::currentIndexChanged, this, &SimulationOptions::QueueRefresh);
     QSettings SETTINGS;
     m_panelDrafts = QJsonDocument::fromJson(SETTINGS.value("simulation/schoolPanels").toByteArray()).object();
     updateSchool();
@@ -820,24 +850,22 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     auto *reset = findChild<QMenu *>("configurationMenu")->addAction(QStringLiteral("重置配置"));
     reset->setObjectName("resetConfiguration");
     connect(reset, &QAction::triggered, this, [this] {
+        m_values.insert(QStringLiteral("surplus"), 0);
         for (auto *panel : m_talentPanels) {
             panel->RestoreSelection(panel->DefaultSelection());
         }
-        for (auto *input : findChildren<QSpinBox *>()) {
+        for (auto *input : std::as_const(m_integers)) {
             if (input->property("defaultValue").isValid()) {
                 input->setValue(input->property("defaultValue").toInt());
             }
         }
-        for (auto *input : findChildren<QDoubleSpinBox *>()) {
+        for (auto *input : std::as_const(m_decimals)) {
             if (input->property("defaultValue").isValid()) {
                 input->setValue(input->property("defaultValue").toDouble());
             }
         }
-        for (auto *input : findChildren<QCheckBox *>()) {
-            if (!input->property("flowViewOnly").toBool()) {
-                const QSignalBlocker blocker(input->property("defaultChecked").isValid() ? input : nullptr);
-                input->setChecked(input->property("defaultChecked").toBool());
-            }
+        for (auto *input : std::as_const(m_checks)) {
+            SetCheckBox(input, input->property("defaultChecked").toBool());
         }
         for (auto *cb : m_permanents) {
             cb->setCurrentIndex(0);
@@ -852,42 +880,18 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     layout->setRowMinimumHeight(1, 222);
     layout->setRowMinimumHeight(2, 270);
     layout->setRowMinimumHeight(3, 100);
+    layout->setRowStretch(2, 4);
     layout->setRowStretch(3, 1);
     m_attributePane->setMinimumWidth(208);
     m_gameGains->setMinimumWidth(208);
-    m_attributePane->setFixedHeight(270);
-    m_gameGains->setFixedHeight(270);
-    flow_layout->parentWidget()->setFixedSize(224, 270);
-    layout->addWidget(m_attributePane, 2, 0, Qt::AlignTop);
-    layout->addWidget(m_gameGains, 2, 1, Qt::AlignTop);
-    layout->addWidget(flow_layout->parentWidget(), 2, 2, Qt::AlignTop);
+    // Let the aligned attribute rows and flow editor share spare height without stretching indefinitely.
+    flow_layout->parentWidget()->setFixedWidth(224);
+    const std::array<QWidget *, 3> modules{m_attributePane, m_gameGains, flow_layout->parentWidget()};
+    for (int i = 0; std::cmp_less(i, modules.size()); ++i) {
+        modules[i]->setMaximumHeight(368);
+        layout->addWidget(modules[i], 2, i);
+    }
     layout->addWidget(tabs, 3, 0, 1, 3, Qt::AlignTop);
-    const auto REFRESH = [this] {
-        if (m_refreshQueued) {
-            return;
-        }
-        m_refreshQueued = true;
-        QTimer::singleShot(0, this, [this] {
-            m_refreshQueued = false;
-            RefreshGameAttributes();
-        });
-    };
-    for (const auto *input : findChildren<QSpinBox *>()) {
-        connect(input, &QSpinBox::valueChanged, this, REFRESH);
-    }
-    for (const auto *input : findChildren<QDoubleSpinBox *>()) {
-        connect(input, &QDoubleSpinBox::valueChanged, this, REFRESH);
-    }
-    for (const auto *input : findChildren<QComboBox *>()) {
-        connect(input, &QComboBox::currentIndexChanged, this, REFRESH);
-    }
-    for (const auto *input : findChildren<QCheckBox *>()) {
-        connect(input, &QCheckBox::toggled, this, REFRESH);
-    }
-    for (auto *panel : m_talentPanels) {
-        connect(panel, &desktop::TalentPanel::SelectionChanged, this, REFRESH);
-    }
-    connect(m_seed, &QLineEdit::textChanged, this, REFRESH);
     connect(m_permanentsInPanel, &QTabBar::currentChanged, this, [this](int index) {
         QSettings().setValue(QStringLiteral("interface/permanentsInPanel"), index == 0);
         RefreshGameAttributes();
@@ -899,7 +903,6 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     m_flowTimeline->SetDuration(qRound(m_seconds->value() * 16));
     UpdateFlowMacro();
     UpdateTalentHeight();
-    RefreshGameAttributes();
 }
 
 SimulationOptions::~SimulationOptions()
@@ -909,19 +912,79 @@ SimulationOptions::~SimulationOptions()
     m_flowTimeline->statusChanged = {};
 }
 
+void SimulationOptions::BindConfigurationInputs()
+{
+    // Only persistent inputs belong to a profile. The timeline creates transient editors of its own.
+    m_values = m_flowValues;
+    const auto bind = [this](auto *input, auto signal, auto read) {
+        const auto key = input->objectName();
+        m_values.insert(key, std::invoke(read, input));
+        connect(input, signal, this, [this, input, key, read] {
+            // A recipe or equipment constraint may have reverted the original signal already.
+            m_values.insert(key, std::invoke(read, input));
+            QueueRefresh();
+        });
+    };
+    const auto bindNumbers = [&]<class SpinBox>(QMap<QString, SpinBox *> &fields) {
+        for (auto *input : findChildren<SpinBox *>()) {
+            if (input->property("flowViewOnly").toBool()) continue;
+            fields.insert(input->objectName(), input);
+            bind(input, &SpinBox::valueChanged, &SpinBox::value);
+        }
+    };
+    bindNumbers(m_integers);
+    bindNumbers(m_decimals);
+    for (auto *input : findChildren<QCheckBox *>()) {
+        if (input->property("flowViewOnly").toBool()) continue;
+        m_checks.append(input);
+        bind(input, &QCheckBox::toggled, &QCheckBox::isChecked);
+    }
+    for (auto *input : m_permanents) bind(input, &QComboBox::currentIndexChanged, &QComboBox::currentIndex);
+    // JSON numbers cannot portably preserve all uint64 seeds.
+    bind(m_seed, &QLineEdit::textChanged, &QLineEdit::text);
+    bind(m_seedMode, &QComboBox::currentIndexChanged, [](const QComboBox *box) { return box->currentData().toString(); });
+    for (int i = 0; i < m_specialization->count(); ++i) {
+        const auto key = m_specialization->itemData(i).toString();
+        auto *panel = m_talentPanels[i];
+        m_talents.insert(key, panel->Selection());
+        connect(panel, &desktop::TalentPanel::SelectionChanged, this, [this, panel, key] {
+            m_talents.insert(key, panel->Selection());
+            QueueRefresh();
+        });
+    }
+}
+
+void SimulationOptions::SetCheckBox(QCheckBox *input, bool checked)
+{
+    if (input->isChecked() == checked) return;
+    // Bulk loads are already validated. Do not apply interactive slot limits to intermediate states.
+    const QSignalBlocker blocker(input->property("defaultChecked").isValid() ? input : nullptr);
+    input->setChecked(checked);
+    if (input->signalsBlocked()) {
+        m_values.insert(input->objectName(), input->isChecked());
+        QueueRefresh();
+    }
+}
+
+void SimulationOptions::QueueRefresh()
+{
+    if (m_refreshQueued || !m_flowInitialized) return;
+    m_refreshQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        if (m_refreshQueued) RefreshGameAttributes();
+    });
+}
+
 void SimulationOptions::RefreshGameAttributes()
 {
-    std::array<QString, 10> panel;
-    std::array<QString, 10> changes{};
+    m_refreshQueued = false;
+    desktop::AttributeRows<QString> panel;
+    desktop::AttributeRows<QString> changes{};
     panel.fill(QStringLiteral("--"));
-    const auto VALUES   = Values();
+    const auto &VALUES  = Values();
     const bool INCLUDED = m_permanentsInPanel->currentIndex() == 0;
     try {
-        const auto READ_PANEL = [&](const QJsonObject &values) -> std::array<double, 10> {
-            auto cfg = ConfigFromValues(values, Specialization(), {});
-            auto &a = cfg.attributes;
-            const double major = cfg.raid_full ? runtime::season50::ApplyPermanents(*cfg.book, a, *cfg.base_major, cfg.permanents, true)
-                                               : values["importedMajor"].toDouble() + PermanentMajor(values, Specialization());
+        const auto READ_PANEL = [](const runtime::season50::Attributes &a, double major) -> desktop::AttributeRows<double> {
             return { major,
                      double(a.attack_base * (1024 + a.attack_percent) / 1024 + a.attack_by_class),
                      100.,
@@ -930,27 +993,31 @@ void SimulationOptions::RefreshGameAttributes()
                      100. * std::min(256, runtime::season50::Rating(a.haste, 10.21) + a.haste_percent) / 1024.,
                      100. * runtime::season50::Rating(a.overcome * (1024 + a.overcome_percent) / 1024, 10.483) / 1024.,
                      100. * (runtime::season50::Rating(a.strain, 7.117) + a.strain_percent) / 1024.,
-                     double(a.surplus),
                      double(a.weapon) };
         };
-        // Clear only permanent selections in a copy; both projections retain manual bonuses and integer rounding.
-        auto base_values = VALUES;
-        base_values.insert("raidFull", false);
-        const auto defaults = runtime::season50::FullRaidPermanents(desktop::School(Specialization()));
-        for (const auto *input : m_permanents) {
-            base_values.insert(input->objectName(), 0);
-        }
+        // Both columns use the same rounded base. Do not build an entire simulation config
+        // or copy every school's loadout to preview the active school's permanent bonuses.
+        const auto spec = Specialization();
+        const auto &book = desktop::School(spec);
+        const auto family = FoodFamily(spec);
+        const bool raid = VALUES["raidFull"].toBool();
+        const auto defaults = raid ? runtime::season50::FullRaidPermanents(book) : std::map<std::string, std::string>{};
         for (auto *input : m_permanents) {
-            if (input->property("family").toString() != FoodFamily(Specialization())) continue;
-            const auto &name = defaults.at(input->objectName().section('/', -1).toStdString());
-            const auto label = VALUES["raidFull"].toBool() ? desktop::Text(name) : QStringLiteral("无");
+            if (input->property("family").toString() != family) continue;
+            const auto label = raid ? desktop::Text(defaults.at(input->objectName().section('/', -1).toStdString())) : QStringLiteral("无");
             if (input->itemText(0) != label) {
                 const QSignalBlocker blocker(input);
                 input->setItemText(0, label);
             }
         }
-        const auto BASE    = READ_PANEL(base_values);
-        const auto current = INCLUDED ? READ_PANEL(VALUES) : BASE;
+        auto attributes = BaseAttributes(VALUES);
+        const int major = VALUES["importedMajor"].toInt();
+        const auto BASE = READ_PANEL(attributes, major);
+        auto current = BASE;
+        if (INCLUDED) {
+            const int total = runtime::season50::ApplyPermanents(book, attributes, major, SelectedPermanents(VALUES, spec), raid);
+            current = READ_PANEL(attributes, total);
+        }
         for (int i = 0; std::cmp_less(i, panel.size()); ++i) {
             const bool PERCENTAGE = i >= 2 && i <= 7;
             const int  DECIMALS   = PERCENTAGE ? 2 : 0;
@@ -977,7 +1044,7 @@ void SimulationOptions::RefreshGameAttributes()
 
 bool SimulationOptions::CheckFlowMacro(QString &error) const
 {
-    error = desktop::CompileFlowMacro(m_flowEditor->toPlainText()).ErrorText();
+    error = m_flowError;
     return error.isEmpty();
 }
 
@@ -1013,8 +1080,11 @@ void SimulationOptions::UpdateFlowMacro()
     m_flowInitialized   = true;
     m_flowSource        = SOURCE;
     const auto COMPILED = desktop::CompileFlowMacro(SOURCE);
+    m_flowError = COMPILED.ErrorText();
     if (COMPILED.errors.isEmpty()) {
         m_flowValues = COMPILED.values;
+        for (auto it = m_flowValues.constBegin(); it != m_flowValues.constEnd(); ++it)
+            m_values.insert(it.key(), it.value());
         m_flowEvents = COMPILED.TargetEvents();
     }
     RefreshGameAttributes();
@@ -1032,10 +1102,9 @@ void SimulationOptions::UpdateTalentHeight()
 
 void SimulationOptions::SetAttributeGainResult(const SimulationResult &result)
 {
-    if (m_gainSnapshot != Snapshot()) {
-        m_gameGains->Clear(Specialization());
-    }
-    m_gainSnapshot = result.gainsRequested ? Snapshot() : QJsonObject{};
+    const auto snapshot = result.gainsRequested ? Snapshot() : QJsonObject{};
+    if (m_gainSnapshot != snapshot) m_gameGains->Clear(Specialization());
+    m_gainSnapshot = snapshot;
     m_gameGains->SetResult(result, Specialization());
 }
 
@@ -1079,12 +1148,10 @@ QAction *SimulationOptions::GainsAction() const
 
 bool SimulationOptions::IsItemEnabled(const QString &name) const
 {
-    const auto *page = m_equipmentPages->currentWidget();
-    if (!page || name.isEmpty()) return false;
-    for (const auto *box : page->findChildren<QCheckBox *>()) {
-        if (box->isChecked() && box->property("macroItem").toString() == name) return true;
-    }
-    return false;
+    const auto &items = m_macroItems.at(static_cast<int>(Specialization()));
+    return std::ranges::any_of(items, [&](const auto &item) {
+        return item.first == name && item.second->isChecked();
+    });
 }
 
 void SimulationOptions::ShowEquipment()
@@ -1157,16 +1224,16 @@ QString FoodFamily(desktop::Specialization spec)
 }
 } // namespace
 
-int SimulationOptions::PermanentMajor(const QJsonObject &v, desktop::Specialization spec) const
+std::map<std::string, std::string> SimulationOptions::SelectedPermanents(const QJsonObject &v, desktop::Specialization spec) const
 {
-    int result = 0;
-    for (auto *combo : m_permanents) {
-        if (combo->property("family").toString() == FoodFamily(spec)) {
-            const auto stats  = combo->itemData(v[combo->objectName()].toInt()).toJsonObject();
-            result           += stats["major"].toInt() + stats[desktop::Text(desktop::Info(spec).major)].toInt();
-        }
+    std::map<std::string, std::string> selected;
+    const auto family = FoodFamily(spec);
+    for (const auto *combo : m_permanents) {
+        const int index = v[combo->objectName()].toInt();
+        if (index > 0 && combo->property("family").toString() == family)
+            selected.emplace(combo->objectName().section('/', -1).toStdString(), combo->itemText(index).toStdString());
     }
-    return result;
+    return selected;
 }
 
 runtime::season50::Config SimulationOptions::Config() const
@@ -1175,7 +1242,7 @@ runtime::season50::Config SimulationOptions::Config() const
     if (!CheckFlowMacro(error)) {
         throw std::invalid_argument(error.toStdString());
     }
-    return ConfigFromValues(Values(), Specialization(), m_talentPanels.at(static_cast<int>(Specialization()))->Selection(), m_flowEvents);
+    return ConfigFromValues(Values(), Specialization(), m_talents.value(m_panelSchool).toArray(), m_flowEvents);
 }
 
 desktop::Config SimulationOptions::ActiveConfig() const
@@ -1199,41 +1266,16 @@ runtime::season50::Config SimulationOptions::ConfigFromValues(
     cfg.precombat = cfg.book->precombat;
     const auto &book        = *cfg.book;
     const auto &v = values;
-    std::map<std::string, std::string> selected;
-    for (auto *combo : m_permanents) {
-        const int index = v[combo->objectName()].toInt();
-        if (index > 0 && combo->property("family").toString() == FoodFamily(spec))
-            selected.emplace(combo->objectName().section('/', -1).toStdString(), combo->itemText(index).toStdString());
-    }
-    const auto pct = [&](const char *key, int scale = 1024) {
-        return qRound(v[key].toDouble() * scale / 100.);
-    };
+    auto selected = SelectedPermanents(v, spec);
     cfg.delay = v["delay"].toInt();
     cfg.player_life = v["playerLife"].toDouble(100.) / 100.;
-    cfg.target = { v["targetLevel"].toInt(), v["shield"].toInt(), v["targetLife"].toDouble() / 100., v["distance"].toDouble(), pct("vulnerable") };
+    cfg.target = { v["targetLevel"].toInt(), v["shield"].toInt(), v["targetLife"].toDouble() / 100., v["distance"].toDouble(), qRound(v["vulnerable"].toDouble() * 1024 / 100.) };
     cfg.target_events.assign(events.begin(), events.end());
     if (book.initial_qidian_option) {
         cfg.initial_qidian = v["qidian"].toInt();
     }
-    auto &a             = cfg.attributes;
-    a.attack_base       = v["attackBase"].toInt();
-    a.weapon            = v["weapon"].toInt();
-    a.crit              = v["crit"].toInt();
-    a.crit_power        = v["critPower"].toInt();
-    a.overcome          = v["overcomeBase"].toInt();
-    a.strain            = v["strain"].toInt();
-    a.surplus           = v["surplus"].toInt();
-    a.haste             = v["haste"].toInt();
-    a.attack_by_class    = v["attackClass"].toInt();
-    a.attack_percent     = pct("attackBonus");
-    a.overcome_percent   = pct("overcomeBonus");
-    a.crit_basis_points  = pct("critBonus", 10000);
-    a.crit_power_percent = pct("critPowerBonus");
-    a.haste_percent      = pct("hasteBonus");
-    a.damage_percent     = pct("damageBonus");
-    a.strain_percent     = pct("strainBonus");
-    a.pve_percent        = pct("pveBonus");
-    a.ignore_shield      = pct("ignoreShield");
+    auto &a = cfg.attributes;
+    a = BaseAttributes(v);
     cfg.raid_full = v["raidFull"].toBool();
     if (cfg.raid_full) {
         cfg.base_major = v["importedMajor"].toInt();
@@ -1279,42 +1321,12 @@ void SimulationOptions::SaveSettings() const
     auto      snapshot = Snapshot();
     QSettings settings;
     settings.setValue("simulation/schoolPanels", QJsonDocument(m_panelDrafts).toJson(QJsonDocument::Compact));
-    settings.setValue("simulation/season50FlowDraft", m_flowEditor->toPlainText());
-    if (!desktop::CompileFlowMacro(m_flowEditor->toPlainText()).errors.isEmpty()) {
+    settings.setValue("simulation/season50FlowDraft", m_flowSource);
+    if (!m_flowError.isEmpty()) {
         snapshot["flowMacro"] = desktop::FlowMacroFromValues(m_flowValues);
     }
     settings.setValue("simulation/season50", QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
 }
-QJsonObject SimulationOptions::Values() const
-{
-    QJsonObject values = m_flowValues;
-    for (const auto *input : findChildren<QSpinBox *>()) {
-        if (input->property("flowViewOnly").toBool()) {
-            continue;
-        }
-        values.insert(input->objectName(), input->value());
-    }
-    for (const auto *input : findChildren<QDoubleSpinBox *>()) {
-        if (input->property("flowViewOnly").toBool()) {
-            continue;
-        }
-        values.insert(input->objectName(), input->value());
-    }
-    for (const auto *input : findChildren<QCheckBox *>()) {
-        if (input->property("flowViewOnly").toBool()) {
-            continue;
-        }
-        values.insert(input->objectName(), input->isChecked());
-    }
-    // JSON numbers cannot portably preserve all uint64 seeds.
-    values.insert(QStringLiteral("seed"), m_seed->text());
-    values.insert(QStringLiteral("seedMode"), m_seedMode->currentData().toString());
-    for (const auto *input : m_permanents) {
-        values.insert(input->objectName(), input->currentIndex());
-    }
-    return values;
-}
-
 QString SimulationOptions::ProfileName() const
 {
     if (m_profileName.isEmpty()) return {};
@@ -1324,17 +1336,13 @@ QString SimulationOptions::ProfileName() const
 
 QJsonObject SimulationOptions::Snapshot() const
 {
-    QJsonObject talents;
-    for (int i = 0; i < m_specialization->count(); ++i) {
-        talents.insert(m_specialization->itemData(i).toString(), m_talentPanels[i]->Selection());
-    }
     return {
         { "format",         "jx3dps.desktop.config"                    },
         { "version",        9                                          },
         { "specialization", m_specialization->currentData().toString() },
         { "values",         Values()                                   },
-        { "flowMacro",      m_flowEditor->toPlainText()                },
-        { "talents",        talents                                    }
+        { "flowMacro",      m_flowSource                               },
+        { "talents",        m_talents                                  }
     };
 }
 
@@ -1383,20 +1391,16 @@ bool SimulationOptions::ValidateSnapshot(const QJsonObject &snapshot, QString &e
         error = QStringLiteral("配置值无效：%1").arg(desktop::FieldName(key));
         return false;
     };
-    for (const auto *input : findChildren<QSpinBox *>()) {
-        if (input->property("flowViewOnly").toBool()) {
-            continue;
-        }
+    const auto surplus = VALUES.value("surplus").toInt(-1);
+    if (surplus < 0 || surplus > 1000000) return INVALID(QStringLiteral("surplus"));
+    for (const auto *input : std::as_const(m_integers)) {
         const auto v = VALUES.value(input->objectName());
         const auto N = v.toDouble();
         if (!v.isDouble() || !std::isfinite(N) || N < input->minimum() || N > input->maximum() || std::floor(N) != N) {
             return INVALID(input->objectName());
         }
     }
-    for (const auto *input : findChildren<QDoubleSpinBox *>()) {
-        if (input->property("flowViewOnly").toBool()) {
-            continue;
-        }
+    for (const auto *input : std::as_const(m_decimals)) {
         const auto v     = VALUES.value(input->objectName());
         const auto N     = v.toDouble();
         const auto SCALE = std::pow(10.0, input->decimals());
@@ -1406,10 +1410,7 @@ bool SimulationOptions::ValidateSnapshot(const QJsonObject &snapshot, QString &e
             return INVALID(input->objectName());
         }
     }
-    for (const auto *input : findChildren<QCheckBox *>()) {
-        if (input->property("flowViewOnly").toBool()) {
-            continue;
-        }
+    for (const auto *input : std::as_const(m_checks)) {
         if (!VALUES.value(input->objectName()).isBool()) {
             return INVALID(input->objectName());
         }
@@ -1466,6 +1467,10 @@ QJsonObject SimulationOptions::NormalizeSnapshot(const QJsonObject &snapshot) co
         auto values = snapshot.value("values").toObject();
         auto talents = snapshot.value("talents").toObject();
         bool migrated = false;
+        if (!values.contains("surplus")) {
+            values.insert("surplus", 0);
+            migrated = true;
+        }
         // Older workspaces have no entries at all for a school added after they were saved.
         if (snapshot.value("talents").isObject()) {
             for (int i = 0; i < m_specialization->count(); ++i) {
@@ -1630,17 +1635,17 @@ QJsonObject SimulationOptions::NormalizeSnapshot(const QJsonObject &snapshot) co
     }
     auto migrated = Snapshot();
     auto values   = migrated["values"].toObject();
-    for (auto *input : findChildren<QSpinBox *>()) {
+    for (auto *input : std::as_const(m_integers)) {
         if (input->property("defaultValue").isValid()) {
             values[input->objectName()] = input->property("defaultValue").toInt();
         }
     }
-    for (auto *input : findChildren<QDoubleSpinBox *>()) {
+    for (auto *input : std::as_const(m_decimals)) {
         if (input->property("defaultValue").isValid()) {
             values[input->objectName()] = input->property("defaultValue").toDouble();
         }
     }
-    for (auto *input : findChildren<QCheckBox *>()) {
+    for (auto *input : std::as_const(m_checks)) {
         if (values.contains(input->objectName())) {
             values[input->objectName()] = input->property("defaultChecked").toBool();
         }
@@ -1688,36 +1693,28 @@ bool SimulationOptions::RestoreSnapshot(const QJsonObject &original, QString &er
     const auto VALUES  = snapshot.value("values").toObject();
     const auto TALENTS = snapshot.value("talents").toObject();
     m_specialization->setCurrentIndex(m_specialization->findData(snapshot.value("specialization").toString()));
+    m_values.insert(QStringLiteral("surplus"), VALUES.value("surplus"));
     for (int index = 0; index < m_specialization->count(); ++index) {
         m_talentPanels[index]->RestoreSelection(TALENTS.value(m_specialization->itemData(index).toString()).toArray());
     }
-    for (auto *input : findChildren<QSpinBox *>()) {
-        if (input->property("flowViewOnly").toBool()) {
-            continue;
-        }
+    for (auto *input : std::as_const(m_integers)) {
         input->setValue(VALUES.value(input->objectName()).toInt());
     }
-    for (auto *input : findChildren<QDoubleSpinBox *>()) {
-        if (input->property("flowViewOnly").toBool()) {
-            continue;
-        }
+    for (auto *input : std::as_const(m_decimals)) {
         input->setValue(VALUES.value(input->objectName()).toDouble());
     }
-    for (auto *input : findChildren<QCheckBox *>()) {
-        if (input->property("flowViewOnly").toBool()) {
-            continue;
-        }
-        const QSignalBlocker blocker(input->property("defaultChecked").isValid() ? input : nullptr);
-        input->setChecked(VALUES.value(input->objectName()).toBool());
+    for (auto *input : std::as_const(m_checks)) {
+        SetCheckBox(input, VALUES.value(input->objectName()).toBool());
     }
     m_seedMode->setCurrentIndex(m_seedMode->findData(VALUES.value("seedMode").toString()));
     m_seed->setText(VALUES.value("seed").toString());
-    m_flowEditor->setPlainText(snapshot.value("flowMacro").toString());
     for (auto *input : m_permanents) {
         input->setCurrentIndex(VALUES.value(input->objectName()).toInt());
     }
+    m_flowEditor->setPlainText(snapshot.value("flowMacro").toString());
+    // During initial settings restoration the editor signal isn't connected yet.
     UpdateFlowMacro();
-    RefreshGameAttributes();
+    if (m_refreshQueued) RefreshGameAttributes();
     return true;
 }
 
@@ -1777,7 +1774,6 @@ bool SimulationOptions::ImportAttributes(const QJsonObject &attributes, QString 
         { PREFIX + "CriticalStrike",      "crit"          },
         { PREFIX + "CriticalDamagePower", "critPower"     },
         { PREFIX + "Overcome",            "overcomeBase"  },
-        { "SurplusValue",                 "surplus"       },
         { "Strain",                       "strain"        },
         { "Haste",                        "haste"         },
         { MAJOR_KEY,                      "importedMajor" },
@@ -1802,6 +1798,9 @@ bool SimulationOptions::ImportAttributes(const QJsonObject &attributes, QString 
         }
         values.insert(DESTINATION, value);
     }
+    int surplus = 0;
+    if (attributes.contains("SurplusValue") && !READ(QStringLiteral("SurplusValue"), surplus)) return false;
+    values.insert("surplus", surplus);
     int random_weapon = 0;
     if (!READ(QStringLiteral("MeleeWeaponDamageRand"), random_weapon)) {
         return false;

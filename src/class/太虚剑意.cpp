@@ -4,13 +4,13 @@ namespace JX3DPS::runtime::season50 {
 // 气点每 2 点为一格。无我无剑按扣气前的气点选十档伤害之一。
 Book 太虚剑意()
 {
-    // 魔盒 111525 长轴以玄应之气决定进人剑时机，以目标风逝层数决定何时打八荒。
+    // 玄应达到进入人剑的门槛即尝试开启，八荒仍优先等四层风逝。
     Builder b("tx", "太虚剑意", R"(# https://www.jx3box.com/bps/111525
 /use 风·灭虚
 /cast [buff:人剑合一&nobuff:紫气东来] 紫气东来
 /use [tbuff:风逝>3] 寒崖听籁
 /cast [last_skill:吞日月] 碎星辰
-/cast [玄应之气>44&nobuff:人剑合一] 人剑合一
+/cast [玄应之气>=20&nobuff:人剑合一] 人剑合一
 /cast [tbuff:风逝>3|气点<6] 八荒归元
 /cast [buff:人剑合一|气点>5] 无我无剑
 /cast 吞日月
@@ -99,9 +99,6 @@ Book 太虚剑意()
     b.recipe("三环套月", "三环套月·4%会心", { .critical = 400 }, { "三环套月" });
     b.recipe("三环套月", "三环套月·4%伤害", { .damage = 41 }, { "三环套月" });
     b.recipe("三环套月", "三环套月·5%伤害", { .damage = 51 }, { "三环套月" });
-    b.recipe("八荒归元", "八荒归元·3%伤害", { .damage = 31 }, { "八荒归元", "八荒归元·半血", "八荒归元·斩杀" });
-    b.recipe("八荒归元", "八荒归元·4%伤害", { .damage = 41 }, { "八荒归元", "八荒归元·半血", "八荒归元·斩杀" });
-    b.recipe("八荒归元", "八荒归元·5%伤害", { .damage = 51 }, { "八荒归元", "八荒归元·半血", "八荒归元·斩杀" });
     b.recipe("无我无剑",
              "无我无剑·2%会心",
              { .critical = 200 },
@@ -128,6 +125,10 @@ Book 太虚剑意()
              { "无我无剑·一", "无我无剑·七", "无我无剑·三", "无我无剑·九", "无我无剑·二", "无我无剑·五", "无我无剑·八", "无我无剑·六", "无我无剑·十", "无我无剑·四" });
     direct(18121, "三柴剑法", 0, 0, 21, 1024);
     b.cast("三柴剑法", 21, 0, 0, { .hasted_cd = true, .range = 4 }, { b.hit("三柴剑法") });
+    // 普攻不写入 last_skill。显式写了三柴（含别名）的整份宏沿用手动节奏。
+    school.manual_attack = b.effect("三柴剑法");
+    b.state({0, "三柴计时", 0, 21, 1}, false, true);
+    b.pulse("三柴计时", {b.within(4, b.hit("三柴剑法"))});
     b.alias("三柴剑法", "sanchai");
     b.alias("无我无剑", "wuwu");
     b.alias("三环套月", "sanhuan");
@@ -140,7 +141,6 @@ Book 太虚剑意()
     // 回气秘籍在无我无剑收招后返还 2 点。因此返还的一格留到下一招，不参与本次选档。
     b.recipe("无我无剑", "无我无剑·命中续气一格", {}, {});
     b.post_cast("无我无剑", { b.selected("无我无剑·命中续气一格", b.gain(0, 2)) });
-    for (auto hit : { "八荒归元", "八荒归元·半血", "八荒归元·斩杀" }) b.passive(hit, "切玉", { .damage = 102 });
     b.charge_variant("八荒归元", "和光", 192, 2);
     // 风逝只替换伤害档。和光的双充能独立于风逝，准备阶段再应用调息秘籍。
     b.variant("八荒归元", "风逝", 192, 0, { .range = 12 }, { b.hit("八荒归元·斩杀"), b.life(-1, 4000, b.burst("叠刃")), b.gain(0, 2) });
@@ -161,11 +161,9 @@ Book 太虚剑意()
     b.timing_recipe("人剑合一", "人剑合一·调息减80帧", "人剑合一", -80, 0);
     b.recipe("人剑合一", "人剑合一·持续伤害12秒", {}, {});
     b.state({1915, "寒崖听籁", 96, 0, 1}, false);
-    // 寒崖听籁期间八荒免调息；普通、半血、斩杀三个伤害条目都获得 461/1024 增伤。
     b.legendary("寒崖听籁", 800, Legendary, {b.apply("寒崖听籁")});
     b.no_cooldown_during("八荒归元", "寒崖听籁");
-    for (auto hit : {"八荒归元", "八荒归元·半血", "八荒归元·斩杀"}) b.pre_damage(hit, {b.buff("寒崖听籁"), 0, {.damage = 461}});
-    b.legendary_damage({ "无我无剑·一", "无我无剑·二", "无我无剑·三", "无我无剑·四", "无我无剑·五", "无我无剑·六", "无我无剑·七", "无我无剑·八", "无我无剑·九", "无我无剑·十", "八荒归元", "八荒归元·半血", "八荒归元·斩杀" });
+    b.legendary_damage({ "无我无剑·一", "无我无剑·二", "无我无剑·三", "无我无剑·四", "无我无剑·五", "无我无剑·六", "无我无剑·七", "无我无剑·八", "无我无剑·九", "无我无剑·十" });
     // 增益气场每秒回 4 点玄应，两种气场重叠只回一次；人剑期间改为每秒扣 4 点。
     b.initial("玄应回气");
     b.pulse("玄应回气", {{.op = Op::School, .slot = b.buff("碎星辰"), .extra = b.buff("生太极"),
@@ -184,6 +182,10 @@ Book 太虚剑意()
         if (variant.skill.name == "生太极" || variant.skill.name == "碎星辰") variant.action.alternate_instant = b.buff("人剑合一");
     b.post_cast("人剑合一", {b.at(1, 20, 120, b.when("人剑合一", b.apply("人剑合一"), true))});
     b.cast("人剑合一·解", 1, 0, 0, {.required = b.buff("人剑合一"), .choice = "玄门"}, {b.remove("人剑合一"), b.gain(1, -120)});
+    const auto swing = b.buff("三柴计时");
+    for (auto name : {"无我无剑", "三环套月", "八荒归元", "万剑归宗", "人剑合一"})
+        b.post_cast(name, {{.op = Op::AutoAttack, .slot = swing, .condition = swing, .absent = true,
+                            .effect = [](EffectContext &f, const Step &s) { f.SetAura(s.slot, 1); }}});
 
     // 负阴在开紫气时读取碎星辰。无欲保留开招聚满气，只替换其后的每秒回气。
     b.cast("紫气东来", 1200, 8, 0, {.charges = 2, .gcd_group = 1}, {b.gain(0, 10), b.apply("紫气东来"),
@@ -194,6 +196,18 @@ Book 太虚剑意()
     for (auto name : {"剑入", "剑入·引爆"}) {
         const bool burst = std::string_view(name) == "剑入·引爆";
         b.damage(burst ? 34694 : 34693, name, {7, 2, burst ? 850 : 765, 0, 0, 0, true, {.pve = 686 + 1536}, field});
+    }
+    // 34693、34694 与 4954 共用六项招式增伤。风逝的独立倍率只作用于 4954。
+    const std::initializer_list<std::string_view> bahuang_hits{
+        "八荒归元", "八荒归元·半血", "八荒归元·斩杀", "剑入", "剑入·引爆"
+    };
+    b.recipe("八荒归元", "八荒归元·3%伤害", {.damage = 31}, bahuang_hits);
+    b.recipe("八荒归元", "八荒归元·4%伤害", {.damage = 41}, bahuang_hits);
+    b.recipe("八荒归元", "八荒归元·5%伤害", {.damage = 51}, bahuang_hits);
+    b.legendary_damage(bahuang_hits);
+    for (auto hit : bahuang_hits) {
+        b.passive(hit, "切玉", {.damage = 102});
+        b.pre_damage(hit, {b.buff("寒崖听籁"), 0, {.damage = 461}});
     }
     // 八荒先处理场上旧剑。若再次开紫气已有新剑入，留给下一次八荒落剑。
     b.post_cast("八荒归元", {{.op = Op::School, .slot = b.buff("灵剑"), .choice = "剑入", .extra = b.buff("剑入"),
@@ -206,7 +220,7 @@ Book 太虚剑意()
     b.post_cast("无我无剑", {b.selected("一彻", b.when("人剑合一", b.hit("一彻")))});
     b.post_cast("八荒归元", {b.selected("切玉", b.when("紫气东来", b.life(4000, 7499, b.burst("叠刃")))), b.remove("风逝", 4)});
     for (auto name : {"八荒归元", "八荒归元·半血", "八荒归元·斩杀"}) {
-        for (int n = 1; n <= 4; ++n) b.pre_damage(name, {b.buff("风逝"), n, {.damage = 512*n}, "风逝"});
+        for (int n = 1; n <= 4; ++n) b.pre_damage(name, {b.buff("风逝"), n, {.final_damage = 512*n}, "风逝"});
     }
     b.passive("叠刃(DOT)", "虚极", {.damage = 461});
     b.passive("万剑归宗", "虚极", {.critical = 1000, .power = 102});
@@ -267,6 +281,7 @@ Book 太虚剑意()
         if (chosen("虚极")) p.skills[skill("万剑归宗")].cooldown -= 32;
         if (chosen("归剑")) { p.skills[skill("万剑归宗")].cooldown += 112; p.skills[skill("万剑归宗")].gcd = 0; }
     });
+    b.legendary_proc("八荒归元", 25771, "八荒归元·神兵", 307, { 0, 2, 65, 0, 0, 0, true, { .pve = 686 }, field });
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

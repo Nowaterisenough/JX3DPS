@@ -55,7 +55,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
     damage_percent,
     strain_percent,
     pve_percent,
-    ignore_shield)
+    ignore_shield,
+    light_weapon_gap)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Target, level, shield, life, distance, vulnerable)
 
 inline void to_json(nlohmann::json &j, const Config &c)
@@ -110,6 +111,7 @@ inline void from_json(const nlohmann::json &j, Config &c)
         const auto &overrides = j.at("attributes");
         if (!overrides.is_object()) throw std::invalid_argument("expected level-50 attributes object");
         nlohmann::json attributes = c.attributes;
+        if (overrides.contains("weapon") && !overrides.contains("light_weapon_gap")) attributes["light_weapon_gap"] = 0;
         attributes.update(overrides);
         attributes.get_to(c.attributes);
     }

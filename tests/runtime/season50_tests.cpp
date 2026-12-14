@@ -1,3 +1,4 @@
+#include <tuple>
 #include "src/class/common/runtime_rules.hpp"
 
 #include "src/core/runtime/batch_statistics.hpp"
@@ -67,12 +68,24 @@ struct Fight
         }
         return out;
     }
+
+    rt::Slot skill(std::string_view name) const
+    {
+        const auto it = std::ranges::find(cfg.book->skills, name, &rt::SkillDescriptor::name);
+        CHECK(it != cfg.book->skills.end());
+        return static_cast<rt::Slot>(it - cfg.book->skills.begin());
+    }
+
+    rt::Slot buff(std::string_view name) const
+    {
+        return rt::CatalogMacroOptions(cfg.book->Catalog()).resolve_buff(name);
+    }
 };
 
 void CheckAllBooks()
 {
     for (const auto code : {"tx", "mw", "axzy", "baj", "bxj", "dj", "fsj", "fysj", "gfj", "hjy",
-                            "lhj", "shxj", "txj", "tlgd", "wf", "xcj", "yjj", "yly", "ztg", "zxg"})
+                            "lhj", "shxj", "txj", "tlgd", "wf", "xcj", "yjj", "yly", "ztg", "zxg", "ylj", "wsj", "jyj"})
         CHECK(s50::Find(code) != nullptr);
     for (const auto &b : s50::Books()) {
         Fight f(b.code);
@@ -105,13 +118,13 @@ void CheckItemMacros()
         const auto options = rt::CatalogMacroOptions(catalog);
         const auto pendant = book.ItemForEquipment(s50::WindPendant);
         const auto weapon = book.ItemForEquipment("橙武·1240品");
-        CHECK(catalog.items.size() == 2 && pendant == "风·灭虚" && !weapon.empty() && pendant != weapon);
+        CHECK(catalog.items.size() == (book.code == "wsj" ? 3 : 2) && pendant == "风·灭虚" && !weapon.empty() && pendant != weapon);
         CHECK(book.ItemForEquipment(s50::WaterWeapon).empty());
         for (const auto &tier : s50::LegendaryWeapons) CHECK(book.ItemForEquipment(tier.name) == weapon);
         CHECK(!book.default_macro.contains("使用风腰坠") && !book.default_macro.contains("使用橙武"));
         auto [preset, errors] = rt::MacroCompiler::Compile(book.default_macro, options);
         CHECK(errors.empty());
-        CHECK(std::ranges::count(preset.program.lines, rt::Command::USE, &rt::MacroLine::command) == 2);
+        CHECK(std::ranges::count(preset.program.lines, rt::Command::USE, &rt::MacroLine::command) == static_cast<int>(catalog.items.size()));
         for (const auto &item : catalog.items) {
             CHECK(std::ranges::count(preset.program.lines, item.slot, &rt::MacroLine::action_slot) == 1);
             const auto name = std::string(item.name);
@@ -122,7 +135,7 @@ void CheckItemMacros()
             CHECK(macro.program.lines.front().action_slot == item.slot);
             CHECK(macro.program.conditions.front().slot == item.slot);
             CHECK(catalog.ActionName(item.slot) == name);
-            const auto legacy = item.name == pendant ? "使用风腰坠" : "使用橙武";
+            const auto legacy = book.skills[item.slot].name;
             CHECK(options.resolve_skill(legacy) == item.slot);
             CHECK(!rt::MacroCompiler::Compile("/cast " + name, options).second.empty());
         }
@@ -132,7 +145,7 @@ void CheckItemMacros()
         for (const auto &item : catalog.items) {
             const auto pos = previous.find(item.name, previous.find("/use"));
             CHECK(pos != std::string::npos);
-            previous.replace(pos, item.name.size(), item.name == pendant ? "使用风腰坠" : "使用橙武");
+            previous.replace(pos, item.name.size(), book.skills[item.slot].name);
             previous.replace(previous.rfind("/use", pos), 4, "/cast");
         }
         auto [legacy, invalid] = rt::MacroCompiler::Compile(previous, options);
@@ -328,6 +341,22 @@ void CheckDamageHooksAndDotSnapshot()
 
 void CheckTaiXuTalentWindows()
 {
+    Fight auto_swing("tx", "/scast 无我无剑\n/scast 吞日月\n/scast [last_skill:吞日月] 碎星辰");
+    auto_swing.run(85);
+    CHECK((auto_swing.frames("三柴剑法") == std::vector<tick_t>{21, 42, 63, 84}));
+    CHECK(auto_swing.sim->GetState().self_buff_stacks[auto_swing.buff("碎星辰")] == 1);
+    Fight manual("tx", "/scast 无我无剑\n/scast sanchai");
+    manual.run(85);
+    CHECK(manual.frames("三柴剑法").size() == 1);
+    Fight wind("tx", "/scast 人剑合一\n/scast 无我无剑\n/scast 八荒归元");
+    wind.cfg.precombat = true;
+    wind.prepare();
+    wind.run(50);
+    const auto heavy = wind.hits("八荒归元·斩杀");
+    CHECK(heavy.size() == 1);
+    const auto &stats = wind.sim->GetRules().Versions()[heavy.front().snapshot_version];
+    CHECK(stats.damage == 102 && stats.final_damage == 512);
+
     Fight blade("tx", "/cast 八荒归元");
     for (bool winds : {false, true}) {
         for (bool charges : {false, true}) {
@@ -355,6 +384,35 @@ void CheckTaiXuTalentWindows()
     swords.run(145);
     CHECK((swords.frames("剑入") == std::vector<tick_t>{0, 144}));
     CHECK((swords.frames("剑入·引爆") == std::vector<tick_t>{24}));
+    // 先叠一层风逝再落剑。落剑与引爆共用八荒的招式加成，不能再乘风逝。
+    Fight linked("tx", "/use 寒崖听籁\n/scast 人剑合一\n/scast 紫气东来\n/scast 无我无剑\n/scast 八荒归元\n/scast 八荒归元");
+    linked.cfg.precombat = true;
+    const auto check_linked = [&](int expected) {
+        linked.prepare();
+        linked.run(80);
+        const auto &versions = linked.sim->GetRules().Versions();
+        const auto direct = linked.hits("八荒归元·斩杀");
+        CHECK(direct.size() == 2);
+        CHECK(versions[direct[0].snapshot_version].final_damage == 512);
+        CHECK(versions[direct[0].snapshot_version].damage == expected);
+        for (auto name : {"剑入", "剑入·引爆"}) {
+            const auto hits = linked.hits(name);
+            CHECK(hits.size() == 1);
+            const auto &snapshot = versions[hits[0].snapshot_version];
+            CHECK(snapshot.damage == expected);
+            CHECK(snapshot.final_damage == 0);
+        }
+    };
+    linked.cfg.talents = {"玄门", "剑入", "和光", "风逝"};
+    check_linked(0);
+    linked.cfg.recipes = {"八荒归元·4%伤害"};
+    check_linked(41);
+    linked.cfg.recipes = {"八荒归元·3%伤害", "八荒归元·4%伤害", "八荒归元·5%伤害"};
+    linked.cfg.talents.push_back("切玉");
+    check_linked(31 + 41 + 51 + 102);
+    linked.cfg.equipment = {"橙武·1240品"};
+    check_linked(31 + 41 + 51 + 102 + 51 + 461);
+
     Fight stance("tx", "/scast 碎星辰\n/scast [rage>=20] 人剑合一\n/cast [buff:人剑合一&气点=10] 无我无剑");
     stance.cfg.talents = {"玄门", "一彻", "风逝"};
     stance.prepare();
@@ -588,6 +646,424 @@ void CheckLegendaryWeapons()
     CHECK((interrupted.frames("暴雨梨花针·额外") == std::vector<tick_t>{7,7,14,14,21,21}));
 }
 
+void CheckLegendaryChildren()
+{
+    struct Trigger {
+        std::string_view code, parent, child;
+        int id, odds, frames;
+    };
+    constexpr Trigger triggers[] = {
+        {"tx", "八荒归元", "八荒归元·神兵", 25771, 307, 1},
+        {"mw", "羽", "羽·神兵", 25781, 307, 1},
+        {"bxj", "剑破虚空", "剑破虚空·神兵", 25769, 307, 1},
+        {"dj", "蛇影", "蛇影·神兵", 25773, 307, 21},
+        {"fysj", "驱夜断愁", "驱夜断愁·神兵", 25777, 307, 1},
+        {"shxj", "劲风簇", "劲风簇·神兵", 36579, 256, 1},
+        {"tlgd", "蚀肌弹", "蚀肌弹·神兵", 25774, 205, 29},
+        {"wf", "商陆缀寒", "商陆缀寒·神兵", 29698, 205, 25},
+        {"yjj", "守缺式", "守缺式·神兵", 25766, 307, 1},
+        {"yly", "绊线", "绊线·神兵", 43086, 256, 1},
+        {"jyj", "夺魄箭", "夺魄箭·神兵", 25775, 205, 25},
+        {"ylj", "寂洪荒", "寂洪荒·神兵", 25784, 307, 25},
+        {"wsj", "听雷", "听雷·神兵", 25785, 37, 1},
+    };
+    for (const auto &[code, parent, child, id, odds, frames] : triggers) {
+        Fight fight(code, std::string("/cast ") + std::string(parent));
+        const auto &book = *fight.cfg.book;
+        const auto slot = std::ranges::find(book.skills, child, &rt::SkillDescriptor::name) - book.skills.begin();
+        CHECK(slot < static_cast<std::ptrdiff_t>(book.skills.size()));
+        CHECK(book.skills[slot].id == id && !book.hits[slot].triggers_equipment);
+        const auto action = std::ranges::find(book.skills, parent, &rt::SkillDescriptor::name) - book.skills.begin();
+        const auto is_child = [&](const s50::Step &s) { return s.op == s50::Op::ProcHit && s.slot == slot; };
+        const auto none = s50::Prepare(fight.cfg);
+        CHECK(std::ranges::none_of(none->post_cast[action], is_child));
+        for (const auto &tier : s50::LegendaryWeapons) {
+            fight.cfg.equipment = {std::string(tier.name)};
+            const auto prepared = s50::Prepare(fight.cfg);
+            const auto &steps = prepared->post_cast[action];
+            CHECK(std::ranges::count_if(steps, is_child) == 1);
+            CHECK(std::ranges::find_if(steps, is_child)->amount == odds);
+        }
+        fight.prepare();
+        constexpr int trials = 8192;
+        int count = 0;
+        for (int n = 0; n < trials; ++n) {
+            fight.run(frames, rt::IterationSeed(42, n));
+            auto hits = fight.hits(child);
+            CHECK(hits.size() <= 1);
+            if (!hits.empty()) {
+                CHECK(fight.sim->GetRules().Reduce(hits.front()) > 0);
+                ++count;
+            }
+        }
+        std::cout << code << " " << child << " " << count << "/" << trials << " (" << odds << "/1024)\n";
+        CHECK(std::abs(count - trials * odds / 1024) < 180);
+        fight.cfg.equipment.clear();
+        fight.prepare();
+        fight.run(4800);
+        CHECK(fight.hits(child).empty());
+    }
+}
+
+void CheckFlyingBlades()
+{
+    // 连续命中应刷新时长和叠层，不能推迟已安排的第一跳。
+    Fight dot("ylj", "/cast 寂洪荒", 0, 928);
+    dot.cfg.target.distance = 8;
+    dot.prepare();
+    dot.run(200);
+    CHECK((dot.frames("渊岳(DOT)") == std::vector<tick_t>{64, 107, 150, 193}));
+    for (const auto &h : dot.hits("渊岳(DOT)")) CHECK(h.sub == 2);
+    dot.cfg.target.distance = 4;
+    dot.prepare();
+    dot.run(200);
+    CHECK(dot.hits("渊岳(DOT)").empty());
+
+    Fight normal_dot("ylj", "/scast 寂洪荒");
+    normal_dot.cfg.target.distance = 8;
+    normal_dot.prepare();
+    normal_dot.run(265);
+    CHECK((normal_dot.frames("渊岳(DOT)") == std::vector<tick_t>{72, 120, 168, 216, 264}));
+    const auto &effect = normal_dot.cfg.book->hits[normal_dot.skill("渊岳(DOT)")];
+    CHECK(effect.fixed == 1 && effect.channel == 714);
+    CHECK(effect.ticks == 5 && effect.interval == 48);
+    CHECK(normal_dot.cfg.book->skills[normal_dot.skill("渊岳(DOT)")].id == 22330);
+
+    Fight base("ylj", "/scast 飞刃回转");
+    base.run(73);
+    CHECK((base.frames("飞刃回转") == std::vector<tick_t>{8, 16, 24, 32, 40, 48, 56, 64}));
+
+    Fight push("ylj", "/scast 飞刃回转\n/scast 隐风雷\n/scast [tbuff:飞刃命中] 血覆黄泉");
+    push.run(87);
+    const auto &s = push.sim->GetState();
+    CHECK(s.target_buff_expires_at[push.buff("飞刃回转")] == 88);
+    CHECK(s.self_buff_stacks[push.buff("血覆黄泉")] == 1);
+    CHECK(s.skill_ready_at[push.skill("血覆黄泉")] == 0);
+    push.run(89);
+    const auto fast = push.frames("飞刃回转");
+    CHECK(fast.size() == 22 && fast.front() == 4 && fast.back() == 88);
+    CHECK(!s.target_buff_stacks[push.buff("飞刃回转")]);
+    CHECK(s.skill_ready_at[push.skill("隐风雷")] == 320);
+
+    Fight late("ylj", "/scast 飞刃回转\n/scast 星垂平野\n/scast 隐风雷", 0, 492);
+    late.run(23);
+    CHECK((late.frames("隐风雷") == std::vector<tick_t>{22}));
+    const auto &slow = late.sim->GetState();
+    CHECK(slow.target_buff_expires_at[late.buff("飞刃回转")] == 88);
+    CHECK(slow.target_buff_tick_at[late.buff("飞刃一")] == 24);
+
+    Fight overlap("ylj", "/scast 飞刃回转\n/scast 飞刃回转\n/scast 隐风雷");
+    overlap.run(25);
+    const auto &active = overlap.sim->GetState();
+    CHECK(active.target_buff_expires_at[overlap.buff("飞刃一")] == 88);
+    CHECK(active.target_buff_expires_at[overlap.buff("飞刃二")] == 112);
+    CHECK(active.target_buff_expires_at[overlap.buff("飞刃回转")] == 112);
+    CHECK(active.skill_energy[overlap.skill("飞刃回转")] == 0);
+    overlap.run(113);
+    CHECK(overlap.frames("飞刃回转").size() == 41);
+    overlap.run(721);
+    CHECK(active.skill_energy[overlap.skill("飞刃回转")] == 1);
+
+    Fight mark("ylj", "/scast 青山共我\n/scast 隐风雷\n/scast 飞刃回转\n/scast 飞刃回转");
+    mark.run(25);
+    const auto &marked = mark.sim->GetState();
+    CHECK(marked.skill_ready_at[mark.skill("隐风雷")] == 320);
+    CHECK(marked.skill_energy[mark.skill("飞刃回转")] == 2);
+    mark.run(161);
+    CHECK(mark.frames("山河渊隙").size() == 20);
+    CHECK(marked.skill_energy[mark.skill("飞刃回转")] == 1);
+    mark.cfg.target_events = {{5, {}, 900}, {40, {}, 400}};
+    mark.prepare();
+    mark.run(25);
+    CHECK(mark.hits("山河渊隙").empty());
+    CHECK(mark.sim->GetState().skill_energy[mark.skill("飞刃回转")] == 1);
+}
+
+void CheckWenShuiEffects()
+{
+    Fight song("wsj", "/scast 云栖松\n/scast 听雷");
+    song.run(25);
+    CHECK((song.frames("听雷·轻剑") == std::vector<tick_t>{24}));
+    song.cfg.recipes = {"云栖松·人偶图绝章", "云栖松·调息减10秒（一）", "云栖松·调息减10秒（二）"};
+    song.prepare();
+    song.run(1);
+    CHECK((song.frames("听雷·轻剑") == std::vector<tick_t>{0}));
+    CHECK(song.sim->GetState().skill_ready_at[song.skill("云栖松")] == 480);
+    Fight during("wsj", "/scast 听雷\n/scast 云栖松\n/scast 九溪弥烟");
+    during.cfg.recipes = {"云栖松·人偶图绝章"};
+    during.prepare();
+    during.run(1);
+    CHECK(during.sim->GetState().self_buff_stacks[during.buff("云栖松")] == 1);
+    CHECK(during.sim->GetState().gcd_ready_at[0] == 24);
+    during.run(25);
+    CHECK((during.frames("九溪弥烟") == std::vector<tick_t>{24}));
+
+    Fight stances("wsj", "/scast 听雷\n/scast 啸日\n/scast 听雷");
+    stances.run(100);
+    CHECK(stances.hits("听雷·轻剑").size() == 1 && stances.hits("听雷·重剑").size() == 1);
+    CHECK(stances.hits("三柴剑法").size() == 1 && !stances.hits("四季剑法").empty());
+    Fight cap("wsj", "/scast 莺鸣柳\n/scast 莺鸣柳\n/scast 莺鸣柳");
+    cap.cfg.initial_qidian = 100;
+    cap.prepare();
+    cap.run(1);
+    CHECK(cap.sim->GetState().qidian == 400);
+    cap.run(129);
+    CHECK(cap.sim->GetState().qidian == 100);
+
+    Fight proc("wsj", "/scast 啸日\n/scast 莺鸣柳\n/scast 云飞玉皇", 100000);
+    proc.run(1);
+    CHECK(proc.hits("云飞玉皇").size() == 1 && proc.hits("云飞玉皇·二段").size() == 1);
+    CHECK(proc.hits("断潮").size() == 1);
+    CHECK(proc.sim->GetState().qidian == 127);
+    CHECK(proc.sim->GetState().skill_ready_at[proc.skill("断潮")] == 0);
+    const auto hit = proc.hits("云飞玉皇").front();
+    CHECK(proc.sim->GetRules().Versions()[hit.snapshot_version].damage == 154 + 51);
+    Fight manual("wsj", "/scast 啸日\n/scast 莺鸣柳\n/scast 云飞玉皇\n/scast 断潮", 100000);
+    manual.run(1);
+    CHECK(manual.hits("断潮").size() == 1 && manual.sim->GetState().qidian == 107);
+    Fight light("wsj", "/scast 听雷");
+    light.cfg.talents = {"撼岳"};
+    light.prepare();
+    int triggered = 0;
+    for (int i = 0; i < 4096; ++i) {
+        light.run(1, rt::IterationSeed(42, i));
+        triggered += !light.hits("断潮").empty();
+    }
+    CHECK(std::abs(triggered - 4096 * .30) < 110); // 撼岳的技能会心不加入断潮概率。
+    Fight peak("wsj", "/scast 啸日\n/scast 峰插云景\n/scast 云飞玉皇");
+    peak.cfg.initial_qidian = 100;
+    peak.prepare();
+    peak.run(1);
+    CHECK(peak.hits("云飞玉皇").size() == 1);
+    CHECK(!peak.sim->GetState().self_buff_stacks[peak.buff("云景")]);
+
+    Fight field("wsj", "/scast 啸日\n/scast 莺鸣柳\n/scast 莺鸣柳\n/scast 鹤归孤山\n/cast 夕照雷峰");
+    field.run(180);
+    CHECK(field.hits("鹤归孤山·山倾").size() == 1);
+    CHECK(field.hits("九皋鹤野·落剑").size() == 5);
+    Fight spin("wsj", "/scast 啸日\n/scast 莺鸣柳\n/scast 风来吴山");
+    spin.run(137);
+    const auto ticks = spin.frames("风来吴山");
+    CHECK(ticks.size() == 16 && ticks.front() == 16 && ticks.back() == 136);
+    CHECK(spin.sim->GetState().skill_ready_at[spin.skill("风来吴山")] == 640);
+    spin.cfg.talents.clear();
+    spin.prepare();
+    spin.run(137);
+    CHECK(spin.frames("风来吴山·旋转").size() == 8 && spin.frames("风来吴山").empty());
+}
+
+void CheckWindCharges()
+{
+    Fight wind("wsj", "/scast 啸日\n/scast 莺鸣柳\n/scast 风来吴山");
+    const auto charge = wind.buff("碧归");
+    wind.run(137);
+    CHECK(wind.sim->GetState().self_buff_stacks[charge] == 0);
+    std::ranges::replace(wind.cfg.talents, std::string("山倾"), std::string("碧归"));
+    wind.prepare();
+    wind.run(17);
+    CHECK(wind.sim->GetState().self_buff_stacks[charge] == 0);
+    wind.run(25);
+    CHECK(wind.sim->GetState().self_buff_stacks[charge] == 1);
+    wind.run(137);
+    CHECK(wind.sim->GetState().self_buff_stacks[charge] == 4);
+    wind.run(290);
+    CHECK(wind.sim->GetState().self_buff_stacks[charge] == 0);
+
+    Fight cloud("wsj", "/scast 啸日\n/scast 莺鸣柳\n/scast 风来吴山\n/scast [buff:碧归>=2] 云飞玉皇");
+    cloud.cfg.talents = wind.cfg.talents;
+    cloud.prepare();
+    cloud.run(41);
+    CHECK(cloud.sim->GetState().self_buff_stacks[charge] == 1);
+    for (const auto name : {"云飞玉皇", "云飞玉皇·二段"}) {
+        const auto hits = cloud.hits(name);
+        CHECK(hits.size() == 1);
+        CHECK(cloud.sim->GetRules().Versions()[hits.front().snapshot_version].damage == 154 + 51 + 307);
+    }
+    std::erase(wind.cfg.talents, "层云");
+    wind.prepare();
+    wind.run(137);
+    CHECK(wind.hits("风来吴山·旋转").size() == 8);
+    CHECK(wind.sim->GetState().self_buff_stacks[charge] == 4);
+}
+
+void CheckHealthConditions()
+{
+    Fight rider("axzy", "/scast 灭");
+    for (double player : {.4999, .5, 1.}) {
+        for (double target : {.1, 1.}) {
+            rider.cfg.player_life = player;
+            rider.cfg.target.life = target;
+            rider.prepare();
+            rider.run(1);
+            const bool low = player < .5;
+            CHECK(rider.hits("灭").size() == !low);
+            CHECK(rider.hits("灭·斩杀").size() == low);
+            CHECK(rider.hits("灭·破楼兰·一").size() == low);
+            CHECK(rider.hits("灭·破楼兰·二").size() == !low);
+        }
+    }
+
+    Fight monk("yjj", "/scast 拿云式");
+    auto book = *monk.cfg.book;
+    book.initial_auras.push_back(monk.buff("拿云"));
+    monk.cfg.book = &book;
+    for (bool talent : {true, false}) {
+        if (!talent) std::erase(monk.cfg.talents, "净果");
+        for (double life : {.2999, .30, .31}) {
+            monk.cfg.target.life = life;
+            monk.prepare();
+            monk.run(1);
+            const auto hits = monk.hits("拿云式·三");
+            CHECK(hits.size() == 1);
+            const auto &stats = monk.sim->GetRules().Versions()[hits.front().snapshot_version];
+            CHECK(stats.final_damage == (talent && life < .30 ? 154 : 0));
+        }
+    }
+}
+
+void CheckStarStances()
+{
+    Fight stars("txj", "/scast 天斗旋");
+    auto book = *stars.cfg.book;
+    stars.cfg.book = &book;
+    for (bool mountain : {false, true}) {
+        book.initial_auras = {stars.buff("镇星·斗")};
+        if (mountain) book.initial_auras.push_back(stars.buff("山艮"));
+        stars.prepare();
+        stars.run(48);
+        for (auto name : {"天斗旋", "天斗旋·镇星环"}) {
+            const auto hits = stars.hits(name);
+            CHECK(hits.size() == 1);
+            const auto &hit = hits.front();
+            CHECK(hit.level == (mountain ? 2 : 1));
+            CHECK(book.hits[hit.skill].Channel(hit.level) == (mountain ? 1083 : 942));
+            CHECK(hit.base >= (mountain ? 245 : 242) && hit.base <= (mountain ? 289 : 284));
+        }
+    }
+    Fight preset("txj");
+    preset.cfg = engine::Scenario("txj");
+    preset.cfg.equipment = {"橙武·1240品"};
+    preset.prepare();
+    preset.run(4800);
+    CHECK(!preset.hits("神兵·循环天转").empty());
+    CHECK(preset.hits("神兵·合灯").empty());
+    preset.cfg.equipment.clear();
+    preset.prepare();
+    preset.run(4800);
+    CHECK(preset.hits("神兵·循环天转").empty());
+    CHECK(!preset.hits("兵主逆").empty());
+}
+
+void CheckExpectedCriticalDamage()
+{
+    Fight f("jyj", "/scast 心无旁骛\n/scast 追命箭", 100000);
+    f.run(64);
+    const auto main = f.hits("追命箭"), extra = f.hits("影灭余声");
+    CHECK(main.size() == 1 && main.front().outcome == RollResult::DOUBLE);
+    CHECK(extra.size() == 1 && extra.front().outcome == RollResult::HIT);
+    const auto &rules = f.sim->GetRules();
+    CHECK(rules.Reduce(extra.front()) > 0);
+    auto cfg = f.cfg;
+    cfg.attributes = {};
+    cfg.attributes.attack_base = 0;
+    cfg.target.level = 50;
+    cfg.target.shield = 0;
+    auto hit = extra.front();
+    hit.base = 1024;
+    s50::Stats snapshot{}, live{};
+    // 50% 会心，200% 会效。目标快照上的会心不参与这次结算。
+    cfg.attributes.crit_basis_points = 3000;
+    snapshot.critical = 2000;
+    snapshot.power = 256;
+    live.critical = 9000;
+    CHECK(s50::Damage(cfg, hit, snapshot, live) == 1536);
+    snapshot.critical = 9000;
+    CHECK(s50::Damage(cfg, hit, snapshot, live) == 2048);
+    snapshot.critical = -3000;
+    CHECK(s50::Damage(cfg, hit, snapshot, live) == 1024);
+}
+
+void CheckJingYuEffects()
+{
+    Fight rain("jyj", "/scast 暴雨梨花针\n/scast 穿心弩\n/scast 穿心弩");
+    rain.run(240);
+    CHECK((rain.frames("贯革梨花") == std::vector<tick_t>{35}));
+    rain.cfg.talents.clear();
+    rain.prepare();
+    rain.run(240);
+    CHECK(rain.hits("贯革梨花").empty());
+    Fight dot("jyj", "/scast 穿心弩");
+    dot.cfg.recipes = {"穿心弩·持续时间增加3秒"};
+    dot.prepare();
+    dot.run(337);
+    CHECK(dot.hits("穿心(DOT)").size() == 7);
+    Fight interrupt("jyj", "/scast 暴雨梨花针\n/sfcast 穿心弩");
+    interrupt.run(100);
+    CHECK(interrupt.hits("暴雨梨花针").size() < 5 && !interrupt.hits("穿心(DOT)").empty());
+    CHECK(interrupt.hits("贯革梨花").empty());
+    Fight sniper("jyj", "/scast 百里追魂");
+    sniper.run(21);
+    CHECK(sniper.hits("百里追魂").size() == 1);
+    CHECK(sniper.cfg.book->skills[sniper.skill("百里追魂")].id == 46018);
+    sniper.cfg.talents = {"百里追魂"};
+    sniper.prepare();
+    sniper.run(21);
+    CHECK(sniper.hits("百里追魂·四段").size() == 1 && sniper.hits("百里追魂").empty());
+    Fight far("jyj", "/cast 夺魄箭");
+    far.cfg.target.distance = 8.01;
+    far.cfg.target_events = {{10, {}, 800}};
+    far.prepare();
+    far.run(171);
+    CHECK(far.sim->GetState().self_buff_stacks[far.buff("秋风散影")] == 0);
+    const auto &versions = far.sim->GetRules().Versions();
+    CHECK(versions[far.hits("夺魄箭").front().snapshot_version].critical == 1000);
+}
+
+void CheckAddedSchools()
+{
+    CheckFlyingBlades();
+    CheckWenShuiEffects();
+    CheckJingYuEffects();
+    Fight sword("wsj");
+    sword.run(4800);
+    CHECK(!sword.hits("断潮").empty() && !sword.hits("四季剑法").empty());
+    CHECK(!sword.hits("云飞玉皇").empty());
+    CHECK(sword.hits("云飞玉皇").size() == sword.hits("云飞玉皇·二段").size());
+    sword.cfg.target.distance = 5.;
+    sword.prepare();
+    sword.run(4800);
+    CHECK(!sword.hits("云飞玉皇").empty() && sword.hits("云飞玉皇·二段").empty());
+    sword.cfg.equipment = {"橙武·1240品"};
+    sword.prepare();
+    sword.run(4800);
+    CHECK(!sword.hits("玉山揽云").empty() && !sword.hits("听雷·橙武").empty());
+
+    Fight arrows("jyj", "/cast 夺魄箭");
+    arrows.run(73);
+    CHECK(arrows.hits("夺魄箭").size() == 3);
+    CHECK(arrows.sim->GetState().self_buff_stacks[rt::CatalogMacroOptions(arrows.cfg.book->Catalog()).resolve_buff("追命无声")] == 1);
+    Fight burst("jyj");
+    burst.run(4800);
+    for (auto hit : {"夺魄箭", "暴雨梨花针", "追命箭", "穿心(DOT)", "百里追魂", "影灭余声"})
+        CHECK(!burst.hits(hit).empty());
+    Fight close("ylj", "/cast 寂洪荒");
+    close.run(40);
+    const auto near = close.sim->TotalDamage();
+    CHECK(close.hits("寂洪荒·副手").size() == 1);
+    close.cfg.target.distance = 9;
+    close.prepare();
+    close.run(40);
+    CHECK(close.sim->TotalDamage() > near);
+    Fight chain("ylj", "/cast 血覆黄泉\n/cast 寂洪荒");
+    chain.run(40);
+    CHECK(!chain.hits("寂洪荒").empty() && chain.hits("寂洪荒·副手").empty());
+    Fight whip("ylj");
+    whip.cfg.equipment = {"橙武·1240品"};
+    whip.prepare();
+    whip.run(4800);
+    CHECK(!whip.hits("乍起狂澜(DOT)").empty() && !whip.hits("寂洪荒·风骨").empty());
+}
+
 void CheckInstanceEquipment()
 {
     Fight fight("tx", "/cast 三柴剑法");
@@ -609,6 +1085,65 @@ void CheckInstanceEquipment()
     bool rejected = false;
     try { fight.prepare(); } catch (const std::invalid_argument &) { rejected = true; }
     CHECK(rejected);
+}
+
+void CheckEquipmentRanks()
+{
+    const auto effect = [](std::string_view event) {
+        auto name = s50::ItemEffect({}, event);
+        CHECK(!name.empty());
+        return std::string(name);
+    };
+    Fight f("tx", "/cast 三柴剑法");
+    f.cfg.attributes.overcome = f.cfg.attributes.crit = 4800;
+    for (auto [event, cap] : std::initializer_list<std::pair<std::string_view, int>>{
+             {"gain_38946_9", 256}, {"gain_38946_10", 256}, {"gain_38946_11", 64},
+             {"gain_38946_12", 268}, {"gain_38946_13", 268}, {"gain_38946_14", 68}}) {
+        f.cfg.equipment = {effect(event)};
+        CHECK(s50::Prepare(f.cfg)->config.attributes.attack_base == f.cfg.attributes.attack_base + cap);
+    }
+    f.cfg.equipment = {effect("gain_38945_9"), effect("gain_40790_4")};
+    auto attributes = s50::Prepare(f.cfg)->config.attributes;
+    CHECK(attributes.strain == 448 && attributes.crit == 4988 && attributes.overcome == 4988);
+    f.cfg.equipment = {effect("gain_38945_10"), effect("gain_40790_6")};
+    attributes = s50::Prepare(f.cfg)->config.attributes;
+    CHECK(attributes.strain == 470 && attributes.crit == 5019 && attributes.overcome == 5019);
+    f.cfg.attributes.overcome = 111;
+    f.cfg.equipment = {effect("gain_38946_12")};
+    CHECK(s50::Prepare(f.cfg)->config.attributes.attack_base == f.cfg.attributes.attack_base + 22);
+
+    for (auto [event, skill, base] : std::initializer_list<std::tuple<std::string_view, std::string_view, int>>{
+             {"gain_40788_4", "巽·4档", 39429}, {"gain_40788_5", "巽·晚山青", 46000},
+             {"gain_40788_6", "巽·晚山青", 46000}, {"gain_40788_7", "巽·7档", 62429},
+             {"gain_38950_9", "无观·荒·9档", 10268}, {"gain_38950_10", "无观·荒·10档", 11979}}) {
+        f.cfg.equipment = {effect(event)};
+        f.prepare();
+        f.run(349);
+        CHECK((f.frames(skill) == std::vector<tick_t>{0, 168, 336}));
+        CHECK(f.sim->GetRules().Reduce(f.hits(skill).front()) == base * 8 / 10);
+    }
+    f.cfg.player_life = .75;
+    f.cfg.equipment = {effect("gain_40788_7")};
+    f.prepare();
+    f.run(240);
+    CHECK(f.hits("巽·7档").empty());
+
+    f.cfg.player_life = 1.;
+    f.cfg.attributes.crit = 0;
+    f.cfg.target_events = {{40, 9000, {}}};
+    f.cfg.equipment = {effect("gain_40802_6"), effect("gain_40803_4"), effect("gain_46727_1")};
+    f.prepare();
+    f.run(96);
+    const auto normal = f.hits("三柴剑法");
+    const auto &versions = f.sim->GetRules().Versions();
+    CHECK(versions[normal[1].snapshot_version].attack_flat == 181);
+    CHECK(versions[normal[2].snapshot_version].overcome_flat == 0);
+    const auto &buffed = versions[normal[3].snapshot_version];
+    CHECK(buffed.overcome_flat == 425);
+    CHECK(buffed.critical == static_cast<int>(268 * 10000. / (9.609 * 990)));
+    f.cfg.equipment = {effect("gain_40802_5"), effect("gain_40803_6")};
+    const auto prepared = s50::Prepare(f.cfg);
+    CHECK(prepared->ring_crit_amount == 425 && prepared->ring_overcome_amount == 313);
 }
 
 void CheckAdaptiveEquipmentGains()
@@ -984,6 +1519,23 @@ void CheckOnlineHitValues()
 
 void CheckPresetMechanics()
 {
+    Fight archer("shxj", {}, 0, 928);
+    archer.cfg.precombat = true;
+    archer.prepare();
+    archer.run(4800);
+    CHECK(!archer.hits("贯穿(DOT)").empty());
+    const auto red = archer.buff("金乌箭");
+    int ready = 0, stacks = 0;
+    for (const auto &m : archer.sim->Log().Mutations()) {
+        if (m.kind != rt::MutationKind::BUFF || m.slot != red || m.target) continue;
+        if (m.c > stacks) {
+            CHECK(m.c == 8);
+            ++ready;
+        }
+        stacks = m.c;
+    }
+    CHECK(ready > 0);
+
     Fight bow("shxj", "/cast 聚势摧霆");
     bow.run(41);
     CHECK(bow.hits("聚势摧霆").size() == 8);
@@ -2045,7 +2597,14 @@ int main(int argc, char **argv)
     CheckEquipmentEvents();
     CheckRaidGear();
     CheckLegendaryWeapons();
+    CheckLegendaryChildren();
+    CheckHealthConditions();
+    CheckStarStances();
+    CheckWindCharges();
+    CheckExpectedCriticalDamage();
+    CheckAddedSchools();
     CheckInstanceEquipment();
+    CheckEquipmentRanks();
     CheckAdaptiveEquipmentGains();
     CheckFullRaid();
     CheckSpeedDotAndTrialGear();
@@ -2058,4 +2617,5 @@ int main(int argc, char **argv)
     CheckPresetMechanics();
     CheckFenShanRage();
     CheckRotationTriggers();
+    return 0;
 }

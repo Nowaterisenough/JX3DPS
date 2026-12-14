@@ -262,6 +262,7 @@ Book 无方()
         .effect = [](EffectContext &f, const Step &s) {
             if (f.Stacks(s.slot) < 4 || f.Roll() % 2 == 0) f.SetAura(s.slot, 1);
         }}});
+    b.legendary_proc("商陆缀寒", 29698, "商陆缀寒·神兵", 205, { 20, 2, 65, 0, 0, 0, false, { .pve = 379 } });
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

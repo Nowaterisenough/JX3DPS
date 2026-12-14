@@ -284,6 +284,7 @@ Book 毒经()
     b.damage(37959, "不鸣", { 15, 1, 900, 0, 0, 0, false, { .pve = 266 }, {} });
     b.damage(38456, "虫魄", { 20, 2, 240, 0, 0, 0, false, { .pve = 266 }, {} });
     b.damage(42295, "令怖", { 2, 1, 64, 0, 0, 0, false, { .pve = 266 }, {} });
+    b.expected_critical({"令怖"});
     b.damage(25019, "荒息", { 4, 1, 150, 0, 0, 0, false, { .pve = 225 }, {} });
     b.damage(38456, "残香", { 22, 2, 180, 0, 0, 0, false, { .pve = 266 }, {} });
     b.damage(37352, "释灵(DOT)", { 1, 0, 762, 0, 8, 16, false, { .pve = 266 }, {} });
@@ -424,6 +425,7 @@ Book 毒经()
     for (auto [name, scale] : {std::pair{"蝎心·3%伤害", 1.03}, {"蝎心·4%伤害", 1.04}})
         b.recipe("蝎心", name, {}, {"蝎心(DOT)"}, scale);
     b.legendary_damage({ "蝎心", "百足", "百足(DOT)" });
+    b.legendary_proc("蛇影", 25773, "蛇影·神兵", 307, { 0, 2, 60, 0, 0, 0, false, { .pve = 266 } });
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

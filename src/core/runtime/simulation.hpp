@@ -159,6 +159,13 @@ public:
 
     std::string_view CurrentMacroName() const { return program_.SectionName(macro_.ActiveSection()); }
 
+    bool HasAction(Slot slot) const
+    {
+        return std::ranges::any_of(program_.lines, [slot](const MacroLine &line) {
+            return line.command != Command::SWITCH && line.action_slot == slot;
+        });
+    }
+
     void Run()
         requires (!Debug)
     {

@@ -16,6 +16,7 @@ struct Attributes
     value_t crit = 0, crit_power = 0, overcome = 0, strain = 0, surplus = 0, haste = 0;
     int     attack_percent = 0, overcome_percent = 0, haste_percent = 0, crit_basis_points = 0, crit_power_percent = 0,
             damage_percent = 0, strain_percent = 0, pve_percent = 0, ignore_shield = 0;
+    int light_weapon_gap = 0; // 藏剑: heavy minus light mean weapon damage for the equipped pair.
 };
 
 struct Target
@@ -85,9 +86,12 @@ enum class Op
     RollResetCd,
     ShortenCd,
     ExtendAura,
+    ProlongOnCrit,
     ProlongAura,
     SpawnField,
     ExtendLatestField,
+    AccelerateFields,
+    AutoAttack,
     RetimePulse,
     BuildCharge,
     ChanceAura,
@@ -127,7 +131,7 @@ struct Step
     bool             empowered_channel = false;
     tick_t           minimum_aura_time = 0;
     unsigned         clear_repeated = 0; // Identities forgotten on a duplicate, zero keeps the set.
-    int              rank_offset = 0; // Added to the stack count at launch for a delayed hit.
+    int              rank_offset = 0; // Added to the stack count when selecting a rank.
     Slot             blocked_by = INVALID_SLOT;
     void (*effect)(EffectContext &, const Step &) = nullptr;
     Slot range_origin = INVALID_SLOT; // Active placement from which to measure this step's range.
@@ -146,6 +150,8 @@ struct Resource
     tick_t           first_regen = 0;
     bool             mana        = false;
     std::string_view macro_alias{};
+    Slot             capacity_aura = INVALID_SLOT;
+    int              capacity_per_stack = 0;
 };
 
 struct Stats
@@ -174,6 +180,7 @@ struct Modifier
     double           channel_scale = 1.;
     bool             replaced_by_raid = false;
     int              max_distance = 0;
+    int              target_life_below = 0; // Exclusive threshold in basis points, zero disables the condition.
 };
 
 struct Hit
@@ -193,6 +200,8 @@ struct Hit
     std::vector<std::pair<int, int>> rank_base_spread;
 
     std::vector<Step> pre_damage;
+    bool light_weapon = false;
+    bool expected_critical = false; // 无质伤害按快照会心期望结算，不产生会心事件。
 
     int Channel(int rank) const { return rank_channels.empty() ? channel : rank_channels.at(rank - 1); }
 };
@@ -213,6 +222,7 @@ struct Aura
     bool              separate_stack_hits = false;
     std::vector<Step> expire;
     int scheduled_pulses = 0; // On application: pulse now and queue this many subsequent pulses.
+    bool accelerating_field = false; // Each stack adds one pulse per base interval.
 };
 
 struct Action
@@ -269,6 +279,7 @@ struct Action
     bool              cast_while_channeling = false;
     bool              release_charged = false;
     Slot              bypass_cooldown_aura = INVALID_SLOT, weapon_free_cost = INVALID_SLOT;
+    bool              instant_during_bypass = false;
     Slot              range_aura = INVALID_SLOT;
     int               aura_range = 0;
     Slot              range_origin = INVALID_SLOT;
@@ -291,6 +302,7 @@ public:
     virtual bool TryStartGcd(Slot group, tick_t frames) = 0;
     virtual void StartCooldown(Slot) = 0;
     virtual uint64_t Roll() = 0;
+    virtual int PanelCritBasisPoints() const = 0;
     virtual void RecordDistinct(const Step &, int id) = 0;
 };
 
@@ -324,16 +336,53 @@ inline constexpr LegendaryTier LegendaryWeapons[]{
 };
 inline constexpr std::string_view Legendary = "50级橙武"; // Internal choice shared by all five item tiers.
 
-struct GearOption { std::string_view name, slot; };
-inline constexpr GearOption InstanceEquipment[]{
-    {"残阳深", "腰带"}, {"见天心", "腰带"}, {"晚山青", "护腕"},
-    {"陌微尘", "戒指"}, {"疏雨落", "戒指"}, {"落潮平", "戒指"},
-    {"无观冠·适应之力", "帽子"}, {"无观囊·加速攻击", "暗器"},
-    {"无观项链·破防转攻击", "项链"}, {"无观项链·会心转无双", "项链"},
-    {"动寒星", "护腕"}, {"满庭月", "护腕"}, {"影凋零", "腰带"}, {"月照庭", "腰带"},
-    {"无观囊·伤害13档", "暗器"}, {"无观囊·伤害14档", "暗器"},
-    {"无观鞋·会心", "鞋子"}, {"无观鞋·破防", "鞋子"}
+// The event and its rank identify an effect. Several items share a proc,
+// while identically named items may carry different ranks. Existing scenario
+// names remain valid so historical runs and the C API keep their meaning.
+struct GearOption
+{
+    std::string_view name, slot, event;
+    std::string_view alternate{};
 };
+
+inline constexpr GearOption InstanceEquipment[]{
+    {"残阳深", "腰带", "gain_40790_5", "gain_40790_6"},
+    {"见天心", "腰带", "gain_40791_4"},
+    {"晚山青", "护腕", "gain_40788_5", "gain_40788_6"},
+    {"陌微尘", "戒指", "gain_41065_4"},
+    {"疏雨落", "戒指", "gain_40802_4", "gain_40802_5"},
+    {"落潮平", "戒指", "gain_40803_5"},
+    {"无观冠·适应之力", "帽子", "gain_38934_10"},
+    {"无观囊·加速攻击", "暗器", "gain_46727_2"},
+    {"无观项链·破防转攻击", "项链", "gain_38946_14"},
+    {"无观项链·会心转无双", "项链", "gain_38945_10"},
+    {"动寒星", "护腕", "gain_42767_3"}, {"满庭月", "护腕", "gain_42767_3"},
+    {"影凋零", "腰带", "gain_42767_3"}, {"月照庭", "腰带", "gain_42767_3"},
+    {"无观囊·伤害13档", "暗器", "gain_38950_13"}, {"无观囊·伤害14档", "暗器", "gain_38950_14"},
+    {"无观鞋·会心", "鞋子", "gain_38939_10"}, {"无观鞋·破防", "鞋子", "gain_38944_10"},
+    {"腰带·双属性188", "腰带", "gain_40790_4"},
+    {"护腕·巽4档", "护腕", "gain_40788_4"}, {"护腕·巽7档", "护腕", "gain_40788_7"},
+    {"戒指·破防425", "戒指", "gain_40802_6"}, {"戒指·会心268", "戒指", "gain_40803_4"},
+    {"戒指·会心425", "戒指", "gain_40803_6"},
+    {"无观囊·伤害9档", "暗器", "gain_38950_9"}, {"无观囊·伤害10档", "暗器", "gain_38950_10"},
+    {"无观囊·加速攻击181", "暗器", "gain_46727_1"},
+    {"无观项链·破防转攻击64", "项链", "gain_38946_11"},
+    {"无观项链·破防转攻击256", "项链", "gain_38946_9", "gain_38946_10"},
+    {"无观项链·破防转攻击268", "项链", "gain_38946_12", "gain_38946_13"},
+    {"无观项链·会心转无双448", "项链", "gain_38945_9"}
+};
+
+inline constexpr std::string_view ItemEffect(std::string_view name, std::string_view event)
+{
+    if (event.empty()) return {};
+    if (event == "gain_4877_87") return WaterWeapon;
+    for (const auto &option : InstanceEquipment) {
+        if (option.event != event && option.alternate != event) continue;
+        // The speed DoT is shared by four items across two slots.
+        if (event != "gain_42767_3" || option.name == name) return option.name;
+    }
+    return {};
+}
 
 struct Prepared;
 
@@ -384,6 +433,7 @@ struct Book
     std::array<Slot, 4>           enchant_hits{};
     Slot                          belt_low = INVALID_SLOT, belt_high = INVALID_SLOT, water = INVALID_SLOT;
     Slot                          legendary_strain = INVALID_SLOT;
+    Slot                          manual_attack = INVALID_SLOT; // Explicit macro casts replace this attack's automatic trigger.
     std::vector<Resource>         resources;
     std::vector<SkillDescriptor>  skills; // Casts and damage identities share a name registry.
     std::vector<BuffDescriptor>   buffs;
@@ -477,6 +527,7 @@ struct Prepared
     bool                               has_gear_or_raid_effects = false;
     int                                legendary_strain_per_stack = 0;
     Slot bracer_hit = INVALID_SLOT, ring_crit = INVALID_SLOT, ring_overcome = INVALID_SLOT;
+    int ring_crit_amount = 0, ring_overcome_amount = 0, attack_trinket_amount = 0;
     Slot adaptive_crit = INVALID_SLOT, adaptive_overcome = INVALID_SLOT, attack_trinket = INVALID_SLOT;
     tick_t attack_trinket_duration = 0;
     Slot speed_dot = INVALID_SLOT, trinket_hit = INVALID_SLOT;

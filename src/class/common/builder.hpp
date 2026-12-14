@@ -249,7 +249,7 @@ public:
         const auto slot = skill(name), aura = buff(window);
         const auto set = [&](Action &action) {
             action.bypass_cooldown_aura = aura;
-            if (instant) action.alternate_instant = aura;
+            action.instant_during_bypass = instant;
             if (capture) action.capture = aura;
         };
         set(b_.actions[slot]);
@@ -302,10 +302,22 @@ public:
     {
         b_.hits[skill(name)].rank_base_spread = values;
     }
+    void expected_critical(std::initializer_list<std::string_view> names)
+    {
+        for (auto name : names) b_.hits.at(skill(name)).expected_critical = true;
+    }
     void secondary_damage(std::uint64_t id, std::string_view name, Hit hit)
     {
         hit.triggers_equipment = false;
         damage(id, name, std::move(hit));
+    }
+
+    // One roll per completed cast, including talent variants. Do not roll again
+    // for a multi-hit action, a DoT tick or a hit from the weapon's active skill.
+    void legendary_proc(std::string_view trigger, int id, std::string_view child, int odds, Hit hit)
+    {
+        secondary_damage(id, child, std::move(hit));
+        post_cast(trigger, {selected(Legendary, proc(child, odds))});
     }
 
     Step apply(std::string_view n, int count = 1) { return { Op::Add, buff(n), count }; }
@@ -498,6 +510,11 @@ public:
         b_.equipment.push_back(WaterWeapon);
         cast("使用风腰坠", 2880, 0, 0, { .choice = WindPendant }, { apply("风·灭虚") });
         b_.items.push_back({ "风·灭虚", b_.castable.back() });
+        // Append ranks after the original catalogue to keep existing skill slots stable.
+        secondary_damage(38966, "无观·荒·9档", {.fixed = 10268, .fixed_equipment_damage = true});
+        secondary_damage(38966, "无观·荒·10档", {.fixed = 11979, .fixed_equipment_damage = true});
+        secondary_damage(40789, "巽·4档", {.fixed = 39429, .fixed_equipment_damage = true});
+        secondary_damage(40789, "巽·7档", {.fixed = 62429, .fixed_equipment_damage = true});
         if (b_.default_talents.empty()) {
             b_.default_talents = b_.talents;
         }

@@ -18,8 +18,8 @@ Book 傲血战意()
 /cast [战意<4] 龙吟
 /cast [战意>4] 龙牙
 /cast [buff:骑御&战意=4&bufftime:夜征<1.5] 龙牙
-/cast [战意=4] 穿云
 /cast [buff:骑御&战意=4] 战八方
+/cast [战意=4] 穿云
 )");
     auto &school = b.definition();
     school.info = { school.code, "天策", "力道", "Physics", 563, 0, 205 };
@@ -116,13 +116,17 @@ Book 傲血战意()
     };
     b.damage(702, "灭", { 20, 1, 418, 1024, 0, 0, true, { .pve = 451 }, thunder });
     b.damage(701, "灭·斩杀", { 20, 1, 628, 1024, 0, 0, true, { .pve = 451 }, thunder });
+    // 灭和破楼兰读取自身气血。目标进入斩杀阶段不改变这两个伤害档。
+    const auto strike = [&](std::string_view normal, std::string_view low) {
+        return Step{.op = Op::School, .slot = b.effect(normal), .extra = b.effect(low),
+                    .effect = [](EffectContext &f, const Step &s) { f.Hit(f.state.life < .5 ? s.extra : s.slot); }};
+    };
     b.cast("灭",
            128,
            24,
            0,
            {},
-           { b.life(5000, 10000, b.hit("灭")),
-             b.life(-1, 5000, b.hit("灭·斩杀")),
+           { strike("灭", "灭·斩杀"),
              b.selected("战心", b.apply("流血")),
              b.selected("战心", b.gain(0, 3)) });
     b.set_bonus({ .damage = 51 }, { "龙牙·龙血", "龙牙" });
@@ -136,11 +140,9 @@ Book 傲血战意()
     b.damage(6525, "灭·破楼兰·一", { 11, 1, 628, 1024, 0, 0, true, { .pve = 451 }, thunder });
     b.damage(6526, "灭·破楼兰·二", { 5, 6, 418, 256, 0, 0, true, { .pve = 451 }, thunder });
     b.pre_cast("龙吟", { b.selected("牧云", b.apply("牧云")), b.apply("破风") });
-    // 破楼兰在灭收招时按目标气血选择追击，50% 及以下打一段。
     // 机会标记每次翻转，原先没有机会时重置灭的调息。
     b.post_cast("灭", { b.selected("战心", b.apply("破风")),
-                         b.selected("破楼兰", b.life(-1, 5000, b.hit("灭·破楼兰·一"))),
-                         b.selected("破楼兰", b.life(5000, 10000, b.hit("灭·破楼兰·二"))),
+                         b.selected("破楼兰", strike("灭·破楼兰·二", "灭·破楼兰·一")),
                          b.selected("破楼兰", b.when("破楼兰机会", b.reset("灭"), true)),
                          b.selected("破楼兰", { Op::ToggleAura, b.buff("破楼兰机会") }) });
     // 龙牙起手先给目标挂破军并打破罡；骑御与龙驭同时存在才保留骑乘标记，让这次龙牙读取易伤。

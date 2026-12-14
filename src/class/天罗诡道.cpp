@@ -378,6 +378,7 @@ Book 天罗诡道()
     auto instant = b.base_action("蚀肌弹");
     instant.alternate_instant = b.buff("扬威");
     b.variant("蚀肌弹", "击搏挽裂", 0, 28, instant, instant.impact);
+    b.legendary_proc("蚀肌弹", 25774, "蚀肌弹·神兵", 205, { 0, 2, 40, 0, 0, 0, false, { .pve = 20 } });
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

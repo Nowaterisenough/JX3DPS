@@ -22,6 +22,7 @@ class Rules
         int      remaining  = 0;
         int      newest     = -1;
         tick_t   last_pulse = 0;
+        int      interval_remainder = 0;
         double   placed_at = 0.; // Target position along the encounter's distance axis at application.
         std::vector<tick_t> pending_pulses{};
     };
@@ -35,6 +36,7 @@ class Rules
     std::vector<AuraTimers> timers_;
     std::array<Timer, 8>    gcd_;
     Timer                   cast_, delayed_timer_;
+    bool                    manual_attack_ = false;
 
     struct Deferred
     {
@@ -170,6 +172,17 @@ class Rules
         return version_slots_[slot] - 1;
     }
 
+    int EquipmentCritBonus(const State &s) const
+    {
+        const auto active = [&](Slot aura) { return aura != INVALID_SLOT && Stacks(s, aura); };
+        const int extra = (active(data_->ring_crit) ? data_->ring_crit_amount : 0) + (active(data_->adaptive_crit) ? 595 : 0) +
+                          (active(data_->shoe_crit) ? 974 : 0);
+        if (!extra) return 0;
+        const auto base = data_->config.attributes.crit;
+        const auto rate = [](value_t rating) { return static_cast<int>(rating * 10000. / (9.609 * 990)); };
+        return rate(base + extra) - rate(base);
+    }
+
     void ApplyGearAndRaidStats(const State &s, Slot effect, Stats &stats) const
     {
         if (data_->config.raid_full) {
@@ -200,17 +213,11 @@ class Rules
         }
         if (data_->legendary_strain_per_stack) stats.strain_flat += data_->legendary_strain_per_stack * Stacks(s, book().legendary_strain);
         const auto active = [&](Slot aura) { return aura != INVALID_SLOT && Stacks(s, aura); };
-        const int extra_crit = (active(data_->ring_crit) ? 313 : 0) + (active(data_->adaptive_crit) ? 595 : 0) +
-                               (active(data_->shoe_crit) ? 974 : 0);
-        if (extra_crit) {
-            const auto base = data_->config.attributes.crit;
-            const auto rate = [](value_t rating) { return static_cast<int>(rating * 10000. / (9.609 * 990)); };
-            stats.critical += rate(base + extra_crit) - rate(base);
-        }
-        if (active(data_->ring_overcome)) stats.overcome_flat += 313;
+        stats.critical += EquipmentCritBonus(s);
+        if (active(data_->ring_overcome)) stats.overcome_flat += data_->ring_overcome_amount;
         if (active(data_->adaptive_overcome)) stats.overcome_flat += 595;
         if (active(data_->shoe_overcome)) stats.overcome_flat += 974;
-        if (active(data_->attack_trinket)) stats.attack_flat += 189;
+        if (active(data_->attack_trinket)) stats.attack_flat += data_->attack_trinket_amount;
         if (data_->water != INVALID_SLOT) {
             stats.attack_flat += 22 * Stacks(s, data_->water);
         }
@@ -227,6 +234,7 @@ class Rules
         if (data_->has_gear_or_raid_effects) ApplyGearAndRaidStats(s, effect, stats);
         for (const auto &m : data_->modifiers[effect]) {
             if (m.max_distance && s.target_distance > m.max_distance) continue;
+            if (m.target_life_below && s.target_life * 10000 >= m.target_life_below) continue;
             if (m.resource != INVALID_SLOT) {
                 const int value = m.resource == 0 ? s.qidian : m.resource == 1 ? s.energy : s.rage;
                 if (value < m.low || value > m.high) continue;
@@ -293,8 +301,8 @@ class Rules
             adaptive_ready_ = now + 320;
             const auto &a = data_->config.attributes;
             const auto rating = [&](Slot slot, int value) { return slot != INVALID_SLOT ? value * Stacks(s, slot) : 0; };
-            const auto crit = a.crit + rating(data_->ring_crit, 313) + rating(data_->shoe_crit, 974);
-            const auto overcome = (a.overcome + rating(data_->ring_overcome, 313) + rating(data_->shoe_overcome, 974)) * (1024 + overcome_percent) / 1024;
+            const auto crit = a.crit + rating(data_->ring_crit, data_->ring_crit_amount) + rating(data_->shoe_crit, 974);
+            const auto overcome = (a.overcome + rating(data_->ring_overcome, data_->ring_overcome_amount) + rating(data_->shoe_overcome, 974)) * (1024 + overcome_percent) / 1024;
             SetAura(e, crit < overcome ? data_->adaptive_crit : data_->adaptive_overcome, 1);
         }
         if (data_->attack_trinket != INVALID_SLOT && now >= trinket_ready_) {
@@ -340,8 +348,9 @@ class Rules
         }
         const auto &hit    = book().hits[effect];
         const auto  roll   = rng_.Next();
-        const auto  chance = std::clamp(data_->crit_basis_points + versions_[snapshot].critical, 0, 10000);
-        last_critical_     = static_cast<int>(roll % 10000) < chance;
+        const auto  chance = factors_[snapshot].critical_chance;
+        // Keep the RNG sequence aligned even on skills that fold the chance into damage.
+        last_critical_     = !hit.expected_critical && static_cast<int>(roll % 10000) < chance;
         const auto [fixed, spread] = hit.rank_base_spread.empty() ? std::pair{hit.fixed, hit.spread} : hit.rank_base_spread.at(rank - 1);
         const auto base = fixed + (spread ? rng_.Next() % (spread + 1) : 0);
         const auto live    = periodic ? Snapshot(e.GetState(), effect, rank) : snapshot;
@@ -420,7 +429,8 @@ class Rules
         auto       &s     = e.MutableState();
         const auto &r     = data_->resources[slot];
         int        &value = ResourceAt(s, slot);
-        const int   next  = std::clamp(value + delta, r.low, r.high);
+        const int capacity = r.high + (r.capacity_aura == INVALID_SLOT ? 0 : r.capacity_per_stack * Stacks(s, r.capacity_aura));
+        const int next = std::clamp(value + delta, r.low, capacity);
         if (value == next) {
             return;
         }
@@ -464,6 +474,7 @@ class Rules
             e.Timers().Cancel(timer.tick);
         } else if (refresh) {
             timer.placed_at = s.target_distance;
+            timer.interval_remainder = 0;
             const int interval = PulseInterval(s, slot);
             tick_t    duration = duration_override ? duration_override : def.duration;
             if (data_->dot_effects[slot] != INVALID_SLOT) {
@@ -550,6 +561,7 @@ class Rules
         }
         void StartCooldown(Slot slot) override { rules.StartCooldown(engine, slot, rules.data_->skills[slot].cooldown); }
         uint64_t Roll() override { return rules.rng_.Next(); }
+        int PanelCritBasisPoints() const override { return rules.data_->crit_basis_points + rules.EquipmentCritBonus(state); }
         void RecordDistinct(const Step &step, int id) override { rules.RecordDistinct(engine, step, id); }
     };
 
@@ -588,6 +600,9 @@ class Rules
             const int  n    = step.amount;
             switch (step.op) {
                 case Op::RecordDistinct: RecordDistinct(e, step, n); break;
+                case Op::AutoAttack:
+                    if (manual_attack_) break;
+                    [[fallthrough]];
                 case Op::School: {
                     SchoolFrame<E> frame(*this, e, action);
                     step.effect(frame, step);
@@ -615,7 +630,7 @@ class Rules
                 }
                 case Op::StackRankHit:
                 {
-                    const int rank = Stacks(s, static_cast<Slot>(n));
+                    const int rank = Stacks(s, static_cast<Slot>(n)) + step.rank_offset;
                     if (rank) {
                         Strike(e, slot, rank);
                     }
@@ -770,6 +785,9 @@ class Rules
                     combo_until_[action] = s.now + data_->actions[action]->chain_window;
                     break;
                 }
+                case Op::ProlongOnCrit:
+                    if (!last_critical_) break;
+                    [[fallthrough]];
                 case Op::ProlongAura:
                 {
                     if (!Stacks(s, slot)) {
@@ -813,8 +831,37 @@ class Rules
                         e.Timers().ArmAt(timers_[field].expiry, end);
                         e.Log().RecordBuff(s.now, true, field, end, next, 1);
                     }
-                    const auto end = std::max(s.self_buff_expires_at[step.extra], s.target_buff_expires_at[field]);
+                    const auto &ends = book().auras[step.extra].target ? s.target_buff_expires_at : s.self_buff_expires_at;
+                    const auto end = std::max(ends[step.extra], s.target_buff_expires_at[field]);
                     SetAura(e, step.extra, 1, end - s.now);
+                    break;
+                }
+                case Op::AccelerateFields:
+                {
+                    // A push affects every active instance, without overwriting an earlier pending hit.
+                    tick_t latest = s.now;
+                    for (int i = 0; i < n; ++i) {
+                        const auto field = static_cast<Slot>(slot + i);
+                        auto &rate = s.target_buff_stacks[field];
+                        if (!rate) continue;
+                        auto &timer = timers_[field];
+                        rate = std::min(rate + 1, data_->aura_stack_caps[field]);
+                        auto &end = s.target_buff_expires_at[field];
+                        auto &tick = s.target_buff_tick_at[field];
+                        end += step.duration;
+                        latest = std::max(latest, end);
+                        const int interval = data_->base_intervals[field];
+                        const auto next = s.now + std::max(1, interval / rate);
+                        timer.interval_remainder = 0;
+                        if (!tick || next <= tick) {
+                            tick = next;
+                            timer.interval_remainder = interval % rate;
+                            e.Timers().ArmAt(timer.tick, tick);
+                        }
+                        e.Timers().ArmAt(timer.expiry, end);
+                        e.Log().RecordBuff(s.now, true, field, end, tick, rate);
+                    }
+                    if (latest > s.now) SetAura(e, step.extra, 1, latest - s.now);
                     break;
                 }
                 case Op::RetimePulse:
@@ -992,6 +1039,7 @@ public:
     void Setup(E &e)
     {
         const auto &b = book();
+        manual_attack_ = b.manual_attack != INVALID_SLOT && e.HasAction(b.manual_attack);
         if (e.GetState().skill_ready_at.size() != b.skills.size() || e.GetState().self_buff_stacks.size() != b.buffs.size())
         {
             throw std::invalid_argument("macro does not match the specialization");
@@ -1216,7 +1264,7 @@ public:
         }
         captured_ = a.capture != INVALID_SLOT && Stacks(s, a.capture) > 0;
         const bool precast = a.precombat_cast && data_->config.precombat && !s.now && s.last_skill == INVALID_SLOT;
-        const bool instant = precast ||
+        const bool instant = precast || (a.instant_during_bypass && bypass_cooldown_aura) ||
             (a.instant != INVALID_SLOT && Stacks(s, a.instant) > 0) ||
             (a.alternate_instant != INVALID_SLOT && Stacks(s, a.alternate_instant) > 0) ||
             (a.instant_at && a.timing_resource != INVALID_SLOT && ResourceAt(s, a.timing_resource) >= a.instant_at);
@@ -1358,7 +1406,17 @@ public:
                 }
                 auto      &tick    = (a.target ? s.target_buff_tick_at : s.self_buff_tick_at)[slot];
                 const auto expires = (a.target ? s.target_buff_expires_at : s.self_buff_expires_at)[slot];
-                tick = a.scheduled_pulses ? (t.pending_pulses.empty() ? 0 : t.pending_pulses.front()) : s.now + PulseInterval(s, slot);
+                if (a.accelerating_field) {
+                    // Carry fractional frames across pulses (e.g. 8 / 3). Unpushed blades
+                    // expire before their last tick, pushed blades include the end frame.
+                    const int rate = Stacks(s, slot);
+                    const int interval = data_->base_intervals[slot] + t.interval_remainder;
+                    tick = s.now + std::max(1, interval / rate);
+                    t.interval_remainder = interval % rate;
+                    if (rate == 1 && tick == expires) tick = 0;
+                } else {
+                    tick = a.scheduled_pulses ? (t.pending_pulses.empty() ? 0 : t.pending_pulses.front()) : s.now + PulseInterval(s, slot);
+                }
                 if (tick && (data_->dot_effects[slot] == INVALID_SLOT || t.remaining > 0) && (!expires || tick <= expires)) {
                     e.Timers().ArmAt(t.tick, tick);
                 } else {

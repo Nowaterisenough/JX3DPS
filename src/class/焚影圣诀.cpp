@@ -203,6 +203,7 @@ Book 焚影圣诀()
     b.damage(4480, "驱夜断愁", { 95, 9, 814, 0, 0, 0, false, { .pve = 317 }, {} });
     b.damage(37336, "崇光斩恶", { 20, 24, 3285, 0, 0, 0, false, { .pve = 317 }, {} });
     b.damage(0, "崇光斩恶·月破魔", { 20, 24, 3285, 0, 0, 0, false, { .pve = 317 }, {} });
+    b.expected_critical({"崇光斩恶", "崇光斩恶·月破魔"});
     b.cast("光明相", 1520, 0, 0, {}, { b.apply("光明相"), b.selected("夷数神光", b.apply("光明相", 2)) });
     b.cast("驱夜断愁", 400, 16, 0, { .choice = "明焰续夜" }, { b.hit("驱夜断愁"), b.when("日珥", b.gain(0, 40)), b.when("月芒", b.gain(1, 40)) });
     // 日珥与月芒按日月招式对称处理。选日月同辉时，日斩读月芒、月斩读日珥，把已有的对侧层数转为光明相。
@@ -304,6 +305,7 @@ Book 焚影圣诀()
         b.passive(slash, "净身明礼", {.damage = 256});
         b.post_damage(slash, {b.selected("净身明礼", b.hit(hit))});
     }
+    b.legendary_proc("驱夜断愁", 25777, "驱夜断愁·神兵", 307, { 0, 2, 50, 0, 0, 0, false, { .pve = 317 } });
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

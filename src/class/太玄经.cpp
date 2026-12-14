@@ -17,6 +17,7 @@ Book 太玄经()
 /cast 镇星入舆
 /cast 往者定
 /cast 纵横三才
+/cast [buff:葛天八阕] 天斗旋
 /cast 兵主逆
 /cast 天斗旋
 /cast 三星临
@@ -49,6 +50,7 @@ Book 太玄经()
     b.state({ 32130, "水卦加速", 48, 0, 1 }, false);
     b.stance_haste("水卦加速", 103);
     b.state({ 0, "灯魂", 15984, 0, 1 }, true, false, false);
+    b.state({ 0, "山艮", 320, 0, 1 }, false);
     b.state({ 0, "知微", 480, 32, 2 }, true, true, true);
     b.state({ 0, "连极阵", 160, 32, 1 }, true, false, false);
     b.state({ 0, "明灯", 192, 0, 1 }, false, false, false);
@@ -59,6 +61,13 @@ Book 太玄经()
     b.damage(24558, "三星临", { 188, 5, 330, 0, 0, 0, false, { .pve = 154 }, {} });
     b.secondary_damage(37599, "三星临·神兵", { 2, 2, 50, 0, 0, 0, false, { .pve = 154 }, {} });
     b.damage(24824, "天斗旋", { 242, 42, 942, 0, 0, 0, false, { .pve = 154 }, {} });
+    // 依据命中时的卦象区分 24823（山艮）与另外三档。主招和镇星环各自取档。
+    const auto tianDou = [&](std::string_view name) {
+        b.ranks(name, {942, 1083});
+        b.rank_bases(name, {{242, 42}, {245, 44}});
+        return Step{.op = Op::StackRankHit, .slot = b.effect(name), .amount = b.buff("山艮"), .rank_offset = 1};
+    };
+    const auto strike = tianDou("天斗旋");
     b.damage(24811, "兵主逆", { 219, 18, 388, 0, 0, 0, false, { .pve = 154 }, {} });
     b.dot("知微", "知微(DOT)");
     b.pulse("连极阵",
@@ -70,7 +79,7 @@ Book 太玄经()
     b.cast("纵横三才", 96, 0, 0, { .required = b.buff("灯魂") }, { b.hit("纵横三才·主动", 1), b.selected("知微", b.apply("知微", 1)) });
     b.cast("列宿游", 400, 24, 0, {}, { b.hit("列宿游", 1), b.apply("明灯", 1) });
     b.cast("三星临", 0, 24, 0, {}, { b.hit("三星临", 1), b.advance("知微", 1), b.gain(0, 5), b.selected("神兵附伤", b.proc("三星临·神兵", 256)) });
-    b.cast("天斗旋", 80, 24, 24, {}, { b.hit("天斗旋", 1), b.selected(Legendary, b.captured(b.hit("神兵·循环天转"))), b.advance("知微", 1), b.gain(0, 20) });
+    b.cast("天斗旋", 80, 24, 24, {}, { strike, b.selected(Legendary, b.captured(b.hit("神兵·循环天转"))), b.advance("知微", 1), b.gain(0, 20) });
     b.cast("兵主逆", 80, 24, 0, { .pulses = 3, .spacing = 15, .distribute_pulses = true, .stance_cast = true }, { b.hit("兵主逆", 1), b.selected(Legendary, b.captured(b.hit("神兵·合灯"))), b.advance("知微", 1), b.gain(0, 5) });
     b.recipe("三星临", "三星临·2%会心", { .critical = 200 }, { "三星临" });
     b.recipe("三星临", "三星临·3%会心", { .critical = 300 }, { "三星临" });
@@ -92,10 +101,9 @@ Book 太玄经()
     b.passive("兵主逆", "顺祝", { .damage = 102 });
     b.passive("天斗旋", "顺祝", { .damage = 102 });
     b.passive("天斗旋", "亘天", { .final_damage = 717 });
-    b.variant("天斗旋", "亘天", 128, 16, { .hasted_cd = true, .charges = 3, .precombat_cast = true, .stance_cast = true, .stance_cooldown = true }, { b.hit("天斗旋"), b.selected(Legendary, b.captured(b.hit("神兵·循环天转"))), b.advance("知微", 1), b.gain(0, 20) });
+    b.variant("天斗旋", "亘天", 128, 16, { .hasted_cd = true, .charges = 3, .precombat_cast = true, .stance_cast = true, .stance_cooldown = true }, { strike, b.selected(Legendary, b.captured(b.hit("神兵·循环天转"))), b.advance("知微", 1), b.gain(0, 20) });
     b.set_bonus({ .damage = 102 }, { "兵主逆", "天斗旋" });
     b.state({ 0, "水坎", 320, 0, 1 }, false);
-    b.state({ 0, "山艮", 320, 0, 1 }, false);
     b.state({ 0, "免费变卦", 0, 0, 2 }, false);
     b.state({ 0, "荧入白", 320, 0, 1 }, false);
     b.state({ 0, "镇星", 0, 0, 1 }, false);
@@ -183,7 +191,8 @@ Book 太玄经()
         const int spread = name == std::string_view("三星临") ? 5 : name == std::string_view("兵主逆") ? 18 : 42;
         b.damage(0, extra, {fixed, spread, channel, 0, 0, 0, false, { .pve = 154, .final_damage = 512 } });
         b.inherit_recipes(extra, name);
-        b.post_damage(name, { b.when(seal, b.hit(extra)) });
+        const auto follow = std::string_view(name) == "天斗旋" ? tianDou(extra) : b.hit(extra);
+        b.post_damage(name, { b.when(seal, follow) });
         b.post_damage(extra, { b.apply("镇星"), b.selected("灵器", b.when("灯魂", b.hit("灵器"))) });
         b.post_cast(name, { b.remove(seal) });
         for (auto aura : { "水坎", "山艮", "火离", "荧入白", "可施展祝由" }) {

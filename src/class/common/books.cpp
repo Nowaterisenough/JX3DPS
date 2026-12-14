@@ -63,6 +63,7 @@ Preparation Prepare(const Config &input)
         throw std::invalid_argument("invalid level-50 target");
     }
     const auto &a = config.attributes;
+    if (a.light_weapon_gap < 0 || a.light_weapon_gap > a.weapon) throw std::invalid_argument("invalid light weapon damage");
     for (auto v : { a.attack_base, a.attack_by_class, a.weapon, a.crit, a.crit_power, a.overcome, a.strain, a.surplus, a.haste })
     {
         if (v < 0 || v > 1000000) {
@@ -129,20 +130,27 @@ Preparation Prepare(const Config &input)
     };
     auto p       = std::make_shared<Prepared>();
     // Flat item ratings are added before percentage modifiers. Lock the necklace and crown choices on entering combat.
-    if (enabled("残阳深")) { config.attributes.overcome += 219; config.attributes.crit += 219; }
+    const int belt_rating = enabled("残阳深") ? 219 : enabled("腰带·双属性188") ? 188 : 0;
+    config.attributes.overcome += belt_rating;
+    config.attributes.crit += belt_rating;
     if (enabled("陌微尘")) config.attributes.strain += 313;
     if (enabled("无观冠·适应之力")) {
         auto &higher = config.attributes.overcome >= config.attributes.crit ? config.attributes.overcome : config.attributes.crit;
         higher += 563;
     }
-    if (enabled("无观项链·破防转攻击")) config.attributes.attack_base += std::min<value_t>(68, a.overcome / 10 * 2);
-    if (enabled("无观项链·会心转无双")) config.attributes.strain += std::min<value_t>(470, a.crit / 10 * 2);
+    const int attack_cap = enabled("无观项链·破防转攻击") ? 68 : enabled("无观项链·破防转攻击64") ? 64 :
+                           enabled("无观项链·破防转攻击256") ? 256 : enabled("无观项链·破防转攻击268") ? 268 : 0;
+    const int strain_cap = enabled("无观项链·会心转无双") ? 470 : enabled("无观项链·会心转无双448") ? 448 : 0;
+    config.attributes.attack_base += std::min<value_t>(attack_cap, a.overcome / 10 * 2);
+    config.attributes.strain += std::min<value_t>(strain_cap, a.crit / 10 * 2);
     p->config    = config;
     p->resources = b.resources;
     if (has_legendary) p->legendary_strain_per_stack = legendary->strain_per_stack;
     const auto aura = [&](std::string_view name) { return static_cast<Slot>(std::ranges::find(b.buffs, name, &BuffDescriptor::name) - b.buffs.begin()); };
     const auto hit_slot = [&](std::string_view name) { return static_cast<Slot>(std::ranges::find(b.skills, name, &SkillDescriptor::name) - b.skills.begin()); };
     if (enabled("晚山青")) p->bracer_hit = hit_slot("巽·晚山青");
+    if (enabled("护腕·巽4档")) p->bracer_hit = hit_slot("巽·4档");
+    if (enabled("护腕·巽7档")) p->bracer_hit = hit_slot("巽·7档");
     if (config.raid_full) {
         const auto &formation = config.permanents.at("阵法");
         if (formation == "凌雪阵（常驻）") p->raid_formation = Prepared::RaidFormation::LingXue;
@@ -155,12 +163,18 @@ Preparation Prepare(const Config &input)
     if (enabled("动寒星") || enabled("满庭月") || enabled("影凋零") || enabled("月照庭")) p->speed_dot = aura("速·震");
     if (enabled("无观鞋·会心")) p->shoe_crit = aura("无观鞋·会心");
     if (enabled("无观鞋·破防")) p->shoe_overcome = aura("无观鞋·破防");
+    if (enabled("无观囊·伤害9档")) p->trinket_hit = hit_slot("无观·荒·9档");
+    if (enabled("无观囊·伤害10档")) p->trinket_hit = hit_slot("无观·荒·10档");
     if (enabled("无观囊·伤害13档")) p->trinket_hit = hit_slot("无观·荒·13档");
     if (enabled("无观囊·伤害14档")) p->trinket_hit = hit_slot("无观·荒·14档");
-    if (enabled("疏雨落")) p->ring_overcome = aura("疏雨落");
-    if (enabled("落潮平")) p->ring_crit = aura("落潮平");
+    // Both rings refresh on the same lower-life target hit for the same duration.
+    p->ring_overcome_amount = (enabled("疏雨落") ? 313 : 0) + (enabled("戒指·破防425") ? 425 : 0);
+    p->ring_crit_amount = (enabled("落潮平") ? 313 : 0) + (enabled("戒指·会心268") ? 268 : 0) + (enabled("戒指·会心425") ? 425 : 0);
+    if (p->ring_overcome_amount) p->ring_overcome = aura("疏雨落");
+    if (p->ring_crit_amount) p->ring_crit = aura("落潮平");
     if (enabled("见天心")) { p->adaptive_crit = aura("见天心·会心"); p->adaptive_overcome = aura("见天心·破防"); }
-    if (enabled("无观囊·加速攻击")) {
+    p->attack_trinket_amount = enabled("无观囊·加速攻击") ? 189 : enabled("无观囊·加速攻击181") ? 181 : 0;
+    if (p->attack_trinket_amount) {
         p->attack_trinket = aura("无观囊·攻击");
         p->attack_trinket_duration = a.haste >= 2024 ? 176 : a.haste >= 1452 ? 160 : a.haste >= 928 ? 136 : a.haste >= 445 ? 120 : 96;
     }
@@ -179,7 +193,7 @@ Preparation Prepare(const Config &input)
     if (enabled(WaterWeapon)) {
         p->water = b.water;
     }
-    p->crit_basis_points = static_cast<int>(a.crit * 10000. / (9.609 * 990)) + a.crit_basis_points;
+    p->crit_basis_points = CriticalBasisPoints(a);
     p->haste    = 1. + std::min(256, static_cast<int>(a.haste * 1024. / (10.21 * 990)) + a.haste_percent) / 1024.;
     p->stance_haste = b.stance_haste;
     auto select = [&](auto &out, const auto &in) {
@@ -247,7 +261,8 @@ Preparation Prepare(const Config &input)
             if (config.raid_full && m.replaced_by_raid)
                 continue; // The maintained raid debuff supersedes the player's copy.
             if (enabled(m.choice)) {
-                if (m.aura == INVALID_SLOT && m.resource == INVALID_SLOT && m.channel_scale == 1. && m.stats.channel_override < 0) {
+                if (m.aura == INVALID_SLOT && m.resource == INVALID_SLOT && !m.target_life_below && !m.max_distance &&
+                    m.channel_scale == 1. && m.stats.channel_override < 0) {
                     Add(passive, m.stats);
                 } else {
                     mods.push_back(m);

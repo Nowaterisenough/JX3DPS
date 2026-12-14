@@ -135,11 +135,15 @@ Book 易筋经()
     b.state({ 0, "果报", 960, 0, 8 }, false);
     b.state({ 0, "金刚日轮", 400, 0, 1 }, false);
     b.damage(32659, "果报", { 240, 15, 1432, 0, 0, 0, false, { .pve = 174 }, {} });
+    b.expected_critical({"果报"});
     b.damage(32656, "金刚龙爪功", { 0, 0, 390, 0, 0, 0, false, { .pve = 174 }, {} });
     b.damage(14951, "捕风式", { 6, 6, 150, 0, 0, 0, false, { .pve = 174 }, {} });
     b.damage(13682, "拿云式·一", { 8, 0, 218, 0, 0, 0, false, { .pve = 174 }, {} });
     b.damage(13684, "拿云式·二", { 16, 1, 438, 0, 0, 0, false, { .pve = 174 }, {} });
     b.damage(13686, "拿云式·三", { 46, 2, 659, 0, 0, 0, false, { .pve = 174 }, {} });
+    for (auto name : {"拿云式·一", "拿云式·二", "拿云式·三"}) {
+        b.pre_damage(name, {.aura = INVALID_SLOT, .stats = {.final_damage = 154}, .choice = "净果", .target_life_below = 3000});
+    }
     for (auto n : { "拿云式·一", "拿云式·二", "拿云式·三", "韦陀献杵·一", "韦陀献杵·二", "韦陀献杵·三" }) {
         b.pre_damage(n, { b.buff("擒龙"), 0, { .damage = 307 }, "众嗔" });
     }
@@ -297,6 +301,7 @@ Book 易筋经()
     // 系珠将擒龙诀的每层充能改为 25 秒，并将增益及其回禅计时一同改为 12 秒。
     b.charge_variant("擒龙诀", "系珠", 400, 2);
     b.school_modifier({b.buff("擒龙"), 0, {.critical = 1000}, "系珠"});
+    b.legendary_proc("守缺式", 25766, "守缺式·神兵", 307, { 0, 2, 50, 0, 0, 0, false, { .pve = 174 } });
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

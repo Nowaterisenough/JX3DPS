@@ -19,6 +19,11 @@ inline int Rating(value_t value, double divisor)
     return static_cast<int>(value * 1024. / (RatingScale(Level) * divisor));
 }
 
+inline int CriticalBasisPoints(const Attributes &a)
+{
+    return static_cast<int>(a.crit * 10000. / (9.609 * RatingScale(Level))) + a.crit_basis_points;
+}
+
 // Keep the grouping key and the reducer's inputs identical. This ruleset reads no
 // event times, random keys or target IDs once snapshot and live versions are known.
 struct DamageGrouping
@@ -60,6 +65,7 @@ struct DamageFactors
     value_t attack;
     int     mitigation, critical_power, strain;
     int     channel_override, damage, pve, fragile, final_damage;
+    int     critical_chance;
 };
 
 inline DamageFactors PrepareDamageFactors(const Config &cfg, const Stats &stats)
@@ -75,7 +81,8 @@ inline DamageFactors PrepareDamageFactors(const Config &cfg, const Stats &stats)
     const int power = std::min(1280, Rating(a.crit_power, 3.54) + stats.power) + stats.uncapped_power;
     const int strain = 1024 + Rating((a.strain + stats.strain_flat) * (1024 + stats.strain_rating) / 1024, 7.117) + stats.strain;
     return { attack, overcome - overcome * reduction / 1024, power, strain,
-             stats.channel_override, stats.damage, stats.pve, stats.fragile, stats.final_damage };
+             stats.channel_override, stats.damage, stats.pve, stats.fragile, stats.final_damage,
+             std::clamp(CriticalBasisPoints(a) + stats.critical, 0, 10000) };
 }
 
 // Preserve every per-hit integer division, including both separate critical terms.
@@ -93,10 +100,16 @@ inline value_t Damage(const Config &cfg, const DamageGrouping::Key &hit, const D
     const double coefficient = skill.ticks ? DotAttackCoefficient(channel, skill.ticks, skill.interval, divisor)
                                           : DirectAttackCoefficient(channel, divisor);
     const auto attack = buffs.attack * skill.inherited_attack_bp / 10000;
-    value_t raw = hit.base + static_cast<value_t>(attack * coefficient) + a.weapon * skill.weapon / 1024;
+    const auto weapon = skill.light_weapon ? a.weapon - a.light_weapon_gap : a.weapon;
+    value_t raw = hit.base + static_cast<value_t>(attack * coefficient) + weapon * skill.weapon / 1024;
     raw = raw * (1024 + buffs.damage) / 1024 * hit.sub;
     raw = raw * live.mitigation / 1024;
-    if (hit.critical) raw = raw * 7 / 4 + raw * buffs.critical_power / 1024;
+    if (skill.expected_critical) {
+        // 无质段将会心率 × (会效 - 1) 计入伤害，保留后续等级、无双及非侠士乘区的截断。
+        raw += raw * (768 + buffs.critical_power) * buffs.critical_chance / (1024 * 10000);
+    } else if (hit.critical) {
+        raw = raw * 7 / 4 + raw * buffs.critical_power / 1024;
+    }
     raw = raw * (100 - 5 * (t.level - Level)) / 100;
     raw = raw * buffs.strain / 1024;
     raw = raw * (1024 + buffs.pve) / 1024;

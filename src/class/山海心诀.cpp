@@ -23,14 +23,15 @@ static void 消耗唤灵印(EffectContext &frame, const Step &step)
 
 Book 山海心诀()
 {
-    Builder b("shxj", "山海心诀", R"(# 魔盒宏适配 https://www.jx3box.com/macro/107307
+    // 金乌箭取开招时的箭矢存量。先补满，避免把充能用在空箭袋上。
+    Builder b("shxj", "山海心诀", R"(# 满箭金乌 https://www.jx3box.com/bps/111060
 /use 风·灭虚
 /cast [箭矢=8&buff:首次汇灵|last_skill:没石饮羽|last_skill:引风唤灵] 聚势摧霆
 /use 穹霄待游
 /cast [箭矢<3|buff:首次汇灵] 汇灵合契
 /cast [箭矢>=7|箭矢=0] 引风唤灵
 /cast [唤灵印<4] 弛律召野
-/cast [箭矢=3|箭矢=0] 金乌见坠
+/cast [箭矢=8&nobuff:佩弦] 金乌见坠
 /cast [箭矢=7] 弛风鸣角
 /cast 没石饮羽
 /cast [箭矢<=2] 聚势摧霆
@@ -169,6 +170,7 @@ Book 山海心诀()
     b.cast("引风唤灵", 368, 24, 0, {}, {});
     const Step spend_four{ .op = Op::School, .slot = b.buff(seals[0]), .amount = 4, .resource = 1, .maximum = 6, .effect = 消耗唤灵印 };
     b.damage(45107, "领胡", { 4, 4, 475, 1024, 0, 0, true, { .pve = 8325 } });
+    b.expected_critical({"领胡"});
     b.cast("汇灵合契", 16, 24, 0, { .resource = 1, .cost = 4, .choice = "领胡", .free_cost = b.buff("首次汇灵"), .cooldown_aura = b.buff("首次汇灵"), .aura_cooldown = 480 },
            { b.when("首次汇灵", spend_four, true), b.remove("首次汇灵"),
              b.later("领胡", 36), b.later("领胡", 60), b.later("领胡", 84), b.later("领胡", 108) });
@@ -253,6 +255,7 @@ Book 山海心诀()
     b.recipe("饮羽簇", "饮羽簇·重置白羽", {}, {});
     b.no_cooldown_during("饮羽簇", "橙武");
     b.legendary_damage({ "标鹄", "饮羽簇" });
+    b.legendary_proc("劲风簇", 36579, "劲风簇·神兵", 256, { 20, 2, 60, 0, 0, 0, true, { .pve = 133 } });
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

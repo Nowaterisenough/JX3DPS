@@ -218,6 +218,8 @@ Book 幽罗引()
     b.recipe("障幕虚影", "障幕虚影·3%伤害", { .damage = 31 }, { "障幕虚影" });
     b.recipe("障幕虚影", "障幕虚影·2%伤害", { .damage = 20 }, { "障幕虚影" });
     b.legendary_damage({ "勾线", "生地狱" });
+    // Estimate from the preceding four schools until a season-50 event row is available.
+    b.legendary_proc("绊线", 43086, "绊线·神兵", 256, { 0, 2, 65, 0, 0, 0, false, { .pve = 553 } });
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

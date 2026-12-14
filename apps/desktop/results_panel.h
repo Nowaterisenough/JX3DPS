@@ -12,6 +12,7 @@
 #include "simulation_result.h"
 #include "runtime_catalog.h"
 
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -31,15 +32,16 @@ class ResultsPanel : public QWidget
 
 public:
     explicit ResultsPanel(QWidget *parent = nullptr);
-    void    AddResult(const SimulationResult &result, const QString &source, const QJsonObject &configuration, const QString &profile = {});
-    void    ClearTrace(double seconds, desktop::Specialization spec = desktop::Specialization::TAI_XU);
+    void    AddResult(const SimulationResult &result, const QString &source, const QJsonObject &configuration, const QString &profile = {},
+                      bool keepView = false);
+    void    ClearTrace(double seconds, desktop::Specialization spec = desktop::Specialization::TAI_XU, bool follow = true);
     void    AppendTrace(const CombatEvents &events);
     void    SetInputsEnabled(bool enabled);
     void    ShowSkillStatistics();
     bool    ShowSection(const QString &id);
     QString CurrentSection() const;
     QString EmptyMessage() const;
-    void    UseWorkspaceNavigation();
+    void    UseWorkspaceNavigation(QComboBox *runPicker);
     bool    ExportSelected(const QString &path, QString &error) const;
 
 signals:
@@ -70,9 +72,12 @@ private:
     quint64                m_traceCount   = 0;
     QTabWidget            *m_tabs;
     QTableWidget          *m_history;
+    QComboBox             *m_runPicker = nullptr;
+    bool                   m_followTrace = false;
     desktop::HistoryChart *m_chart;
     QTableWidget          *m_damage;
     QLineEdit             *m_skillFilter;
+    QLabel                *m_noSkills;
     QTableWidget          *m_gains;
     QLabel                *m_hotspotSummary;
     QWidget               *m_hotspotPage;
@@ -92,6 +97,10 @@ private:
     const Entry *Baseline() const;
     void         FilterSkills();
     void         RefreshHistory();
+    void         RefreshRunPicker();
+    void         SyncRunPicker();
+    void         SelectRun(quint64 id);
+    void         ShowTraceSkills();
     void         ShowDetails();
     void         RenderSkills(QVector<Skill> skills, double total_damage, double total_seconds);
     void         ShowResultSkills(const SimulationResult &result);

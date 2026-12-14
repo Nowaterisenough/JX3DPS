@@ -1,20 +1,17 @@
 #include "equipment_panel.h"
 
-#include <array>
+#include <algorithm>
 #include <memory>
+#include <utility>
 
-#include <QApplication>
 #include <QButtonGroup>
-#include <QCoreApplication>
+#include <QComboBox>
 #include <QDialog>
-#include <QDir>
 #include <QFile>
-#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonParseError>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -23,9 +20,10 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
-#include <QShowEvent>
+#include <QSet>
+#include <QShortcut>
+#include <QStyledItemDelegate>
 #include <QSignalBlocker>
-#include <QStandardPaths>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QToolButton>
@@ -33,13 +31,17 @@
 #include <QVBoxLayout>
 
 #include "../choice_popup.h"
+#include "../icon_atlas.h"
+#include "../theme/text_combo_box.h"
 
 #include "equipment_detail_card.h"
 
 struct EquipmentPanel::Impl
 {
     QNetworkAccessManager           network;
-    QGridLayout                    *slotGrid        = nullptr;
+    QComboBox                      *level = nullptr;
+    QList<QPushButton *>            filters;
+    QLabel                         *previewTitle = nullptr;
     QListWidget                    *catalog         = nullptr;
     QListWidget                    *effects         = nullptr;
     QListWidget                    *skills          = nullptr;
@@ -50,7 +52,6 @@ struct EquipmentPanel::Impl
     QLabel                         *equippedCount   = nullptr;
     QToolButton                    *effectsToggle   = nullptr;
     QWidget                        *effectsContent  = nullptr;
-    desktop::ChoicePopup           *popup           = nullptr;
     desktop::ChoicePopup           *detailsPopup    = nullptr;
     QDialog                        *referenceDialog = nullptr;
     QLabel                         *selectedLabel   = nullptr;
@@ -64,10 +65,17 @@ struct EquipmentPanel::Impl
     QString                         activeSlot;
     QHash<QString, QToolButton *>   slotButtons;
     QHash<QString, QJsonObject>     loadout;
-    QHash<QString, QHash<QString, QJsonObject>> schoolLoadouts;
+    bool                            readOnly = false;
     QHash<QString, QPixmap>         iconCache;
     QHash<QNetworkReply *, QString> replies;
-    QJsonArray                      catalogData;
+    struct Candidate
+    {
+        QJsonObject item;
+        QStringList tags;
+        QString searchText;
+    };
+    QHash<QString, QList<Candidate>> bySlot;
+    QJsonObject pendingReference;
 };
 
 namespace {
@@ -96,104 +104,13 @@ QPixmap PlaceholderIcon(int iconId)
 
 QPixmap EmptySlotIcon(const QString &slot)
 {
-    QPixmap pixmap(40, 40);
-    pixmap.fill(Qt::transparent);
-    QPainter p(&pixmap);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(QColor("#71838c"), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p.setBrush(QColor("#233139"));
-    if (slot == QStringLiteral("帽子")) {
-        p.drawRoundedRect(QRectF(9, 11, 22, 19), 8, 8);
-        p.drawLine(6, 30, 34, 30);
-        p.drawLine(20, 11, 20, 23);
-    } else if (slot == QStringLiteral("上衣")) {
-        p.drawPolygon(QPolygon{
-            { 13, 8  },
-            { 7,  13 },
-            { 4,  22 },
-            { 11, 24 },
-            { 13, 18 },
-            { 13, 33 },
-            { 28, 33 },
-            { 28, 18 },
-            { 30, 24 },
-            { 36, 22 },
-            { 33, 13 },
-            { 27, 8  },
-            { 20, 13 }
-        });
-        p.drawLine(20, 14, 20, 31);
-    } else if (slot == QStringLiteral("下装")) {
-        p.drawPolygon(QPolygon{
-            { 10, 8  },
-            { 30, 8  },
-            { 29, 33 },
-            { 22, 33 },
-            { 20, 21 },
-            { 18, 33 },
-            { 11, 33 }
-        });
-        p.drawLine(11, 13, 29, 13);
-    } else if (slot == QStringLiteral("鞋子")) {
-        p.drawPolygon(QPolygon{
-            { 18, 8  },
-            { 29, 8  },
-            { 29, 31 },
-            { 8,  31 },
-            { 8,  26 },
-            { 17, 23 }
-        });
-        p.drawLine(19, 13, 28, 13);
-    } else if (slot == QStringLiteral("腰带")) {
-        p.drawRoundedRect(QRectF(5, 15, 30, 12), 2, 2);
-        p.drawRoundedRect(QRectF(16, 12, 9, 18), 2, 2);
-    } else if (slot == QStringLiteral("护腕")) {
-        p.drawPolygon(QPolygon{
-            { 12, 8  },
-            { 29, 11 },
-            { 27, 33 },
-            { 10, 29 }
-        });
-        p.drawLine(13, 16, 28, 19);
-        p.drawLine(12, 22, 27, 25);
-    } else if (slot.startsWith(QStringLiteral("戒指"))) {
-        p.drawEllipse(QRectF(10, 13, 20, 20));
-        p.drawPolygon(QPolygon{
-            { 20, 6  },
-            { 26, 12 },
-            { 20, 18 },
-            { 14, 12 }
-        });
-    } else if (slot == QStringLiteral("项链")) {
-        p.drawArc(QRectF(8, 3, 24, 25), 180 * 16, 180 * 16);
-        p.drawPolygon(QPolygon{
-            { 20, 25 },
-            { 25, 30 },
-            { 20, 36 },
-            { 15, 30 }
-        });
-    } else if (slot == QStringLiteral("腰坠")) {
-        p.drawLine(20, 5, 20, 12);
-        p.drawRoundedRect(QRectF(12, 12, 16, 18), 5, 5);
-        p.drawLine(16, 30, 14, 35);
-        p.drawLine(24, 30, 26, 35);
-    } else if (slot == QStringLiteral("武器")) {
-        p.drawPolygon(QPolygon{
-            { 29, 6  },
-            { 30, 15 },
-            { 15, 30 },
-            { 10, 25 }
-        });
-        p.drawLine(8, 21, 19, 32);
-        p.drawLine(13, 27, 7, 34);
-    } else {
-        p.drawRoundedRect(QRectF(11, 11, 19, 23), 5, 5);
-        p.drawLine(14, 7, 27, 7);
-        p.drawLine(14, 7, 17, 12);
-        p.drawLine(27, 7, 24, 12);
-        p.drawLine(13, 18, 28, 18);
-    }
-    return pixmap;
+    // The two rings have independent state but share the same artwork.
+    static const QHash<QString, QString> icons{
+        { "帽子", "hat" }, { "上衣", "jacket" }, { "腰带", "belt" }, { "护腕", "wrist" },
+        { "下装", "bottoms" }, { "鞋子", "shoes" }, { "项链", "necklace" }, { "腰坠", "pendant" },
+        { "戒指1", "ring" }, { "戒指2", "ring" }, { "武器", "weapon" }, { "特殊", "ranged" }
+    };
+    return QPixmap(QStringLiteral(":/desktop/equipment/slot_%1.png").arg(icons.value(slot)));
 }
 
 QStringList SocketLabels(const QJsonValue &value)
@@ -211,21 +128,98 @@ QStringList SocketLabels(const QJsonValue &value)
     return labels;
 }
 
+QString SlotLabel(const QString &slot)
+{
+    return slot == QStringLiteral("特殊") ? QStringLiteral("暗器") : slot;
+}
+
+QStringList AttributeTags(const QJsonObject &item)
+{
+    QStringList tags;
+    for (const auto &v : item.value("attributes").toArray()) {
+        const auto type = v.toObject().value("type").toString();
+        if (type.contains("CriticalStrike")) tags << QStringLiteral("会心");
+        else if (type.contains("CriticalDamagePower")) tags << QStringLiteral("会效");
+        else if (type.contains("Overcome")) tags << QStringLiteral("破防");
+        else if (type.contains("Strain")) tags << QStringLiteral("无双");
+        else if (type.contains("Haste")) tags << QStringLiteral("加速");
+        else if (!v.toObject().value("event").toString().isEmpty()) tags << QStringLiteral("特效");
+    }
+    if (!item.value("set").toObject().isEmpty()) tags << QStringLiteral("套装");
+    if (item.value("school") == QStringLiteral("精简")) tags << QStringLiteral("精简");
+    if (!desktop::equipment::ActiveSkill(item).isEmpty()) tags << QStringLiteral("特效");
+    if (item.value("legendary").toBool()) tags.prepend(QStringLiteral("橙武"));
+    tags.removeDuplicates();
+    return tags;
+}
+
+constexpr int IconRole = Qt::UserRole + 1;
+constexpr int TagsRole = Qt::UserRole + 2;
+constexpr int EquippedRole = Qt::UserRole + 3;
+
+void DrawItem(QPainter &p, const QRect &rect, const QWidget *owner, const QIcon &icon,
+              const QString &title, const QString &subtitle, int quality, bool selected, bool hovered, bool focused)
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    const auto accent = desktop::theme::AccentColor(owner);
+    const QRect row = rect.adjusted(1, 1, -1, -1);
+    p.setPen(focused ? QPen(accent, 1) : Qt::NoPen);
+    p.setBrush(selected ? desktop::theme::Blend(QColor(desktop::theme::Surface), accent, .22)
+                        : QColor(hovered ? "#33333a" : "#232327"));
+    p.drawRoundedRect(row, 6, 6);
+    const QRect art(row.x() + 7, row.center().y() - 16, 34, 34);
+    p.setPen(QPen(quality ? QColor(QualityColor(quality)) : QColor("#525765"), 1));
+    p.setBrush(QColor("#1b202a"));
+    p.drawRoundedRect(art, 4, 4);
+    icon.paint(&p, art.adjusted(1, 1, -1, -1));
+    const int left = art.right() + 10;
+    const int width = row.right() - left - 5;
+    auto font = owner->font();
+    font.setPixelSize(13);
+    font.setWeight(QFont::DemiBold);
+    p.setFont(font);
+    p.setPen(selected ? accent : QColor(desktop::theme::Text));
+    p.drawText(QRect(left, row.center().y() - 18, width, 19), Qt::AlignLeft | Qt::AlignVCenter,
+               p.fontMetrics().elidedText(title, Qt::ElideRight, width));
+    font.setPixelSize(11);
+    font.setWeight(QFont::Normal);
+    p.setFont(font);
+    p.setPen(QColor("#b1b2bd"));
+    p.drawText(QRect(left, row.center().y() + 1, width, 17), Qt::AlignLeft | Qt::AlignVCenter,
+               p.fontMetrics().elidedText(subtitle, Qt::ElideRight, width));
+    p.restore();
+}
+
 class SlotButton final : public QToolButton
 {
 public:
     using QToolButton::QToolButton;
+    QString summary;
+    int quality = 0;
 
 protected:
-    void paintEvent(QPaintEvent *event) override
+    void paintEvent(QPaintEvent *) override
     {
-        QToolButton::paintEvent(event);
         QPainter painter(this);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(227, 232, 240));
-        painter.drawPolygon(QPolygon{ QPoint(width() - 11, height() - 9),
-                                      QPoint(width() - 3, height() - 9),
-                                      QPoint(width() - 7, height() - 5) });
+        painter.setOpacity(isEnabled() ? 1. : .55);
+        DrawItem(painter, rect(), this, icon(), text(), summary, quality, isChecked(), underMouse(), hasFocus());
+    }
+};
+
+class CandidateDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return { 170, 53 }; }
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        const auto item = index.data(Qt::UserRole).toJsonObject();
+        const auto title = (index.data(EquippedRole).toBool() ? QStringLiteral("✓ ") : QString{}) + index.data().toString();
+        const auto summary = QStringLiteral("%1 品 · %2").arg(item.value("level").toInt()).arg(index.data(TagsRole).toString());
+        DrawItem(*painter, option.rect, option.widget, qvariant_cast<QIcon>(index.data(Qt::DecorationRole)), title, summary,
+                 item.value("quality").toInt(), option.state.testFlag(QStyle::State_Selected),
+                 option.state.testFlag(QStyle::State_MouseOver), option.state.testFlag(QStyle::State_HasFocus));
     }
 };
 
@@ -243,7 +237,6 @@ EquipmentPanel::~EquipmentPanel() = default;
 
 void EquipmentPanel::hideEvent(QHideEvent *event)
 {
-    d->popup->hide();
     d->detailsPopup->hide();
     d->referenceDialog->hide();
     QWidget::hideEvent(event);
@@ -256,18 +249,21 @@ void EquipmentPanel::BuildUi()
     root->setSpacing(6);
 
     auto *title_row = new QHBoxLayout();
-    auto *title     = new QLabel(QStringLiteral("太虚剑意"), this);
+    auto *heading = new QLabel(tr("配装总览"), this);
+    heading->setProperty("cardTitle", true);
+    title_row->addWidget(heading);
+    auto *title = new QLabel(this);
     title->setObjectName("equipmentSchool");
     title->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 600; color: #c4d9d2;"));
     d->equippedCount = new QLabel(QStringLiteral("0 / 12"), this);
     d->equippedCount->setObjectName(QStringLiteral("equippedCount"));
     d->equippedCount->setStyleSheet(QStringLiteral("color: #84979e; font-size: 11px;"));
-    d->sourceLabel = new QLabel(QStringLiteral("读取中…"), this);
-    d->sourceLabel->setWordWrap(true);
+    d->sourceLabel = new QLabel(this);
     d->sourceLabel->setStyleSheet(QStringLiteral("font-size: 10px; color: #8d99a8;"));
     title_row->addWidget(title);
     title_row->addWidget(d->equippedCount);
     title_row->addStretch();
+    title_row->addWidget(d->sourceLabel);
     auto *references = new QToolButton(this);
     references->setObjectName(QStringLiteral("equipmentReferences"));
     references->setText(QStringLiteral("资料"));
@@ -284,107 +280,171 @@ void EquipmentPanel::BuildUi()
     auto *tabs             = new QTabWidget(d->referenceDialog);
     reference_layout->addWidget(tabs);
     connect(references, &QToolButton::clicked, this, [this] {
+        PopulateReferences();
         d->referenceDialog->show();
         d->referenceDialog->raise();
         d->referenceDialog->activateWindow();
     });
-    auto *equipment_tab    = new QWidget(this);
-    auto *equipment_layout = new QVBoxLayout(equipment_tab);
-    equipment_layout->setContentsMargins(0, 0, 0, 0);
-    equipment_layout->setSpacing(6);
-
-    auto *sidebar = new QVBoxLayout;
-    sidebar->setSpacing(6);
-    equipment_layout->addLayout(sidebar);
-
-    auto *slots_widget = new QWidget(equipment_tab);
-    slots_widget->setObjectName(QStringLiteral("equipmentSlots"));
-    slots_widget->setToolTip(QStringLiteral("点击部位图标更换装备"));
-    d->slotGrid = new QGridLayout(slots_widget);
-    d->slotGrid->setContentsMargins(0, 0, 0, 0);
-    d->slotGrid->setHorizontalSpacing(4);
-    d->slotGrid->setVerticalSpacing(3);
-    for (const auto &[text, COLUMN] :
-         {
-             std::pair{ QStringLiteral("防具"),        0 },
-             std::pair{ QStringLiteral("首饰 / 兵器"), 3 }
-    })
-    {
-        auto *label = new QLabel(text, slots_widget);
-        label->setStyleSheet(QStringLiteral("color: #8da4ac; font-size: 11px;"));
-        label->setAlignment(Qt::AlignCenter);
-        d->slotGrid->addWidget(label, 0, COLUMN, 1, 2);
-    }
-    auto *divider = new QFrame(slots_widget);
-    divider->setFixedWidth(1);
-    divider->setStyleSheet(QStringLiteral("background: #2c3b43;"));
-    d->slotGrid->addWidget(divider, 0, 2, 4, 1);
-    auto *slot_selection = new QButtonGroup(this);
-    slot_selection->setExclusive(true);
-    // Keep stable slot identifiers while arranging armor and accessories in two columns each.
-    const std::array<QPoint, 12> POSITIONS{
-        { { 0, 1 }, { 1, 1 }, { 1, 2 }, { 0, 2 }, { 0, 3 }, { 1, 3 }, { 3, 1 }, { 4, 1 }, { 3, 2 }, { 4, 2 }, { 3, 3 }, { 4, 3 } }
-    };
-    for (int i = 0; i < kSlots.size(); ++i) {
-        const QString &slot        = kSlots.at(i);
-        auto          *cell        = new QWidget(slots_widget);
-        auto          *cell_layout = new QVBoxLayout(cell);
-        cell_layout->setContentsMargins(0, 1, 0, 1);
-        cell_layout->setSpacing(1);
-        auto *button = new SlotButton(cell);
+    auto *columns = new QHBoxLayout;
+    columns->setSpacing(12);
+    root->addLayout(columns, 1);
+    auto *rail = new QScrollArea(this);
+    rail->setObjectName("equipmentSlotsScroll");
+    rail->setWidgetResizable(true);
+    rail->setFrameShape(QFrame::NoFrame);
+    rail->setFixedWidth(196);
+    rail->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *slotList = new QWidget;
+    slotList->setObjectName("equipmentSlots");
+    auto *rows = new QVBoxLayout(slotList);
+    rows->setContentsMargins(0, 0, 5, 0);
+    rows->setSpacing(2);
+    auto *slotSelection = new QButtonGroup(this);
+    // Keep existing slot IDs and saved loadouts. The UI follows the armour, jewellery, ranged, weapon order.
+    for (int i : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 10}) {
+        const auto &slot = kSlots.at(i);
+        auto *button = new SlotButton(slotList);
         button->setObjectName(QStringLiteral("equipmentSlot%1").arg(i));
         button->setProperty("equipmentSlot", slot);
-        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        button->setIconSize(QSize(36, 36));
-        button->setFixedSize(44, 44);
         button->setCheckable(true);
-        slot_selection->addButton(button);
         button->setCursor(Qt::PointingHandCursor);
-        cell_layout->addWidget(button, 0, Qt::AlignHCenter);
-        auto *caption = new QLabel(slot, cell);
-        caption->setStyleSheet(QStringLiteral("font-size: 11px; color: #b2c0c8;"));
-        caption->setAlignment(Qt::AlignCenter);
-        cell_layout->addWidget(caption);
+        button->setMinimumHeight(44);
+        button->setMaximumHeight(60);
+        button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+        slotSelection->addButton(button);
+        rows->addWidget(button, 1);
         d->slotButtons.insert(slot, button);
         UpdateSlotButton(slot);
         connect(button, &QToolButton::clicked, this, [this, slot] { OpenSlot(slot); });
-        d->slotGrid->addWidget(cell, POSITIONS[i].y(), POSITIONS[i].x());
     }
-    sidebar->addWidget(slots_widget);
+    rail->setWidget(slotList);
+    columns->addWidget(rail);
 
-    auto *selection_row = new QHBoxLayout;
-    d->selectedLabel    = new QLabel(QStringLiteral("点击图标选择装备"), equipment_tab);
-    d->selectedLabel->setObjectName(QStringLiteral("selectedEquipment"));
-    d->selectedLabel->setWordWrap(true);
+    auto *workspace = new QVBoxLayout;
+    workspace->setSpacing(10);
+    columns->addLayout(workspace, 1);
+    auto *current = new QHBoxLayout;
+    d->selectedLabel = new QLabel(tr("未装备"), this);
+    d->selectedLabel->setObjectName("selectedEquipment");
+    d->selectedLabel->setTextFormat(Qt::PlainText);
     d->selectedLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    selection_row->addWidget(d->selectedLabel, 1);
-    d->viewDetails = new QToolButton(equipment_tab);
-    d->viewDetails->setObjectName(QStringLiteral("viewEquipmentDetails"));
-    d->viewDetails->setText(QStringLiteral("详情"));
-    d->viewDetails->setAutoRaise(true);
+    d->selectedLabel->setProperty("cardTitle", true);
+    current->addWidget(d->selectedLabel, 1);
+    d->viewDetails = new QToolButton(this);
+    d->viewDetails->setObjectName("viewEquipmentDetails");
+    d->viewDetails->setText(tr("已选详情"));
     d->viewDetails->setEnabled(false);
-    selection_row->addWidget(d->viewDetails);
-    sidebar->addLayout(selection_row);
+    current->addWidget(d->viewDetails);
+    d->clear = new QPushButton(tr("卸下"), this);
+    d->clear->setObjectName("clearEquipment");
+    d->clear->setAutoDefault(false);
+    d->clear->setEnabled(false);
+    current->addWidget(d->clear);
+    workspace->addLayout(current);
+    connect(d->clear, &QPushButton::clicked, this, [this] { SetSlotItem(d->activeSlot, {}); });
+
+    auto *searchRow = new QHBoxLayout;
+    d->search = new QLineEdit(this);
+    d->search->setObjectName("equipmentSearch");
+    d->search->setPlaceholderText(tr("搜索装备名称、品级或属性"));
+    d->search->setAccessibleName(tr("搜索候选装备"));
+    d->search->setClearButtonEnabled(true);
+    d->level = new desktop::TextComboBox(this);
+    d->level->setObjectName("equipmentLevel");
+    d->level->setAccessibleName(tr("筛选装备品级"));
+    d->level->setMinimumWidth(116);
+    searchRow->addWidget(d->search, 1);
+    searchRow->addWidget(d->level);
+    workspace->addLayout(searchRow);
+    auto *tags = new QHBoxLayout;
+    tags->setSpacing(5);
+    for (const auto &name : {tr("会心"), tr("会效"), tr("破防"), tr("无双"), tr("加速"), tr("套装"), tr("精简")}) {
+        auto *button = new QPushButton(name, this);
+        button->setObjectName("equipmentFilter/" + name);
+        button->setAutoDefault(false);
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setToolTip(tr("筛选含“%1”的装备，所选条件需同时满足").arg(name));
+        tags->addWidget(button, 1);
+        d->filters.push_back(button);
+        connect(button, &QPushButton::toggled, this, &EquipmentPanel::FilterCandidates);
+    }
+    auto *reset = new QToolButton(this);
+    reset->setObjectName("resetEquipmentFilters");
+    reset->setText(tr("重置"));
+    reset->setToolTip(tr("清空所有筛选，保留已选装备"));
+    tags->addWidget(reset);
+    workspace->addLayout(tags);
+    connect(reset, &QToolButton::clicked, this, &EquipmentPanel::ResetFilters);
+    connect(d->search, &QLineEdit::textChanged, this, &EquipmentPanel::FilterCandidates);
+    connect(d->level, &QComboBox::currentIndexChanged, this, &EquipmentPanel::FilterCandidates);
+
+    auto *content = new QHBoxLayout;
+    content->setSpacing(12);
+    workspace->addLayout(content, 1);
+    auto *detailColumn = new QVBoxLayout;
+    auto *listColumn = new QVBoxLayout;
+    content->addLayout(detailColumn, 11);
+    content->addLayout(listColumn, 10);
+    d->previewTitle = new QLabel(tr("候选详情"), this);
+    d->previewTitle->setProperty("muted", true);
+    detailColumn->addWidget(d->previewTitle);
+    d->preview = new desktop::EquipmentDetailCard(this, true);
+    d->preview->setObjectName("equipmentCandidateDetails");
+    d->preview->setMinimumSize(0, 0);
+    d->preview->icon = [this](int id) { return RequestIcon(id).pixmap(24, 24); };
+    detailColumn->addWidget(d->preview, 1);
+    d->pickerTitle = new QLabel(this);
+    d->pickerTitle->setObjectName("equipmentChoiceCount");
+    d->pickerTitle->setProperty("muted", true);
+    listColumn->addWidget(d->pickerTitle);
+    d->catalog = new QListWidget(this);
+    d->catalog->setObjectName("equipmentChoices");
+    d->catalog->setAccessibleName(tr("候选装备"));
+    d->catalog->setIconSize({36, 36});
+    d->catalog->setItemDelegate(new CandidateDelegate(d->catalog));
+    d->catalog->setMouseTracking(true);
+    d->catalog->setUniformItemSizes(true);
+    d->catalog->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    d->catalog->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    d->catalog->setMinimumSize(0, 0);
+    d->catalog->setCursor(Qt::PointingHandCursor);
+    listColumn->addWidget(d->catalog, 1);
+    d->emptyResults = new QLabel(tr("没有匹配的装备\n请调整筛选条件或点击重置"), this);
+    d->emptyResults->setAlignment(Qt::AlignCenter);
+    d->emptyResults->setProperty("muted", true);
+    listColumn->addWidget(d->emptyResults, 1);
+    d->emptyResults->hide();
+    connect(d->catalog, &QListWidget::itemClicked, this, &EquipmentPanel::EquipCandidate);
+    connect(d->catalog, &QListWidget::currentItemChanged, this, &EquipmentPanel::PreviewCandidate);
+    connect(d->catalog, &QListWidget::itemEntered, this, [this](QListWidgetItem *item) {
+        d->catalog->setCurrentItem(item);
+    });
+    connect(d->catalog, &QListWidget::itemActivated, this, &EquipmentPanel::EquipCandidate);
+    connect(d->search, &QLineEdit::returnPressed, this, [this] { EquipCandidate(d->catalog->currentItem()); });
+    for (const auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+        auto *accept = new QShortcut(QKeySequence(key), d->catalog);
+        accept->setContext(Qt::WidgetShortcut);
+        connect(accept, &QShortcut::activated, this, [this] { EquipCandidate(d->catalog->currentItem()); });
+    }
+    auto *hint = new QLabel(tr("单击选择 · 方向键预览 · 回车确认"), this);
+    hint->setProperty("muted", true);
+    listColumn->addWidget(hint);
+
     d->detailsPopup = new desktop::ChoicePopup(this);
-    d->detailsPopup->setObjectName(QStringLiteral("equipmentDetailsPopup"));
-    auto *details_layout = new QVBoxLayout(d->detailsPopup);
-    details_layout->setContentsMargins(1, 1, 1, 1);
-    d->details       = new desktop::EquipmentDetailCard(d->detailsPopup);
-    d->details->icon = [this](int id) {
-        return RequestIcon(id).pixmap(32, 32);
+    d->detailsPopup->setObjectName("equipmentDetailsPopup");
+    auto *detailsLayout = new QVBoxLayout(d->detailsPopup);
+    detailsLayout->setContentsMargins(1, 1, 1, 1);
+    d->details = new desktop::EquipmentDetailCard(d->detailsPopup);
+    d->details->icon = d->preview->icon;
+    d->details->enhance = d->preview->enhance = [this](const QJsonObject &item) {
+        SetSlotItem(d->activeSlot, item);
     };
-    d->details->setObjectName(QStringLiteral("equipmentDetails"));
-    d->details->setOpenLinks(false);
-    d->details->setMinimumHeight(180);
-    d->details->SetContentHtml(ItemDetails({}, QStringLiteral("装备")));
-    details_layout->addWidget(d->details);
+    d->details->setObjectName("equipmentDetails");
+    detailsLayout->addWidget(d->details);
     d->detailsPopup->Watch(d->details);
     connect(d->viewDetails, &QToolButton::clicked, this, [this] {
-        if (d->detailsPopup->isVisible()) {
-            d->detailsPopup->hide();
-        } else {
-            d->detailsPopup->Open(d->viewDetails, { 750, 900 }, d->details, desktop::ChoicePopup::BESIDE);
-        }
+        d->detailsPopup->Open(d->viewDetails, { 750, 900 }, d->details, desktop::ChoicePopup::BESIDE);
     });
 
     d->effectsToggle = new QToolButton(this);
@@ -393,12 +453,12 @@ void EquipmentPanel::BuildUi()
     d->effectsToggle->setAutoRaise(true);
     d->effectsToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     d->effectsToggle->setArrowType(Qt::RightArrow);
-    sidebar->addWidget(d->effectsToggle);
+    detailColumn->addWidget(d->effectsToggle);
     d->effectsContent   = new QWidget(this);
     auto *effect_layout = new QVBoxLayout(d->effectsContent);
     effect_layout->setContentsMargins(0, 0, 0, 0);
     effect_layout->setSpacing(4);
-    sidebar->addWidget(d->effectsContent);
+    detailColumn->addWidget(d->effectsContent);
     d->effectsContent->hide();
     connect(d->effectsToggle, &QToolButton::toggled, this, [this](bool expanded) {
         d->effectsToggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
@@ -421,81 +481,6 @@ void EquipmentPanel::BuildUi()
     effect_layout->addWidget(d->effects);
     d->sourceLabel->setToolTip(QStringLiteral("装备选择用于预览；模拟属性以「属性」页为准。"));
 
-    d->popup           = new desktop::ChoicePopup(this);
-    auto *popup_layout = new QVBoxLayout(d->popup);
-    popup_layout->setContentsMargins(10, 10, 10, 10);
-    popup_layout->setSpacing(8);
-    auto *picker_header = new QHBoxLayout;
-    d->pickerTitle      = new QLabel(d->popup);
-    d->pickerTitle->setStyleSheet(QStringLiteral("font-weight: 600; color: #f4c76b;"));
-    d->clear = new QPushButton(QStringLiteral("卸下装备"), d->popup);
-    d->clear->setObjectName(QStringLiteral("clearEquipment"));
-    d->clear->setAutoDefault(false);
-    picker_header->addWidget(d->pickerTitle, 1);
-    picker_header->addWidget(d->clear);
-    popup_layout->addLayout(picker_header);
-    d->search = new QLineEdit(d->popup);
-    d->search->setObjectName(QStringLiteral("equipmentSearch"));
-    d->search->setPlaceholderText(QStringLiteral("搜索名称、属性或来源"));
-    auto *body       = new QHBoxLayout;
-    auto *candidates = new QVBoxLayout;
-    candidates->addWidget(d->search);
-    d->catalog = new QListWidget(d->popup);
-    d->catalog->setObjectName(QStringLiteral("equipmentChoices"));
-    d->catalog->setViewMode(QListView::IconMode);
-    d->catalog->setIconSize(QSize(48, 48));
-    d->catalog->setGridSize(QSize(80, 86));
-    d->catalog->setResizeMode(QListView::Adjust);
-    d->catalog->setMovement(QListView::Static);
-    d->catalog->setWordWrap(true);
-    d->catalog->setMouseTracking(true);
-    d->catalog->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    d->catalog->setMinimumSize(0, 0);
-    d->catalog->setStyleSheet(QStringLiteral("QListWidget { background: #1a2029; border: 1px solid #303a49; }"
-                                             "QListWidget::item { color: #cbd5e1; padding: 2px; }"
-                                             "QListWidget::item:selected { background: #3b4657; }"));
-    connect(d->catalog, &QListWidget::itemClicked, this, &EquipmentPanel::EquipCandidate);
-    const auto PREVIEW_ITEM = [this](QListWidgetItem *item) {
-        d->preview->SetContentHtml(item ? ItemDetails(item->data(Qt::UserRole).toJsonObject(), d->activeSlot) : QString());
-    };
-    connect(d->catalog, &QListWidget::currentItemChanged, this, [PREVIEW_ITEM](QListWidgetItem *item) {
-        PREVIEW_ITEM(item);
-    });
-    connect(d->catalog, &QListWidget::itemEntered, this, PREVIEW_ITEM);
-    candidates->addWidget(d->catalog, 1);
-    d->emptyResults = new QLabel(QStringLiteral("当前部位没有匹配装备"), d->popup);
-    d->emptyResults->setAlignment(Qt::AlignCenter);
-    candidates->addWidget(d->emptyResults);
-    body->addLayout(candidates, 1);
-    d->preview       = new desktop::EquipmentDetailCard(d->popup);
-    d->preview->icon = [this](int id) {
-        return RequestIcon(id).pixmap(32, 32);
-    };
-    d->preview->setObjectName(QStringLiteral("equipmentCandidateDetails"));
-    d->preview->setOpenLinks(false);
-    d->preview->setMinimumSize(0, 0);
-    body->addWidget(d->preview, 3);
-    popup_layout->addLayout(body, 1);
-    auto *picker_hint = new QLabel(QStringLiteral("单击或回车选择 · Esc 取消"), d->popup);
-    picker_hint->setStyleSheet(QStringLiteral("color: #9ca8b8; font-size: 11px;"));
-    popup_layout->addWidget(picker_hint);
-    for (QWidget *widget : std::initializer_list<QWidget *>{ d->catalog, d->search, d->preview, d->clear }) {
-        d->popup->Watch(widget);
-    }
-    d->popup->acceptChoice = [this] {
-        if (d->clear->hasFocus()) {
-            d->clear->click();
-        } else {
-            EquipCandidate(d->catalog->currentItem());
-        }
-    };
-    connect(d->search, &QLineEdit::textChanged, this, &EquipmentPanel::FilterCandidates);
-    connect(d->clear, &QPushButton::clicked, this, [this] {
-        const QString slot = d->activeSlot;
-        d->popup->hide();
-        SetSlotItem(slot, {});
-    });
-
     const auto CREATE_ICON_LIST = [tabs](const QString &title) {
         auto *list = new QListWidget(tabs);
         list->setViewMode(QListView::IconMode);
@@ -513,41 +498,119 @@ void EquipmentPanel::BuildUi()
     d->skills  = CREATE_ICON_LIST(QStringLiteral("技能"));
     d->talents = CREATE_ICON_LIST(QStringLiteral("奇穴"));
     d->recipes = CREATE_ICON_LIST(QStringLiteral("秘籍"));
-    root->addWidget(equipment_tab);
-    root->addWidget(d->sourceLabel);
 }
 
-void EquipmentPanel::SetSeasonSchool(const QString &name, const QString &faction, const QString &major, const QString &kind, const QJsonObject &reference)
+namespace {
+struct EquipmentCatalog
 {
-    const auto prior = property("seasonSchool").toString();
-    if (prior == name) {
-        return;
+    QJsonArray all;
+    QHash<QString, QJsonObject> byId;
+
+    EquipmentCatalog()
+    {
+        QFile file(":/desktop/equipment50.z");
+        if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("missing 50-level equipment");
+        all = QJsonDocument::fromJson(qUncompress(file.readAll())).array();
+        for (const auto &value : all) {
+            const auto item = value.toObject();
+            byId.insert(item.value("id").toString(), item);
+        }
     }
-    if (!prior.isEmpty()) {
-        d->schoolLoadouts[prior] = d->loadout;
+};
+
+const EquipmentCatalog &Catalog()
+{
+    static const EquipmentCatalog catalog;
+    return catalog;
+}
+
+bool Eligible(const QJsonObject &item, const QString &faction, const QString &major, const QString &kind)
+{
+    const auto school = item.value("school").toString();
+    const auto stat = item.value("kind").toString();
+    return (school == faction || school == "精简" || school == "通用") && (stat == major || stat == kind);
+}
+} // namespace
+
+QJsonObject EquipmentPanel::Selection(const QJsonObject &items)
+{
+    QJsonObject result;
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        const auto item = it.value().toObject();
+        QJsonObject selected{{"id", item.value("id")}, {"refine_level", item.value("refine_level")},
+                             {"stone_levels", item.value("stone_levels")}};
+        if (item.contains("attached_enchant")) selected.insert("attached_enchant", item.value("attached_enchant"));
+        result.insert(it.key(), selected);
     }
+    return result;
+}
+
+bool EquipmentPanel::ResolveSelection(const QJsonObject &selection, const QString &faction, const QString &major,
+                                      const QString &kind, QJsonObject &items, QString &error)
+{
+    // Save only IDs and upgrades. Never trust stats or item descriptions supplied by an imported profile.
+    QJsonObject resolved;
+    for (auto it = selection.begin(); it != selection.end(); ++it) {
+        const auto slot = it.key();
+        const auto spec = it.value().toObject();
+        auto item = Catalog().byId.value(spec.value("id").toString());
+        const auto level = spec.value("refine_level").toInt(-1);
+        const auto stones = spec.value("stone_levels").toArray();
+        const auto enchant = spec.value("attached_enchant");
+        if (!enchant.isUndefined()) {
+            if (!desktop::equipment::Enchants(slot).contains(enchant.toString())) {
+                error = tr("%1的大附魔与部位不匹配。").arg(SlotLabel(slot));
+                return false;
+            }
+            item.insert("attached_enchant", enchant);
+        }
+        if (!kSlots.contains(slot) || item.isEmpty() || !Eligible(item, faction, major, kind) ||
+            SlotForItem(item) != (slot == "戒指2" ? QStringLiteral("戒指1") : slot) || spec.size() != (enchant.isUndefined() ? 3 : 4) ||
+            level < 0 || level > item.value("max_refine").toInt() || !spec.value("stone_levels").isArray() ||
+            stones.size() != item.value("diamonds").toArray().size() ||
+            std::any_of(stones.cbegin(), stones.cend(), [](const QJsonValue &stone) {
+                return stone.toInt(-1) < 0 || stone.toInt() > desktop::equipment::MaxStoneLevel;
+            })) {
+            error = tr("%1的装备、精炼等级或五行石与当前心法不符。").arg(SlotLabel(slot));
+            return false;
+        }
+        item.insert("refine_level", level);
+        item.insert("stone_levels", stones);
+        resolved.insert(slot, item);
+    }
+    items = resolved;
+    return true;
+}
+
+void EquipmentPanel::SetReadOnly(bool readOnly)
+{
+    d->readOnly = readOnly;
+    d->clear->setEnabled(!readOnly && d->loadout.contains(d->activeSlot));
+    for (auto *card : {d->details, d->preview}) {
+        card->setTextInteractionFlags(readOnly ? Qt::TextSelectableByMouse : Qt::TextBrowserInteraction);
+    }
+    PreviewCandidate(d->catalog->currentItem());
+}
+
+void EquipmentPanel::SetSeasonSchool(const QString &name, const QString &faction, const QString &major, const QString &kind,
+                                     const QJsonObject &reference, const QJsonObject &items)
+{
+    const bool changed = property("seasonSchool").toString() != name;
+    if (!changed && Loadout().value("items") == items) return;
     d->detailsPopup->hide();
-    setProperty("seasonSchool", name);
-    static const QJsonArray catalog = [] {
-        QFile f(":/desktop/equipment50.z");
-        if (!f.open(QIODevice::ReadOnly)) {
-            throw std::runtime_error("missing 50-level equipment");
+    if (changed) {
+        setProperty("seasonSchool", name);
+        QJsonArray candidates;
+        for (const auto &value : Catalog().all) {
+            if (Eligible(value.toObject(), faction, major, kind)) candidates.append(value);
         }
-        return QJsonDocument::fromJson(qUncompress(f.readAll())).array();
-    }();
-    QJsonArray items;
-    for (const auto &value : catalog) {
-        auto       item   = value.toObject();
-        const auto school = item["school"].toString();
-        const auto stat   = item["kind"].toString();
-        if ((school == faction || school == "精简" || school == "通用") && (stat == major || stat == kind)) {
-            items.append(item);
-        }
+        IndexCatalog(candidates);
+        d->sourceLabel->setText(tr("苍生铸世 · %1 件候选").arg(candidates.size()));
+        d->pendingReference = reference;
+        if (d->referenceDialog->isVisible()) PopulateReferences();
     }
-    auto snapshot                 = reference;
-    snapshot["equipment_catalog"] = items;
-    PopulateFromSnapshot(snapshot);
-    d->loadout = d->schoolLoadouts.value(name);
+    d->loadout.clear();
+    for (auto it = items.begin(); it != items.end(); ++it) d->loadout.insert(it.key(), it.value().toObject());
     for (const auto &slot : kSlots) {
         UpdateSlotButton(slot);
     }
@@ -555,7 +618,7 @@ void EquipmentPanel::SetSeasonSchool(const QString &name, const QString &faction
     findChild<QLabel *>("equipmentSchool")->setText(name);
     d->referenceDialog->setWindowTitle(name + " · 技能资料");
     findChild<QToolButton *>("equipmentReferences")->setToolTip(name + " · 技能、奇穴与秘籍");
-    d->sourceLabel->setText(QStringLiteral("苍生铸世 · %1 件候选").arg(items.size()));
+    OpenSlot(d->activeSlot.isEmpty() ? kSlots.first() : d->activeSlot);
 }
 QString EquipmentPanel::SlotForItem(const QJsonObject &item)
 {
@@ -593,16 +656,38 @@ QString EquipmentPanel::IconUrl(int icon_id)
     return QStringLiteral("https://icon.jx3box.com/icon/%1.png").arg(icon_id);
 }
 
-void EquipmentPanel::PopulateFromSnapshot(const QJsonObject &snapshot)
+void EquipmentPanel::IndexCatalog(const QJsonArray &items)
 {
-    d->popup->hide();
-    d->catalog->clear();
-    d->effects->clear();
+    // Index the school once. Filtering shouldn't build and parse a rich tooltip for every item on every key.
+    d->bySlot.clear();
+    for (const auto &value : items) {
+        const auto item = value.toObject();
+        const auto tags = AttributeTags(item);
+        QStringList words = tags;
+        for (const auto *key : {"name", "school", "kind", "type", "magic_type"})
+            words << item.value(key).toString();
+        words << QString::number(item.value("level").toInt()) << item.value("set").toObject().value("name").toString();
+        words << SocketLabels(item.value("diamonds"));
+        words << desktop::equipment::ActiveSkill(item);
+        const auto swords = item.value("swords").toObject();
+        if (!swords.isEmpty()) {
+            words << QStringLiteral("轻剑 重剑") << swords["light"].toObject()["name"].toString()
+                  << swords["heavy"].toObject()["name"].toString();
+        }
+        for (const auto &attribute : item.value("attributes").toArray())
+            words << desktop::EquipmentDetailCard::PlainDescription(attribute.toObject().value("label").toString());
+        d->bySlot[SlotForItem(item)].append({item, tags, words.join(' ')});
+    }
+}
+
+void EquipmentPanel::PopulateReferences()
+{
+    // Defer skill and talent icons until the reference window is opened.
+    if (d->pendingReference.isEmpty()) return;
+    const auto snapshot = std::exchange(d->pendingReference, QJsonObject{});
     d->skills->clear();
     d->talents->clear();
     d->recipes->clear();
-    d->catalogData = snapshot.value(QStringLiteral("equipment_catalog")).toArray();
-
     const auto SKILL   = snapshot.value(QStringLiteral("skill")).toObject();
     const auto REMARKS = SKILL.value(QStringLiteral("remarks")).toArray();
     for (const auto &remark_value : REMARKS) {
@@ -648,121 +733,135 @@ void EquipmentPanel::PopulateFromSnapshot(const QJsonObject &snapshot)
                     ITEM.value(QStringLiteral("description")).toString(),
                     ITEM.value(QStringLiteral("icon_id")).toInt());
     }
-
-    UpdateEffects();
 }
 
 void EquipmentPanel::EquipCandidate(QListWidgetItem *item)
 {
-    if (item == nullptr) {
-        return;
+    if (item) {
+        SetSlotItem(d->activeSlot, desktop::equipment::Candidate(item->data(Qt::UserRole).toJsonObject(), d->loadout.value(d->activeSlot)));
     }
-    const auto    object = item->data(Qt::UserRole).toJsonObject();
-    const QString slot   = d->activeSlot;
-    d->popup->hide();
-    SetSlotItem(slot, object);
 }
 
 void EquipmentPanel::SetSlotItem(const QString &slot, const QJsonObject &item)
 {
-    if (!d->slotButtons.contains(slot)) {
-        return;
-    }
-    const bool CHANGED = d->loadout.value(slot) != item;
-    if (item.isEmpty()) {
-        d->loadout.remove(slot);
-    } else {
-        d->loadout.insert(slot, item);
-    }
+    if (d->readOnly || !d->slotButtons.contains(slot) || d->loadout.value(slot) == item) return;
+    if (item.isEmpty()) d->loadout.remove(slot);
+    else d->loadout.insert(slot, item);
     UpdateSlotButton(slot);
-    d->selectedLabel->setText(slot + QStringLiteral("：") +
-                              (item.isEmpty() ? QStringLiteral("未装备") : item.value("name").toString()));
-    d->viewDetails->setEnabled(!item.isEmpty());
-    d->details->SetContentHtml(ItemDetails(item, slot));
     UpdateEffects();
-    if (CHANGED) {
-        emit LoadoutChanged(Loadout());
+    for (int i = 0; i < d->catalog->count(); ++i) {
+        auto *entry = d->catalog->item(i);
+        const bool equipped = entry->data(Qt::UserRole).toJsonObject().value("id") == item.value("id");
+        if (entry->data(EquippedRole).toBool() != equipped) entry->setData(EquippedRole, equipped);
     }
+    PreviewCandidate(d->catalog->currentItem());
+    emit LoadoutChanged(Loadout());
 }
 
 void EquipmentPanel::UpdateSlotButton(const QString &slot)
 {
-    auto *button = d->slotButtons.value(slot, nullptr);
-    if (button == nullptr) {
-        return;
+    auto *button = static_cast<SlotButton *>(d->slotButtons.value(slot));
+    const auto item = d->loadout.value(slot);
+    const auto name = item.value("name").toString();
+    const auto label = SlotLabel(slot);
+    button->summary = item.isEmpty() ? tr("未装备") : name;
+    button->quality = item.value("quality").toInt();
+    button->setText(item.isEmpty() ? label : tr("%1   %2 品").arg(label).arg(item.value("level").toInt()));
+    const int refine = item.value("refine_level").toInt();
+    const auto stones = item.value("stone_levels").toArray();
+    const auto filled = std::count_if(stones.cbegin(), stones.cend(), [](const QJsonValue &v) { return v.toInt() > 0; });
+    QStringList upgrades;
+    if (refine) upgrades << tr("精炼 %1").arg(refine);
+    if (filled) upgrades << tr("镶嵌 %1/%2").arg(filled).arg(stones.size());
+    const auto status = upgrades.isEmpty() ? QString() : "  ·  " + upgrades.join("  ·  ");
+    button->setAccessibleName(label + " · " + button->summary + status);
+    button->setIcon(item.isEmpty() ? QIcon(EmptySlotIcon(slot)) : RequestIcon(item.value("icon_id").toInt(), slot));
+    if (d->activeSlot == slot) {
+        d->selectedLabel->setText(label + "  ·  " + button->summary + status);
+        d->selectedLabel->setToolTip(d->selectedLabel->text());
+        d->viewDetails->setEnabled(!item.isEmpty());
+        d->clear->setEnabled(!d->readOnly && !item.isEmpty());
+        d->details->SetItem(item, Loadout().value("items").toObject(), slot);
     }
-    const auto    ITEM    = d->loadout.value(slot);
-    const QString NAME    = ITEM.value(QStringLiteral("name")).toString();
-    const int     ICON_ID = ITEM.value(QStringLiteral("icon_id")).toInt();
-    button->setText(slot);
-    button->setAccessibleName(slot + QStringLiteral("：") + (NAME.isEmpty() ? QStringLiteral("未装备") : NAME));
-    button->setToolTip(ItemDetails(ITEM, slot));
-    button->setIcon(ITEM.isEmpty() ? QIcon(EmptySlotIcon(slot)) : RequestIcon(ICON_ID));
-    button->setStyleSheet(
-        QStringLiteral("QToolButton { background: #202631; border: 1px solid %1; border-radius: 4px; padding: 2px; }"
-                       "QToolButton:hover, QToolButton:focus { background: #2b3442; border: 1px solid #f4c76b; }"
-                       "QToolButton:checked { background: #34443e; border: 2px solid #85bfa8; }")
-            .arg(ITEM.isEmpty() ? QStringLiteral("#536071") : QualityColor(ITEM.value("quality").toInt())));
 }
 
 void EquipmentPanel::OpenSlot(const QString &slot)
 {
-    if (d->popup->isVisible() && d->activeSlot == slot) {
-        d->popup->hide();
-        return;
-    }
-    d->popup->hide();
     d->detailsPopup->hide();
-    d->activeSlot       = slot;
-    const auto EQUIPPED = d->loadout.value(slot);
-    d->selectedLabel->setText(slot + QStringLiteral("：") +
-                              (EQUIPPED.isEmpty() ? QStringLiteral("未装备") : EQUIPPED.value("name").toString()));
-    d->viewDetails->setEnabled(!EQUIPPED.isEmpty());
-    d->details->SetContentHtml(ItemDetails(d->loadout.value(slot), slot));
-    d->clear->setEnabled(d->loadout.contains(slot));
-    const QSignalBlocker BLOCKER(d->search);
-    d->search->clear();
-    FilterCandidates();
-    d->popup->Open(d->slotButtons.value(slot), { 980, 720 }, d->catalog, desktop::ChoicePopup::BESIDE);
-    d->catalog->scrollToItem(d->catalog->currentItem());
+    d->activeSlot = slot;
+    d->slotButtons.value(slot)->setChecked(true);
+    UpdateSlotButton(slot);
+    const auto type = slot == "戒指2" ? QStringLiteral("戒指1") : slot;
+    const QSignalBlocker blocker(d->level);
+    d->level->clear();
+    d->level->addItem(tr("全部品级"), 0);
+    QSet<int> levels;
+    for (const auto &candidate : std::as_const(d->bySlot)[type]) levels.insert(candidate.item.value("level").toInt());
+    auto sorted = levels.values();
+    std::ranges::sort(sorted, std::greater<>{});
+    for (int level : sorted) d->level->addItem(tr("%1 品").arg(level), level);
+    ResetFilters();
+}
+
+void EquipmentPanel::ResetFilters()
+{
+    const QSignalBlocker level(d->level);
+    d->level->setCurrentIndex(0);
+    for (auto *button : d->filters) {
+        const QSignalBlocker blocker(button);
+        button->setChecked(false);
+    }
+    // Let QLineEdit update its own clear button and refresh the list exactly once.
+    if (d->search->text().isEmpty()) FilterCandidates();
+    else d->search->clear();
 }
 
 void EquipmentPanel::FilterCandidates()
 {
+    const QSignalBlocker blocker(d->catalog);
     d->catalog->clear();
-    const QString    FILTER   = d->search->text().trimmed();
-    const QString    type     = d->activeSlot == QStringLiteral("戒指2") ? QStringLiteral("戒指1") : d->activeSlot;
+    const auto filter = d->search->text().trimmed();
+    const auto type = d->activeSlot == "戒指2" ? QStringLiteral("戒指1") : d->activeSlot;
+    const int level = d->level->currentData().toInt();
+    const auto equipped = d->loadout.value(d->activeSlot);
     QListWidgetItem *selected = nullptr;
-    for (const auto &value : d->catalogData) {
-        const auto ITEM = value.toObject();
-        if (SlotForItem(ITEM) != type) {
-            continue;
-        }
-        const QString DETAILS = ItemDetails(ITEM, d->activeSlot);
-        QTextDocument searchable;
-        searchable.setHtml(DETAILS);
-        if (!FILTER.isEmpty() && !(searchable.toPlainText() + ITEM.value("magic_type").toString()).contains(FILTER, Qt::CaseInsensitive))
-        {
-            continue;
-        }
-        AddIconItem(d->catalog, ITEM.value("name").toString(), DETAILS, ITEM.value("icon_id").toInt());
+    for (const auto &candidate : std::as_const(d->bySlot)[type]) {
+        const auto &item = candidate.item;
+        if (level && item.value("level").toInt() != level) continue;
+        if (!filter.isEmpty() && !candidate.searchText.contains(filter, Qt::CaseInsensitive)) continue;
+        if (std::ranges::any_of(d->filters, [&](const QPushButton *button) {
+            return button->isChecked() && !candidate.tags.contains(button->text());
+        })) continue;
+        const auto tags = candidate.tags.isEmpty() ? item.value("kind").toString() : candidate.tags.join("  ");
+        const auto name = item.value("name").toString();
+        AddIconItem(d->catalog, name, tr("%1 · %2 品 · %3").arg(name).arg(item.value("level").toInt()).arg(tags),
+                    item.value("icon_id").toInt());
         auto *entry = d->catalog->item(d->catalog->count() - 1);
-        entry->setData(Qt::UserRole, ITEM);
-        if (ITEM == d->loadout.value(d->activeSlot)) {
-            selected = entry;
-        }
+        entry->setData(Qt::UserRole, item);
+        entry->setData(TagsRole, tags);
+        const bool isEquipped = item.value("id") == equipped.value("id");
+        entry->setData(EquippedRole, isEquipped);
+        if (isEquipped) selected = entry;
     }
-    d->pickerTitle->setText(QStringLiteral("%1 · %2 件候选").arg(d->activeSlot).arg(d->catalog->count()));
-    d->emptyResults->setVisible(d->catalog->count() == 0);
-    d->catalog->setCurrentItem((selected != nullptr) ? selected : d->catalog->item(0));
-    if (d->catalog->count() == 0) {
-        d->preview->SetContentHtml(QStringLiteral("<p>没有匹配的装备，请尝试其他名称或属性。</p>"));
-    }
+    const bool empty = d->catalog->count() == 0;
+    d->pickerTitle->setText(tr("%1 · %2 件候选").arg(SlotLabel(d->activeSlot)).arg(d->catalog->count()));
+    d->emptyResults->setVisible(empty);
+    d->catalog->setVisible(!empty);
+    if (!selected) selected = d->catalog->item(0);
+    d->catalog->setCurrentItem(selected);
+    if (selected) d->catalog->scrollToItem(selected);
+    PreviewCandidate(selected);
 }
 
-QString EquipmentPanel::ItemDetails(const QJsonObject &item, const QString &slot) const
+void EquipmentPanel::PreviewCandidate(QListWidgetItem *item)
 {
-    return desktop::EquipmentDetailCard::Html(item, Loadout().value("items").toObject(), slot);
+    const auto equipped = d->loadout.value(d->activeSlot);
+    const auto selected = item ? desktop::equipment::Candidate(item->data(Qt::UserRole).toJsonObject(), equipped) : equipped;
+    const bool isEquipped = !selected.isEmpty() && selected.value("id") == equipped.value("id");
+    d->previewTitle->setText(d->readOnly ? tr("模拟或调试中 · 仅查看")
+                             : isEquipped ? tr("已选装备 · 点星精炼，点孔镶嵌")
+                             : selected.isEmpty() ? tr("候选详情") : tr("候选详情 · 强化将同时装备"));
+    d->preview->SetItem(selected, Loadout().value("items").toObject(), d->activeSlot);
 }
 
 void EquipmentPanel::UpdateEffects()
@@ -770,23 +869,35 @@ void EquipmentPanel::UpdateEffects()
     d->effects->clear();
     QMap<QString, QList<QString>> sets;
     int                           sockets_count = 0;
+    int                           filled_count = 0;
     for (const auto &slot : kSlots) {
         const auto ITEM = d->loadout.value(slot);
-        const auto NAME = ITEM.value("set").toObject().value("name").toString();
+        const auto NAME = desktop::equipment::SetKey(ITEM.value("set").toObject());
         if (!NAME.isEmpty()) {
             sets[NAME].append(slot);
         }
-        const auto SOCKETS  = SocketLabels(ITEM.value("diamonds"));
-        sockets_count      += SOCKETS.size();
-        if (!SOCKETS.isEmpty()) {
-            AddIconItem(d->effects, slot + QStringLiteral("镶嵌"), SOCKETS.join('\n'), ITEM.value("icon_id").toInt());
+        const auto holes = ITEM.value("diamonds").toArray();
+        const auto levels = ITEM.value("stone_levels").toArray();
+        if (!holes.isEmpty()) {
+            QStringList labels;
+            int filled = 0;
+            for (int i = 0; i < holes.size(); ++i) {
+                const int level = levels.at(i).toInt();
+                labels << desktop::equipment::SocketLabel(holes.at(i), level);
+                if (level) ++filled;
+            }
+            sockets_count += holes.size();
+            filled_count += filled;
+            AddIconItem(d->effects, tr("%1镶嵌 %2/%3").arg(SlotLabel(slot)).arg(filled).arg(holes.size()),
+                        labels.join('\n'), ITEM.value("icon_id").toInt());
         }
     }
     QStringList summary;
     for (auto it = sets.cbegin(); it != sets.cend(); ++it) {
         const auto  ITEM    = d->loadout.value(it.value().first());
         const auto  BONUSES = ITEM.value("set").toObject().value("attributes").toObject();
-        QStringList lines{ QStringLiteral("%1 · 已装备 %2 件").arg(it.key()).arg(it.value().size()) };
+        const auto name = ITEM.value("set").toObject().value("name").toString();
+        QStringList lines{ QStringLiteral("%1 · 已装备 %2 件").arg(name).arg(it.value().size()) };
         for (auto bonus = BONUSES.begin(); bonus != BONUSES.end(); ++bonus) {
             lines << QStringLiteral("%1件：%2（%3）")
                          .arg(bonus.key(),
@@ -802,13 +913,16 @@ void EquipmentPanel::UpdateEffects()
                     ITEM.value("icon_id").toInt());
     }
     d->setSummary->setText(summary.isEmpty() ? QStringLiteral("尚未装备套装") : summary.join(QStringLiteral("；")));
-    d->equippedCount->setText(QStringLiteral("%1 / 12").arg(d->loadout.size()));
-    d->effectsToggle->setText(QStringLiteral("套装 %1 · 镶嵌 %2").arg(sets.size()).arg(sockets_count));
+    d->equippedCount->setText(tr("已选 %1 / 12").arg(d->loadout.size()));
+    d->effectsToggle->setText(tr("套装 %1 · 镶嵌 %2/%3").arg(sets.size()).arg(filled_count).arg(sockets_count));
     d->effectsToggle->setVisible(d->effects->count() > 0);
     d->effectsContent->setVisible(d->effects->count() > 0 && d->effectsToggle->isChecked());
     d->effects->setVisible(d->effects->count() > 0);
+    const auto items = Loadout().value("items").toObject();
     for (const auto &slot : kSlots) {
-        d->slotButtons.value(slot)->setToolTip(ItemDetails(d->loadout.value(slot), slot));
+        const auto item = d->loadout.value(slot);
+        d->slotButtons.value(slot)->setToolTip(item.isEmpty() ? tr("选择%1").arg(SlotLabel(slot))
+                                                              : desktop::EquipmentDetailCard::Html(item, items, slot));
     }
 }
 
@@ -816,8 +930,8 @@ void EquipmentPanel::AddIconItem(QListWidget *list, const QString &name, const Q
 {
     auto *entry = new QListWidgetItem(name, list);
     entry->setToolTip(description);
-    entry->setData(Qt::UserRole + 1, icon_id);
-    entry->setIcon(RequestIcon(icon_id));
+    entry->setData(IconRole, icon_id);
+    entry->setIcon(RequestIcon(icon_id, list == d->catalog ? d->activeSlot : QString{}));
 }
 
 QJsonObject EquipmentPanel::Loadout() const
@@ -831,7 +945,7 @@ QJsonObject EquipmentPanel::Loadout() const
     return result;
 }
 
-QIcon EquipmentPanel::RequestIcon(int icon_id)
+QIcon EquipmentPanel::RequestIcon(int icon_id, const QString &slot)
 {
     if (icon_id <= 0) {
         return QIcon(PlaceholderIcon(0));
@@ -840,26 +954,20 @@ QIcon EquipmentPanel::RequestIcon(int icon_id)
     if (d->iconCache.contains(KEY)) {
         return QIcon(d->iconCache.value(KEY));
     }
-    const QString LOCAL_PATH = QStringLiteral(":/resources/images/JX3/Icons/%1.png").arg(icon_id);
-    const QPixmap LOCAL(LOCAL_PATH);
-    if (!LOCAL.isNull()) {
-        d->iconCache.insert(KEY, LOCAL);
-        return QIcon(LOCAL);
+    static const desktop::IconAtlas equipmentAtlas(":/desktop/equipment50_icons");
+    auto local = equipmentAtlas.Lookup(KEY);
+    if (local.isNull()) local.load(QStringLiteral(":/resources/images/JX3/Icons/%1.png").arg(icon_id));
+    if (!local.isNull()) {
+        d->iconCache.insert(KEY, local);
+        return QIcon(local);
     }
-    bool pending = false;
-    for (auto it = d->replies.cbegin(); it != d->replies.cend(); ++it) {
-        if (it.value() == KEY) {
-            pending = true;
-            break;
-        }
-    }
-    if (!pending) {
+    if (!d->replies.key(KEY)) {
         QNetworkRequest request(QUrl(IconUrl(icon_id)));
         request.setTransferTimeout(15000);
         auto *reply = d->network.get(request);
         d->replies.insert(reply, KEY);
     }
-    return QIcon(PlaceholderIcon(icon_id));
+    return QIcon(slot.isEmpty() ? PlaceholderIcon(icon_id) : EmptySlotIcon(slot));
 }
 
 void EquipmentPanel::IconDownloaded(QNetworkReply *reply)
@@ -874,7 +982,7 @@ void EquipmentPanel::IconDownloaded(QNetworkReply *reply)
     // Refresh only live entries: filtering or reloading may have deleted the original item.
     for (const auto *list : { d->catalog, d->effects, d->skills, d->talents, d->recipes }) {
         for (int row = 0; row < list->count(); ++row) {
-            if (list->item(row)->data(Qt::UserRole + 1).toInt() == KEY.toInt()) {
+            if (list->item(row)->data(IconRole).toInt() == KEY.toInt()) {
                 list->item(row)->setIcon(QIcon(PIXMAP));
             }
         }

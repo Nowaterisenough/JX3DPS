@@ -48,6 +48,9 @@ inline QString WorkbenchStyleSheet()
         QLabel[cardTitle="true"] { color: $text; font-weight: 600; }
         QWidget[statSection="true"] { background: $canvas; border: 0; }
         QWidget[statModule="true"] { background: $surface; border: 1px solid $border; border-radius: 12px; }
+        QDialog#equipmentDialog { background: $canvas; }
+        QWidget#equipmentPanel QPushButton:checked { background: #35485a; color: #9ad9ff; border-color: #4d819d; }
+        QWidget#equipmentPanel QPushButton { padding: 2px 6px; }
         QFrame#topNavigation { background: $canvas; border: 0; border-bottom: 1px solid $border; }
         QFrame[navigationChildren="true"] { background: $raised; border: 0; border-radius: 8px; }
         QPushButton[navItem="true"] {
@@ -130,6 +133,11 @@ inline QString WorkbenchStyleSheet()
         QScrollBar::handle:vertical { min-height: 28px; }
         QScrollBar::handle:horizontal { min-width: 28px; }
         QScrollBar::handle:hover { background: #72727d; }
+        QScrollBar#macroHorizontalScroll:horizontal { background: $canvas; height: 12px; margin: 0; border-radius: 6px; }
+        QScrollBar#macroHorizontalScroll::handle:horizontal { min-width: 42px; margin: 2px; border-radius: 4px; background: #696976; }
+        QScrollBar#macroHorizontalScroll::handle:horizontal:hover { background: #91919c; }
+        QScrollBar#macroHorizontalScroll::handle:horizontal:pressed { background: #b6b6c0; }
+        QScrollBar#macroHorizontalScroll::handle:horizontal:disabled { background: transparent; }
         QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: 0; }
         QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
         QTableWidget, QTableView, QListWidget {
@@ -139,7 +147,8 @@ inline QString WorkbenchStyleSheet()
         QTableView::item { padding: 4px 8px; border: 0; border-bottom: 1px solid #2c2c32; }
         QTableView::item:hover:!selected { background: $selection; }
         QTableView::item:selected { background: $raised; color: $text; }
-        QLineEdit#skillFilter, QLineEdit#gearSearch { placeholder-text-color: #aaaab5; }
+        QLineEdit#equipmentSearch, QLineEdit#skillFilter, QLineEdit#buffFilter, QComboBox#configurationProfile QLineEdit,
+        QLineEdit#macroSearchQuery, QLineEdit#macroReplacement { placeholder-text-color: #aaaab5; }
         QCheckBox:disabled { color: #777782; }
         QHeaderView::section { background: $surface; color: $muted; border: 0; border-bottom: 1px solid $border; padding: 8px; font-weight: 400; }
         QTextBrowser, QPlainTextEdit { background: $surface; color: $text; border: 0; border-radius: 8px; font-weight: 400; }

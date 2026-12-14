@@ -8,7 +8,6 @@
 #include <QPixmap>
 #include <QWidget>
 
-class QGridLayout;
 class QLabel;
 class QListWidget;
 class QListWidgetItem;
@@ -36,7 +35,12 @@ public:
     ~EquipmentPanel() override;
 
     QJsonObject Loadout() const;
-    void SetSeasonSchool(const QString &name, const QString &faction, const QString &major, const QString &kind, const QJsonObject &reference);
+    static QJsonObject Selection(const QJsonObject &items);
+    static bool ResolveSelection(const QJsonObject &selection, const QString &faction, const QString &major,
+                                 const QString &kind, QJsonObject &items, QString &error);
+    void SetSeasonSchool(const QString &name, const QString &faction, const QString &major, const QString &kind,
+                         const QJsonObject &reference, const QJsonObject &items);
+    void SetReadOnly(bool readOnly);
 
 signals:
     void LoadoutChanged(const QJsonObject &loadout);
@@ -53,15 +57,17 @@ private:
     std::unique_ptr<Impl> d;
 
     void           BuildUi();
-    void           PopulateFromSnapshot(const QJsonObject &snapshot);
+    void           IndexCatalog(const QJsonArray &items);
+    void           PopulateReferences();
     void           SetSlotItem(const QString &slot, const QJsonObject &item);
     void           UpdateSlotButton(const QString &slot);
     void           OpenSlot(const QString &slot);
+    void           ResetFilters();
     void           FilterCandidates();
+    void           PreviewCandidate(QListWidgetItem *item);
     void           UpdateEffects();
-    QString        ItemDetails(const QJsonObject &item, const QString &slot) const;
     void           AddIconItem(QListWidget *list, const QString &name, const QString &description, int icon_id);
-    QIcon          RequestIcon(int icon_id);
+    QIcon          RequestIcon(int icon_id, const QString &slot = {});
     static QString SlotForItem(const QJsonObject &item);
     static QString IconUrl(int icon_id);
 };

@@ -19,6 +19,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
@@ -33,6 +35,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTextBrowser>
+#include <QTimer>
 #include <QToolButton>
 #include <QtTest>
 
@@ -50,6 +53,7 @@
 #include "apps/desktop/controls/equipment_panel/equipment_detail_card.h"
 #include "apps/desktop/controls/equipment_panel/equipment_panel.h"
 #include "apps/desktop/controls/frameless/title_bar.h"
+#include "apps/desktop/controls/icon_atlas.h"
 #include "apps/desktop/controls/theme/dark_style.h"
 #include "apps/desktop/controls/theme/history_chart.h"
 #include "apps/desktop/controls/theme/magpie_shell.h"
@@ -60,6 +64,7 @@
 #include "apps/desktop/flow_macro.h"
 #include "apps/desktop/flow_timeline_editor.h"
 #include "apps/desktop/game_attributes.h"
+#include "apps/desktop/equipment_attributes.h"
 #include "apps/desktop/game_icons.h"
 #include "apps/desktop/history_panel.h"
 #include "apps/desktop/macro_editor.h"
@@ -80,6 +85,26 @@ class DesktopTests : public QObject
 {
     Q_OBJECT
     QTemporaryDir settingsDirectory;
+
+    static bool Wear(EquipmentPanel *panel, int slot, const QString &id)
+    {
+        panel->findChild<QToolButton *>("equipmentSlot" + QString::number(slot))->click();
+        auto *list = panel->findChild<QListWidget *>("equipmentChoices");
+        for (int row = 0; row < list->count(); ++row) {
+            auto *candidate = list->item(row);
+            if (candidate->data(Qt::UserRole).toJsonObject().value("id") != id) continue;
+            list->setCurrentItem(candidate);
+            emit list->itemClicked(candidate);
+            return true;
+        }
+        return false;
+    }
+
+    static void Unequip(EquipmentPanel *panel, int slot)
+    {
+        panel->findChild<QToolButton *>("equipmentSlot" + QString::number(slot))->click();
+        panel->findChild<QPushButton *>("clearEquipment")->click();
+    }
 
 private slots:
 
@@ -156,7 +181,9 @@ private slots:
 
             constexpr Reference rotations[] = {
                 { "lhj", "振翅图南",  4782, 1023 }, // 驾鸾默认宏，298.875 秒的对照木桩
-                { "axzy", "龙牙", 4806, 86 },
+                { "axzy", "龙牙", 4806, 81 },
+                { "axzy", "战八方·一", 4806, 13 }, // 四战意骑御时优先于穿云，后两段各一次。
+                { "axzy", "战八方·二三", 4806, 26 },
                 { "baj", "破釜沉舟", 4809, 85 },
                 { "wf",  "无方中和",  4813, 407 },
                 { "xcj", "灼烧(DOT)", 2955, 100 },
@@ -535,6 +562,87 @@ private slots:
         }
     }
 
+    void newSchoolWorkbench()
+    {
+        Workbench window;
+        window.resize(1206, 860);
+        window.show();
+        auto *options = window.findChild<SimulationOptions *>();
+        auto *school = options->findChild<QComboBox *>("specialization");
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *panel = options->findChild<EquipmentPanel *>();
+        auto *dialog = options->findChild<QDialog *>("equipmentDialog");
+        const auto snapshot = options->Snapshot();
+        QCOMPARE(school->count(), 23);
+        struct Sample {
+            const char *code;
+            const char *school;
+            int weapon;
+            const char *active;
+            const char *attack;
+        };
+        for (auto [code, name, weapon, active, attack] : {
+                 Sample{"wsj", "问水诀", 47879, "京江北誓", "云飞玉皇"},
+                 Sample{"jyj", "惊羽诀", 47877, "烛钧", "追命箭"},
+                 Sample{"ylj", "隐龙诀", 47889, "绝翳曜明", "寂洪荒"}}) {
+            const int index = school->findData(code);
+            QVERIFY(index >= 0);
+            school->setCurrentIndex(index);
+            QCoreApplication::processEvents();
+            const auto spec = options->Specialization();
+            QVERIFY(!school->itemIcon(index).pixmap(32).isNull());
+            QCOMPARE(desktop::ClassName(spec), QString::fromUtf8(name));
+            QVERIFY(editor->toPlainText().contains(QString::fromUtf8(attack)));
+            QVERIFY(!desktop::GameIcon(spec, QString::fromUtf8(attack)).isNull());
+            QCOMPARE(options->Config().talents.size(), 9u);
+            QVERIFY(!options->Config().recipes.empty());
+            options->ShowEquipment();
+            QVERIFY(Wear(panel, 10, "weapons_" + QString::number(weapon)));
+            QVERIFY(options->IsItemEnabled(QString::fromUtf8(active)));
+            const auto cfg = options->Config();
+            if (cfg.book->code == "wsj") {
+                for (auto attack : {"莺鸣柳", "啸日", "云栖松", "峰插云景", "四季剑法", "九皋鹤野·落剑"})
+                    QVERIFY2(!desktop::GameIcon(spec, QString::fromUtf8(attack)).isNull(), attack);
+                QVERIFY(options->IsItemEnabled("霜塞南还"));
+                QCOMPARE(cfg.attributes.weapon, 357);
+                QCOMPARE(cfg.attributes.light_weapon_gap, 125);
+                const auto *details = panel->findChild<QTextBrowser *>("equipmentCandidateDetails");
+                QVERIFY(details->toPlainText().contains("重剑") && details->toPlainText().contains("轻剑"));
+                if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT"))
+                    QVERIFY(dialog->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-swords.png"));
+            }
+            const auto program = rt::MacroCompiler::Compile(cfg.book->default_macro, desktop::MacroOptions(spec));
+            QVERIFY(program.second.empty());
+            const rt::BatchOptions batch{8, 42, 4800, 2, 65536, 131072};
+            auto handle = JX3DPS::engine::Create();
+            const auto result = JX3DPS::engine::Batch(handle.get(), cfg, cfg.book->default_macro, batch, true);
+            const auto direct = rt::RunBatch(program.first.program, batch, desktop::MakeRules(cfg));
+            QCOMPARE(result.primary.checksum, direct.checksum);
+            QVERIFY(direct.mean_damage > 0);
+            Unequip(panel, 10);
+            QVERIFY(!options->IsItemEnabled(QString::fromUtf8(active)));
+            dialog->close();
+            if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
+                QCoreApplication::processEvents();
+                QVERIFY(window.grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-" + code + ".png"));
+            }
+        }
+
+        auto old = snapshot;
+        auto talents = old["talents"].toObject();
+        auto values = old["values"].toObject();
+        for (const auto &code : {QStringLiteral("wsj"), QStringLiteral("jyj"), QStringLiteral("ylj")}) {
+            talents.remove(code);
+            for (const auto &key : values.keys())
+                if (key.startsWith("recipe/" + code + "/")) values.remove(key);
+        }
+        old["talents"] = talents;
+        old["values"] = values;
+        QString error;
+        QVERIFY2(options->RestoreSnapshot(old, error), qPrintable(error));
+        QCOMPARE(options->Snapshot(), snapshot);
+    }
+
     void schoolPresetsFollowSelection()
     {
         SimulationOptions options;
@@ -550,7 +658,7 @@ private slots:
             QCOMPARE(cfg.attributes.strain, book.default_attributes.strain);
             QVERIFY(std::ranges::is_permutation(cfg.recipes, book.default_recipes));
             QVERIFY(std::ranges::is_permutation(cfg.talents, book.default_talents));
-            QVERIFY(std::ranges::is_permutation(cfg.equipment, book.default_equipment));
+            QVERIFY(cfg.equipment.empty()); // Empty slots never inherit an equipment proc.
         }
         school->setCurrentIndex(school->findData("mw"));
         attack->setValue(12345);
@@ -579,16 +687,12 @@ private slots:
         food->setCurrentIndex(1);
         flow->setPlainText(QStringLiteral("/set_target distance=9"));
         QCheckBox *recipe = nullptr;
-        QCheckBox *item = nullptr;
         for (auto *box : options.findChildren<QCheckBox *>()) {
             if (box->objectName().startsWith("recipe/tx/") && box->isChecked()) recipe = box;
-            if (box->objectName().startsWith("equipment/tx/") && box->isChecked() && box->property("macroItem").isValid()) item = box;
         }
-        QVERIFY(recipe && item);
+        QVERIFY(recipe);
         recipe->setChecked(false);
-        item->setChecked(false);
-        const auto name = item->property("macroItem").toString();
-        QVERIFY(!options.IsItemEnabled(name));
+        QVERIFY(!options.IsItemEnabled("风·灭虚"));
         const auto edited = options.Snapshot();
         const auto values = edited["values"].toObject();
         QCOMPARE(values["attackBase"].toInt(), 9017);
@@ -596,15 +700,15 @@ private slots:
         QCOMPARE(values["distance"].toDouble(), 9.);
         QCOMPARE(values[food->objectName()].toInt(), 1);
         QCOMPARE(values[recipe->objectName()], QJsonValue(false));
-        QCOMPARE(values[item->objectName()], QJsonValue(false));
+        QVERIFY(std::ranges::none_of(values.keys(), [](const auto &key) { return key.startsWith("equipment/"); }));
         QCOMPARE(edited["flowMacro"].toString(), flow->toPlainText());
         QString error;
         QVERIFY2(options.RestoreSnapshot(original, error), qPrintable(error));
         QCOMPARE(options.Snapshot(), original);
-        QVERIFY(options.IsItemEnabled(name));
+        QVERIFY(!options.IsItemEnabled("风·灭虚"));
         QVERIFY2(options.RestoreSnapshot(edited, error), qPrintable(error));
         QCOMPARE(options.Snapshot(), edited);
-        QVERIFY(!options.IsItemEnabled(name));
+        QVERIFY(!options.IsItemEnabled("风·灭虚"));
         options.findChild<QAction *>("resetConfiguration")->trigger();
         QCOMPARE(options.Snapshot(), original);
         QCoreApplication::processEvents();
@@ -794,6 +898,8 @@ private slots:
         start->click();
         QVERIFY(window.findChild<BatchWorker *>());
         QCOMPARE(window.findChild<BatchWorker *>()->Requested(), quint64(3000000));
+        QVERIFY(window.findChild<QLabel *>("simulationResult")->text().contains("3000000"));
+        QVERIFY(window.findChild<QProgressBar *>("batchProgress")->toolTip().contains("3000000"));
         window.findChild<QPushButton *>("cancelBatch")->click();
         QTRY_VERIFY_WITH_TIMEOUT(start->isEnabled(), 10000);
         QVERIFY(calculate->isChecked());
@@ -873,6 +979,56 @@ private slots:
         QCOMPARE(window.findChild<QLabel *>("gameAttributeGain_attack")->text(), QStringLiteral("--"));
         QCOMPARE(window.findChild<QTableWidget *>("attributeGainsTable")->rowCount(), 9);
         QVERIFY(editor->toPlainText().contains(QStringLiteral("已编辑")));
+    }
+
+    void gainsReturnOnlyForTheOriginalInputs()
+    {
+        Workbench window;
+        window.show();
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *attack = window.findChild<QSpinBox *>("attackBase");
+        auto *mode = window.findChild<QTabBar *>("attributeGainMode");
+        auto *gain = window.findChild<QLabel *>("gameAttributeGain_attack");
+        auto *start = window.findChild<QToolButton *>("startButton");
+        auto *mean = window.findChild<QLabel *>("meanDps");
+        auto *history = window.findChild<QTableWidget *>("resultHistory");
+        window.findChild<QSpinBox *>("iterations")->setValue(8);
+        window.findChild<QDoubleSpinBox *>("seconds")->setValue(30);
+        window.findChild<QToolButton *>("calculateInlineGains")->setChecked(true);
+        std::array<QString, 2> amounts;
+        for (int i : {0, 1}) {
+            mode->setCurrentIndex(i);
+            start->click();
+            QTRY_VERIFY(start->isEnabled());
+            QVERIFY(gain->text() != "--");
+            amounts[i] = gain->text();
+        }
+        const auto dps = mean->text();
+        const auto base = attack->value();
+        editor->appendPlainText("# 改动");
+        QCOMPARE(gain->text(), QStringLiteral("--"));
+        mode->setCurrentIndex(0);
+        QCOMPARE(gain->text(), QStringLiteral("--"));
+        editor->undo();
+        QCOMPARE(gain->text(), amounts[0]);
+        attack->setValue(base + 15);
+        QTRY_COMPARE(gain->text(), QStringLiteral("--"));
+        mode->setCurrentIndex(1);
+        QCOMPARE(gain->text(), QStringLiteral("--"));
+        attack->setValue(base);
+        QTRY_COMPARE(gain->text(), amounts[1]);
+        QCOMPARE(history->rowCount(), 2);
+        window.findChild<QToolButton *>("singleTraceButton")->click();
+        QTRY_VERIFY(start->isEnabled());
+        QCOMPARE(history->rowCount(), 3);
+        QCOMPARE(mean->text(), dps);
+        QCOMPARE(gain->text(), amounts[1]);
+        window.findChild<QPushButton *>("nav_simulation")->click();
+        editor->appendPlainText("# 新输入");
+        start->click();
+        QTRY_VERIFY(start->isEnabled());
+        mode->setCurrentIndex(0);
+        QCOMPARE(gain->text(), QStringLiteral("--"));
     }
 
     void completeConfigurationAndCenteredNavigation()
@@ -1164,6 +1320,43 @@ private slots:
         }
     }
 
+    void invalidSeedBringsTheFieldIntoView()
+    {
+        Workbench window;
+        window.resize(1120, 820);
+        window.show();
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto *seed = window.findChild<QLineEdit *>("seed");
+        auto *focus = window.findChild<QToolButton *>("focusMacro");
+        auto *status = window.findChild<QLabel *>("simulationResult");
+        auto *start = window.findChild<QToolButton *>("startButton");
+        seed->setText("18446744073709551616");
+        focus->click();
+        QVERIFY(!seed->isVisible());
+        start->click();
+        QVERIFY(!focus->isChecked() && seed->isVisible());
+        QTRY_VERIFY(seed->hasFocus());
+        QCOMPARE(seed->selectedText(), seed->text());
+        QVERIFY(status->text().contains("固定种子"));
+        QVERIFY(!window.findChild<BatchWorker *>());
+        seed->setText("18446744073709551615");
+        QTRY_VERIFY(status->text().isEmpty());
+        QTest::keyClick(seed, Qt::Key_Home);
+        QTest::keyClick(seed, Qt::Key_End, Qt::ShiftModifier);
+        QCOMPARE(seed->selectedText(), seed->text());
+        seed->clear();
+        window.findChild<QAction *>("singleTrace")->trigger();
+        QVERIFY(!window.findChild<BatchWorker *>());
+        QVERIFY(status->text().contains("固定种子"));
+        window.findChild<QComboBox *>("seedMode")->setCurrentIndex(1);
+        QTRY_VERIFY(status->text().isEmpty());
+        window.findChild<QSpinBox *>("iterations")->setValue(1);
+        start->click();
+        QTRY_VERIFY(start->isEnabled());
+        QCOMPARE(window.findChild<QTableWidget *>("resultHistory")->rowCount(), 1);
+    }
+
     void simulationSecondsUseMutedUnit()
     {
         Workbench window;
@@ -1269,7 +1462,106 @@ private slots:
         }
     }
 
-    void talentFooterExpansion()
+    void stableWorkbenchDuringSimulation()
+    {
+        Workbench window;
+        window.show();
+        auto *school = window.findChild<QComboBox *>("specialization");
+        school->setCurrentIndex(school->findData("dj"));
+        auto *start = window.findChild<QToolButton *>("startButton");
+        auto *cancel = window.findChild<QPushButton *>("cancelBatch");
+        auto *tabs = window.findChild<QTabWidget *>("configurationTabs");
+        auto *scroll = window.findChild<QScrollArea *>("configurationScroll");
+        auto *status = window.findChild<QWidget *>("workspaceStatus");
+        auto *toolbar = window.findChild<QWidget *>("runBar");
+        auto *iterations = window.findChild<QSpinBox *>("iterations");
+        const auto rect = [&](const QWidget *w) { return QRect(w->mapTo(&window, QPoint()), w->size()); };
+        const auto geometry = [&] {
+            QList<QRect> areas;
+            for (auto name : {"simulationSettingsRow", "gameAttributePanel", "attributeGainsModule",
+                              "flowMacroPanel", "configurationTabs", "macroPanel", "macroEditor", "outputPanel"})
+                areas << rect(window.findChild<QWidget *>(name));
+            return areas;
+        };
+        for (auto size : {QSize(1120, 820), QSize(1206, 860), QSize(1440, 950)}) {
+            window.resize(size);
+            tabs->setCurrentIndex(0);
+            iterations->setValue(1000000);
+            window.findChild<QSpinBox *>("workers")->setValue(1);
+            QTest::qWait(50);
+            const auto initial = geometry();
+            tabs->setCurrentIndex(1);
+            QCoreApplication::processEvents();
+            QCOMPARE(geometry(), initial);
+            QCOMPARE(scroll->verticalScrollBar()->maximum(), 0);
+            auto *picker = window.findChild<QComboBox *>("recipeSkill/dj");
+            QVERIFY(picker && picker->count() > 1);
+            picker->setCurrentIndex(1);
+            QCoreApplication::processEvents();
+            QCOMPARE(geometry(), initial);
+            if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT") && size.width() == 1206)
+                QVERIFY(window.grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-recipes.png"));
+
+            start->click();
+            QTRY_VERIFY(status->isVisible() && cancel->isVisible());
+            QTest::qWait(280);
+            QCOMPARE(geometry(), initial);
+            QCOMPARE(rect(status), rect(toolbar));
+            QVERIFY(rect(status).contains(rect(cancel)));
+            if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT") && size.width() == 1206)
+                QVERIFY(window.grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-running.png"));
+            window.findChild<QPushButton *>("nav_settings")->click();
+            QCoreApplication::processEvents();
+            QVERIFY(cancel->isVisible());
+            window.findChild<QPushButton *>("nav_simulation")->click();
+            QCoreApplication::processEvents();
+            QCOMPARE(rect(status), rect(toolbar));
+            QTest::mouseClick(cancel, Qt::LeftButton);
+            QTRY_VERIFY_WITH_TIMEOUT(start->isEnabled(), 10000);
+            QCoreApplication::processEvents();
+            QCOMPARE(geometry(), initial);
+            iterations->setValue(4);
+            start->click();
+            QTRY_VERIFY_WITH_TIMEOUT(start->isEnabled(), 10000);
+            QCoreApplication::processEvents();
+            QCOMPARE(geometry(), initial);
+        }
+    }
+
+    void horizontalMacroScrollKeepsLineNumbers()
+    {
+        QSettings().setValue("interface/wrapMacro", true);
+        Workbench window;
+        window.resize(1120, 820);
+        window.show();
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *bar = editor->horizontalScrollBar();
+        const auto source = QStringLiteral("macro 起手\n# ") + QStringLiteral("长注释测试").repeated(24) +
+                            QStringLiteral("\n/cast 三环套月\n/switch 常规\nmacro 常规\n/cast 三环套月");
+        editor->setPlainText(source);
+        editor->SetBreakpoint(3, true);
+        QCOMPARE(editor->lineWrapMode(), QPlainTextEdit::NoWrap);
+        QTRY_VERIFY(bar->isVisible() && bar->maximum() > 0);
+        QTRY_VERIFY(bar->height() >= 10);
+        const auto line = editor->document()->findBlockByNumber(1);
+        QCOMPARE(line.layout()->lineCount(), 1);
+        const int y = editor->cursorRect(QTextCursor(line)).top();
+        const auto begin = QPoint(17, bar->height() / 2);
+        QTest::mousePress(bar, Qt::LeftButton, {}, begin);
+        QTest::mouseMove(bar, bar->rect().center());
+        QTest::mouseRelease(bar, Qt::LeftButton, {}, bar->rect().center());
+        QVERIFY(bar->value() > 0);
+        QCOMPARE(editor->cursorRect(QTextCursor(line)).top(), y);
+        QVERIFY(editor->HasBreakpoint(3));
+        QCOMPARE(editor->toPlainText(), source);
+        editor->ToggleFold(1);
+        editor->ToggleFold(1);
+        QTRY_VERIFY(bar->maximum() > 0);
+        editor->setPlainText("/cast 三环套月");
+        QTRY_COMPARE(bar->maximum(), 0);
+    }
+
+    void talentAndRecipeTabsKeepTheirSize()
     {
         Workbench window;
         window.show();
@@ -1277,8 +1569,9 @@ private slots:
         auto *tabs    = options->findChild<QTabWidget *>("configurationTabs");
         QVERIFY(tabs);
         auto *school = options->findChild<QComboBox *>("specialization");
-        for (auto code : { "tx", "mw", "gfj", "wf" }) {
-            school->setCurrentIndex(school->findData(code));
+        for (int index = 0; index < school->count(); ++index) {
+            school->setCurrentIndex(index);
+            const auto code = school->currentData().toString();
             tabs->setCurrentIndex(0);
             QCOMPARE(tabs->height(), 100);
             auto *active = options->findChild<desktop::TalentPanel *>("talents" + QString::number(school->currentIndex()));
@@ -1286,8 +1579,42 @@ private slots:
             QCOMPARE(active->Selection().size(), 9);
             QVERIFY(active->isVisible());
             QVERIFY(!active->HeaderWidget()->findChild<QToolButton *>("legacyTalentToggle"));
+            QCoreApplication::processEvents();
+            const auto *attributes = options->findChild<QWidget *>("gameAttributePanel");
+            const auto *flow = options->findChild<QWidget *>("flowMacroPanel");
+            const auto panelGeometry = attributes->geometry();
+            const auto flowGeometry = flow->geometry();
+            const auto footer = tabs->geometry();
+            const auto tabPosition = tabs->tabBar()->geometry();
+            const auto saved = options->Snapshot();
             tabs->setCurrentIndex(1);
-            QVERIFY(tabs->height() > 100);
+            QCoreApplication::processEvents();
+            QCOMPARE(tabs->geometry(), footer);
+            QCOMPARE(tabs->tabBar()->geometry(), tabPosition);
+            QCOMPARE(attributes->geometry(), panelGeometry);
+            QCOMPARE(flow->geometry(), flowGeometry);
+            auto *picker = options->findChild<QComboBox *>("recipeSkill/" + code);
+            QVERIFY(picker);
+            if (desktop::School(options->Specialization()).recipes.empty()) {
+                QVERIFY(!picker->isVisible());
+                continue;
+            }
+            QVERIFY(picker->isVisible() && picker->count() > 0);
+            const auto *page = options->findChild<QWidget *>("recipes/" + code);
+            for (int i = 0; i < picker->count(); ++i) {
+                picker->setCurrentIndex(i);
+                QVERIFY(picker->currentText().contains("/4"));
+                QCoreApplication::processEvents();
+                int visible = 0;
+                for (auto *box : page->findChildren<QCheckBox *>()) {
+                    if (!box->isVisible()) continue;
+                    ++visible;
+                    const auto top = box->mapTo(tabs, QPoint()).y();
+                    QVERIFY2(top >= 0 && top + box->height() <= tabs->height(), qPrintable(box->objectName()));
+                }
+                QVERIFY(visible > 0);
+            }
+            QCOMPARE(options->Snapshot(), saved);
         }
     }
 
@@ -2254,6 +2581,537 @@ private slots:
         QVERIFY(!dialog->isVisible());
     }
 
+    void equipmentOverviewAppliesOnlyConfirmedItems()
+    {
+        Workbench window;
+        window.show();
+        auto *options = window.findChild<SimulationOptions *>();
+        auto *school = options->findChild<QComboBox *>("specialization");
+        school->setCurrentIndex(school->findData("dj"));
+        const auto snapshot = options->Snapshot();
+        options->ShowEquipment();
+        auto *dialog = options->findChild<QDialog *>("equipmentDialog");
+        auto *panel = dialog->findChild<EquipmentPanel *>();
+        auto *catalog = panel->findChild<QListWidget *>("equipmentChoices");
+        auto *preview = panel->findChild<QTextBrowser *>("equipmentCandidateDetails");
+        auto *search = panel->findChild<QLineEdit *>("equipmentSearch");
+        auto *quality = panel->findChild<QComboBox *>("equipmentLevel");
+        auto *clear = panel->findChild<QPushButton *>("clearEquipment");
+        auto *reset = panel->findChild<QToolButton *>("resetEquipmentFilters");
+        auto *tag = panel->findChild<QPushButton *>("equipmentFilter/破防");
+        auto *effects = dialog->findChild<QListWidget *>("activeEquipmentEffects");
+        auto *side = dialog->findChild<QWidget *>("equipmentSimulation");
+        QVERIFY(panel && catalog && preview && search && quality && clear && reset && tag && effects && side);
+        dialog->resize(1190, 724);
+        dialog->activateWindow();
+        QTRY_VERIFY(dialog->isActiveWindow());
+        QTRY_VERIFY(catalog->isVisible() && preview->isVisible() && side->isVisible());
+        QCOMPARE(panel->findChild<QLabel *>("equipmentSchool")->text(), QStringLiteral("毒经"));
+        const auto slot = [&](int i) { return panel->findChild<QToolButton *>("equipmentSlot" + QString::number(i)); };
+        for (int i = 0; i < 12; ++i) {
+            QVERIFY(slot(i)->visibleRegion().contains(slot(i)->rect()));
+            QCOMPARE(slot(i)->x(), slot(0)->x());
+        }
+        QVERIFY(slot(0)->isChecked());
+        QVERIFY(slot(11)->text().contains("暗器"));
+        QVERIFY(catalog->count() > 1 && !clear->isEnabled());
+        const auto initial = catalog->count();
+        search->setText("无观冠");
+        quality->setCurrentIndex(quality->findData(1280));
+        tag->click();
+        QVERIFY(catalog->count() > 0 && catalog->count() < initial);
+        QVERIFY(preview->toPlainText().contains("破防"));
+        QCOMPARE(options->Snapshot(), snapshot);
+        QSignalSpy changes(panel, &EquipmentPanel::LoadoutChanged);
+        QTest::mouseClick(catalog->viewport(), Qt::LeftButton, {}, catalog->visualItemRect(catalog->item(0)).center());
+        QCOMPARE(changes.size(), 1);
+        QVERIFY(clear->isEnabled());
+        QVERIFY(slot(0)->accessibleName().contains("无观冠"));
+        QCOMPARE(panel->Loadout()["items"].toObject()["帽子"].toObject()["level"].toInt(), 1280);
+        const auto oneItem = options->Snapshot();
+        QVERIFY(oneItem != snapshot);
+        QVERIFY(oneItem["loadout"].toObject()["manual"].isObject());
+        search->setText("不存在的装备");
+        QCOMPARE(catalog->count(), 0);
+        QVERIFY(!catalog->isVisible());
+        reset->click();
+        QCOMPARE(catalog->count(), initial);
+        QCOMPARE(options->Snapshot(), oneItem);
+        QVERIFY(!tag->isChecked() && quality->currentIndex() == 0);
+        for (int i : {1, 8, 9, 11, 10}) {
+            slot(i)->click();
+            QVERIFY(catalog->isVisible() && catalog->count() > 0);
+            catalog->setFocus();
+            QTest::keyClick(catalog, Qt::Key_Return);
+            QVERIFY(clear->isEnabled());
+        }
+        QCOMPARE(panel->Loadout()["items"].toObject().size(), 6);
+        slot(0)->click();
+        QTest::qWait(180);
+        if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT"))
+            QVERIFY(dialog->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-dj-gear.png"));
+        QCOMPARE(preview->horizontalScrollBar()->maximum(), 0);
+        const auto sixItems = options->Snapshot();
+        QCOMPARE(sixItems["loadout"].toObject()["items"].toObject().size(), 6);
+        QVERIFY(options->Config().attributes.weapon > 0);
+        school->setCurrentIndex(school->findData("mw"));
+        QVERIFY(panel->Loadout()["items"].toObject().isEmpty());
+        school->setCurrentIndex(school->findData("dj"));
+        QCOMPARE(panel->Loadout()["items"].toObject().size(), 6);
+        QCOMPARE(options->Snapshot(), sixItems);
+        clear->click();
+        QVERIFY(!panel->Loadout()["items"].toObject().contains("帽子"));
+        QVERIFY(!clear->isEnabled());
+        QCOMPARE(options->Snapshot()["loadout"].toObject()["items"].toObject().size(), 5);
+        QVERIFY(options->Snapshot() != sixItems);
+        dialog->close();
+    }
+
+    void equipmentArtAndEnhancementValues()
+    {
+        const desktop::IconAtlas atlas(":/desktop/equipment50_icons");
+        QFile gear(":/desktop/equipment50.z");
+        QVERIFY(gear.open(QIODevice::ReadOnly));
+        const auto catalog = QJsonDocument::fromJson(qUncompress(gear.readAll())).array();
+        QVERIFY(!catalog.isEmpty());
+        for (const auto &entry : catalog) {
+            const auto id = QString::number(entry.toObject()["icon_id"].toInt());
+            QVERIFY2(!atlas.Lookup(id).isNull(), qPrintable(id));
+        }
+        constexpr int expected[] = {0, 2, 5, 8, 11, 14, 17, 26, 38};
+        for (int level = 0; level <= desktop::equipment::MaxStoneLevel; ++level) {
+            QVERIFY(!QPixmap(desktop::equipment::StoneIcon(level)).isNull());
+            QCOMPARE(desktop::equipment::StoneBonus(304, level), expected[level]);
+        }
+        QCOMPARE(desktop::equipment::RefineBonus(1160, 6), 87);
+        QCOMPARE(desktop::equipment::RefineBonus(100, 6), 8);
+        QCOMPARE(desktop::equipment::RefineBonus(1280, 8), 159);
+        QCOMPARE(desktop::equipment::SocketLabel("阴性内功攻击增加304", 7), QStringLiteral("7级 · 阴性内功攻击增加26"));
+    }
+
+    void equipmentEventCoverage()
+    {
+        QFile file(":/desktop/equipment50.z");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto catalog = QJsonDocument::fromJson(qUncompress(file.readAll())).array();
+        QSet<QString> events, legendary;
+        int pendants = 0;
+        for (const auto &entry : catalog) {
+            const auto item = entry.toObject();
+            const auto skill = desktop::equipment::ActiveSkill(item);
+            for (const auto &a : item.value("attributes").toArray()) {
+                const auto event = a.toObject().value("event").toString();
+                if (event.isEmpty()) continue; // Treasure-hunting bonuses have no combat event.
+                events.insert(event);
+                const auto name = desktop::equipment::ItemEffect(item, event);
+                QVERIFY2(!name.isEmpty(), qPrintable(event));
+                for (const auto &book : rt::season50::Books()) {
+                    QVERIFY2(std::ranges::contains(book.equipment, name.toStdString()), qPrintable(name));
+                }
+            }
+            if (skill.isEmpty()) continue;
+            if (skill == "风·灭虚") {
+                ++pendants;
+                QCOMPARE(item.value("type").toString(), QStringLiteral("腰坠"));
+                continue;
+            }
+            const auto tier = QStringLiteral("橙武·%1品").arg(item.value("level").toInt());
+            const auto found = std::ranges::find_if(rt::season50::Books(), [&](const auto &book) {
+                return desktop::Text(book.ItemForEquipment(tier.toStdString())) == skill;
+            });
+            QVERIFY2(found != rt::season50::Books().end(), qPrintable(skill));
+            QCOMPARE(item["school"].toString(), desktop::Text(found->info.faction));
+            const auto spec = desktop::SchoolFromId(desktop::Text(found->code));
+            const auto panel = desktop::equipment::CalculatePanel(spec, {{"武器", item}});
+            QVERIFY(panel.effects.contains(tier));
+            legendary.insert(skill + tier);
+        }
+        QCOMPARE(events.size(), 34);
+        QCOMPARE(legendary.size(), static_cast<qsizetype>(rt::season50::Books().size() * std::size(rt::season50::LegendaryWeapons)));
+        QCOMPARE(pendants, 8);
+    }
+
+    void equipmentRefinementAndSockets()
+    {
+        Workbench window;
+        window.show();
+        auto *options = window.findChild<SimulationOptions *>();
+        auto *school = options->findChild<QComboBox *>("specialization");
+        school->setCurrentIndex(school->findData("dj"));
+        const auto snapshot = options->Snapshot();
+        options->ShowEquipment();
+        auto *dialog = options->findChild<QDialog *>("equipmentDialog");
+        auto *panel = dialog->findChild<EquipmentPanel *>();
+        auto *catalog = panel->findChild<QListWidget *>("equipmentChoices");
+        auto *preview = panel->findChild<QTextBrowser *>("equipmentCandidateDetails");
+        auto *details = panel->findChild<QTextBrowser *>("equipmentDetails");
+        auto *filter = panel->findChild<QLineEdit *>("equipmentSearch");
+        auto *summary = panel->findChild<QToolButton *>("equipmentEffectsToggle");
+        const auto slot = [&](int i) { return panel->findChild<QToolButton *>("equipmentSlot" + QString::number(i)); };
+        const auto equipped = [&](const QString &part) { return panel->Loadout()["items"].toObject()[part].toObject(); };
+        dialog->resize(1190, 724);
+        dialog->activateWindow();
+        QTRY_VERIFY(dialog->isActiveWindow());
+        for (int i = 0; i < 12; ++i) QVERIFY(!slot(i)->icon().pixmap(32).isNull());
+        QCOMPARE(slot(8)->icon().pixmap(32).toImage(), slot(9)->icon().pixmap(32).toImage());
+        QVERIFY(slot(10)->icon().pixmap(32).toImage() != slot(11)->icon().pixmap(32).toImage());
+
+        const auto linkPoint = [](QTextBrowser *card, const QString &link) {
+            // Hit the first fragment (including the actual socket icon), not a synthetic signal.
+            for (auto block = card->document()->begin(); block.isValid(); block = block.next()) {
+                for (auto it = block.begin(); !it.atEnd(); ++it) {
+                    auto fragment = it.fragment();
+                    if (fragment.charFormat().anchorHref() != link) continue;
+                    if (link.startsWith("socket:") && !fragment.charFormat().isImageFormat()) return QPoint();
+                    QTextCursor cursor(card->document());
+                    cursor.setPosition(fragment.position());
+                    return card->cursorRect(cursor).center() + QPoint(5, 0);
+                }
+            }
+            return QPoint();
+        };
+        const auto click = [&](QTextBrowser *card, const QString &link) {
+            const auto point = linkPoint(card, link);
+            if (point.isNull() || !card->viewport()->rect().contains(point) || card->anchorAt(point) != link) return false;
+            QTest::mouseClick(card->viewport(), Qt::LeftButton, {}, point);
+            return true;
+        };
+        const auto choose = [](QMenu *menu, int level) {
+            for (auto *action : menu->actions()) {
+                if (action->data().isValid() && action->data().toInt() == level && action->isEnabled()) {
+                    QTest::mouseClick(menu, Qt::LeftButton, {}, menu->actionGeometry(action).center());
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto save = [](QWidget *widget, const QString &suffix) {
+            return !qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT") ||
+                   widget->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-" + suffix + ".png");
+        };
+        QSignalSpy changes(panel, &EquipmentPanel::LoadoutChanged);
+        slot(5)->click();
+        filter->setText("无观鞋·内·荒");
+        for (int i = 0; i < catalog->count(); ++i) {
+            if (catalog->item(i)->data(Qt::UserRole).toJsonObject()["id"] == "armors_114859") catalog->setCurrentRow(i);
+        }
+        QTRY_VERIFY(preview->toPlainText().contains("内功攻击提高470"));
+        QVERIFY(!preview->toPlainText().contains("304"));
+        QCOMPARE(changes.size(), 0);
+        QCOMPARE(options->Snapshot(), snapshot);
+        QVERIFY(save(dialog, "empty"));
+        emit catalog->itemClicked(catalog->currentItem());
+        const auto noRefine = options->ActiveConfig();
+        QCOMPARE(noRefine.attributes.attack_base, 473);
+        QCOMPARE(noRefine.attributes.overcome, 471);
+        QCOMPARE(noRefine.attributes.strain, 601);
+        QCOMPARE(noRefine.gear_score.value(), 1613);
+        QCOMPARE(changes.size(), 1);
+        changes.clear();
+        QVERIFY(click(preview, "refine:6"));
+        QCOMPARE(changes.size(), 1);
+        const auto refined = options->Config();
+        QCOMPARE(refined.gear_score.value(), 1613 + 121);
+        QCOMPARE(refined.attributes.attack_base, 508);
+        QCOMPARE(refined.attributes.attack_by_class, 13);
+        QCOMPARE(refined.attributes.overcome, 506);
+        QCOMPARE(refined.attributes.strain, 646);
+        QCOMPARE(equipped("鞋子")["id"].toString(), QStringLiteral("armors_114859"));
+        QCOMPARE(equipped("鞋子")["refine_level"].toInt(), 6);
+        QVERIFY(preview->toPlainText().contains("内功攻击提高470 (+35)"));
+        QVERIFY(preview->toPlainText().contains("无双等级提高601 (+45)"));
+        QVERIFY(preview->toPlainText().contains("品质等级 1280 (+96)"));
+        QVERIFY(!preview->toPlainText().contains("防御等级提高21 (+"));
+        QVERIFY(click(preview, "refine:6"));
+        QCOMPARE(changes.size(), 1);
+        auto *menu = preview->findChild<QMenu *>("equipmentStoneMenu");
+        QVERIFY(click(preview, "socket:0"));
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(save(menu, "stones"));
+        QTest::keyClick(menu, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->isVisible());
+        QCOMPARE(changes.size(), 1);
+        QVERIFY(click(preview, "socket:0"));
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(choose(menu, 6));
+        QTRY_COMPARE(changes.size(), 2);
+        QVERIFY(click(preview, "socket:1"));
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(choose(menu, 8));
+        QTRY_COMPARE(changes.size(), 3);
+        QCOMPARE(equipped("鞋子")["stone_levels"].toArray(), (QJsonArray{6, 8}));
+        QVERIFY(preview->toPlainText().contains("内功破防等级提高17"));
+        QVERIFY(preview->toPlainText().contains("内功攻击提高38"));
+        QVERIFY(summary->text().contains("2/2"));
+        QCOMPARE(preview->horizontalScrollBar()->maximum(), 0);
+        const auto gemmed = options->ActiveConfig();
+        QCOMPARE(gemmed.gear_score.value(), 1613 + 121 + 52);
+        QCOMPARE(gemmed.attributes.attack_base, 546);
+        QCOMPARE(gemmed.attributes.overcome, 523);
+        QCOMPARE(gemmed.attributes.crit, 4);
+        QCOMPARE(gemmed.attributes.attack_by_class, 13);
+        QCOMPARE(gemmed.base_major.value(), 18);
+        QCOMPARE(options->findChild<QLabel *>("gameAttributeValue_attack")->property("displayValue").toString(), QStringLiteral("559"));
+        const auto fullyEquipped = options->Snapshot();
+        // The desktop worker enters the engine through its serialized batch API. Compare
+        // it against a separately imported panel and a direct runtime fight with the same seed.
+        const auto macro = desktop::DefaultMacro(options->Specialization());
+        const auto compiled = rt::MacroCompiler::Compile(macro.toStdString(), desktop::MacroOptions(options->Specialization()));
+        QVERIFY(compiled.second.empty());
+        const rt::BatchOptions batch{64, 42, 4800, 2, 4800 * 16, 4800 * 40};
+        BatchWorker worker(compiled.first.program, batch, gemmed);
+        QSignalSpy ready(&worker, &BatchWorker::StatisticsReady);
+        worker.start();
+        QVERIFY(worker.wait(10000));
+        QTRY_COMPARE(ready.size(), 1);
+        const auto actual = qvariant_cast<SimulationResult>(ready.front().front()).stats;
+        const auto basic = rt::RunBatch(compiled.first.program, batch, desktop::MakeRules(noRefine));
+        const auto noStones = rt::RunBatch(compiled.first.program, batch, desktop::MakeRules(refined));
+        QVERIFY(noStones.mean_damage > basic.mean_damage);
+        QVERIFY(actual.mean_damage > noStones.mean_damage);
+        SimulationOptions manual;
+        manual.findChild<QComboBox *>("specialization")->setCurrentIndex(school->findData("dj"));
+        const QJsonObject imported{
+            {"PoisonAttackPowerBase", 546}, {"PoisonCriticalStrike", 4}, {"PoisonCriticalDamagePower", 0},
+            {"PoisonOvercome", 523}, {"Strain", 646}, {"Haste", 0}, {"Spirit", 18},
+            {"MeleeWeaponDamage", 0}, {"MeleeWeaponDamageRand", 0}
+        };
+        QString importError;
+        QVERIFY2(manual.ImportAttributes(imported, importError), qPrintable(importError));
+        const auto expected = rt::RunBatch(compiled.first.program, batch, desktop::MakeRules(manual.Config()));
+        QCOMPARE(actual.checksum, expected.checksum);
+        QCOMPARE(actual.mean_damage, expected.mean_damage);
+        qInfo() << "Seed 42, 64 fights: base, refined, socketed, imported, checksum"
+                << basic.mean_damage << noStones.mean_damage << actual.mean_damage << expected.mean_damage << actual.checksum;
+        QVERIFY(save(dialog, "enhanced"));
+        QVERIFY(click(preview, "enchant:0"));
+        auto *enchantMenu = preview->findChild<QMenu *>("equipmentEnchantMenu");
+        QTRY_VERIFY(enchantMenu && enchantMenu->isVisible());
+        auto *heroic = enchantMenu->actions().at(1);
+        QCOMPARE(heroic->text(), QStringLiteral("刃凌·英雄"));
+        QTest::mouseClick(enchantMenu, Qt::LeftButton, {}, enchantMenu->actionGeometry(heroic).center());
+        QVERIFY(std::ranges::contains(options->Config().equipment, std::string_view("刃凌·英雄")));
+        QVERIFY(rt::season50::Prepare(options->Config())->shoe_proc != rt::INVALID_SLOT);
+        const auto enchanted = options->Snapshot();
+        QString enchantError;
+        QVERIFY2(options->RestoreSnapshot(fullyEquipped, enchantError), qPrintable(enchantError));
+        QVERIFY(options->Config().equipment.empty());
+        QVERIFY2(options->RestoreSnapshot(enchanted, enchantError), qPrintable(enchantError));
+        QVERIFY(std::ranges::contains(options->Config().equipment, std::string_view("刃凌·英雄")));
+        Unequip(panel, 5);
+        QVERIFY(options->Config().equipment.empty());
+        QVERIFY2(options->RestoreSnapshot(fullyEquipped, enchantError), qPrintable(enchantError));
+        changes.clear();
+        auto *source = dialog->findChild<QPushButton *>("equipmentSource");
+        auto *attack = options->findChild<QSpinBox *>("attackBase");
+        QVERIFY(attack->isReadOnly());
+        source->click();
+        QVERIFY(!options->Config().gear_score.has_value());
+        QCOMPARE(options->Snapshot()["values"], snapshot["values"]);
+        QVERIFY(!attack->isReadOnly());
+        source->click();
+        QCOMPARE(options->Snapshot(), fullyEquipped);
+        QCOMPARE(options->Config().attributes.attack_base, 546);
+
+        filter->clear();
+        QCOMPARE(catalog->currentItem()->data(Qt::UserRole).toJsonObject()["id"], equipped("鞋子")["id"]);
+        QTest::mouseClick(catalog->viewport(), Qt::LeftButton, {}, catalog->visualItemRect(catalog->currentItem()).center());
+        QCOMPARE(changes.size(), 0);
+        catalog->setCurrentRow(catalog->currentRow() == 0 ? 1 : 0);
+        panel->findChild<QToolButton *>("viewEquipmentDetails")->click();
+        QTRY_VERIFY(details->isVisible());
+        QVERIFY(details->toPlainText().contains("内功破防等级提高17"));
+        QVERIFY(save(details, "details"));
+        QVERIFY(click(details, "socket:0"));
+        auto *detailMenu = details->findChild<QMenu *>("equipmentStoneMenu");
+        QTRY_VERIFY(detailMenu->isVisible());
+        QVERIFY(choose(detailMenu, 0));
+        QTRY_COMPARE(changes.size(), 1);
+        QVERIFY(details->isVisible());
+        QCOMPARE(equipped("鞋子")["stone_levels"].toArray(), (QJsonArray{0, 8}));
+        QCOMPARE(options->Config().attributes.overcome, 506);
+        QVERIFY(click(details, "refine:2"));
+        QVERIFY(details->toPlainText().contains("内功攻击提高470 (+6)"));
+        QVERIFY(click(details, "refine:0"));
+        QVERIFY(!details->toPlainText().contains("内功攻击提高470 (+"));
+        QCOMPARE(equipped("鞋子")["refine_level"].toInt(), 0);
+        QCOMPARE(options->Config().attributes.attack_base, 511);
+        QCOMPARE(options->Config().attributes.overcome, 471);
+        QCOMPARE(equipped("鞋子")["id"].toString(), QStringLiteral("armors_114859"));
+        QTest::keyClick(details, Qt::Key_Escape);
+        QTRY_VERIFY(!details->isVisible());
+
+        slot(7)->click();
+        filter->setText("枯松绝壁");
+        QVERIFY(click(preview, "refine:8"));
+        QCOMPARE(equipped("腰坠")["refine_level"].toInt(), 8);
+        dialog->resize(960, 560);
+        QCoreApplication::processEvents();
+        QCOMPARE(preview->horizontalScrollBar()->maximum(), 0);
+        QCOMPARE(linkPoint(preview, "refine:1").y(), linkPoint(preview, "refine:8").y());
+        QVERIFY(click(preview, "refine:8"));
+        QVERIFY(save(dialog, "narrow"));
+        dialog->resize(1190, 724);
+        QCoreApplication::processEvents();
+        filter->clear();
+        for (int i = 0; i < catalog->count(); ++i) {
+            if (catalog->item(i)->data(Qt::UserRole).toJsonObject()["max_refine"].toInt() == 6) {
+                catalog->setCurrentRow(i);
+                break;
+            }
+        }
+        QTest::mouseClick(catalog->viewport(), Qt::LeftButton, {}, catalog->visualItemRect(catalog->currentItem()).center());
+        QCOMPARE(catalog->currentItem()->data(Qt::UserRole).toJsonObject()["max_refine"].toInt(), 6);
+        QCOMPARE(equipped("腰坠")["refine_level"].toInt(), 6);
+        slot(8)->click();
+        QVERIFY(click(preview, "refine:3"));
+        QVERIFY(!click(preview, "socket:0"));
+        slot(9)->click();
+        QVERIFY(click(preview, "refine:5"));
+        QCOMPARE(equipped("戒指1")["refine_level"].toInt(), 3);
+        QCOMPARE(equipped("戒指2")["refine_level"].toInt(), 5);
+        slot(10)->click();
+        QVERIFY(click(preview, "socket:2"));
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(choose(menu, 7));
+        QCOMPARE(equipped("武器")["stone_levels"].toArray(), (QJsonArray{0, 0, 7}));
+        const auto current = options->Snapshot();
+        school->setCurrentIndex(school->findData("mw"));
+        QVERIFY(panel->Loadout()["items"].toObject().isEmpty());
+        school->setCurrentIndex(school->findData("dj"));
+        QCOMPARE(equipped("鞋子")["stone_levels"].toArray(), (QJsonArray{0, 8}));
+        QCOMPARE(equipped("武器")["stone_levels"].toArray(), (QJsonArray{0, 0, 7}));
+        QCOMPARE(options->Snapshot(), current);
+        QString error;
+        QVERIFY2(options->RestoreSnapshot(fullyEquipped, error), qPrintable(error));
+        QCOMPARE(options->Snapshot(), fullyEquipped);
+        QVERIFY2(options->ImportAttributes(imported, error), qPrintable(error));
+        QVERIFY(!attack->isReadOnly());
+        QCOMPARE(options->Config().attributes.attack_base, 546);
+        source->click();
+        QCOMPARE(options->Config().attributes.attack_base, 546);
+        QVERIFY2(options->RestoreSnapshot(fullyEquipped, error), qPrintable(error));
+        QCOMPARE(equipped("鞋子")["stone_levels"].toArray(), (QJsonArray{6, 8}));
+        slot(5)->click();
+        panel->findChild<QPushButton *>("clearEquipment")->click();
+        QCOMPARE(options->Snapshot(), snapshot);
+        dialog->close();
+    }
+
+    void equipmentProfilesAndSetBonuses()
+    {
+        SimulationOptions options;
+        auto *school = options.findChild<QComboBox *>("specialization");
+        school->setCurrentIndex(school->findData("dj"));
+        options.ShowEquipment();
+        auto *panel = options.findChild<EquipmentPanel *>();
+        auto *source = options.findChild<QPushButton *>("equipmentSource");
+        auto *attack = options.findChild<QSpinBox *>("attackBase");
+        attack->setValue(13579);
+        const auto original = options.Snapshot();
+        QVERIFY(Wear(panel, 3, "armors_112216"));
+        QCOMPARE(options.Config().attributes.crit_power, 0);
+        // 元元 and 苍黎 share a set ID. The two-piece bonus applies exactly once.
+        QVERIFY(Wear(panel, 5, "armors_112042"));
+        const auto two = options.Config();
+        QCOMPARE(two.base_major.value(), 18 + 219 + 190);
+        QCOMPARE(two.attributes.crit, 302 + 381 + 427 / 4);
+        QCOMPARE(two.attributes.crit_power, 140);
+        QCOMPARE(two.attributes.overcome, 262 + 1 + 427 * 20 / 1024);
+        QVERIFY(Wear(panel, 0, "armors_112312"));
+        QVERIFY(Wear(panel, 1, "armors_112344"));
+        QVERIFY(std::ranges::contains(options.Config().equipment, rt::season50::ClassSet));
+        QVERIFY(!options.findChild<QCheckBox *>("equipment/dj/门派四件套"));
+        QVERIFY(Wear(panel, 10, "weapons_46717"));
+        QVERIFY(std::ranges::contains(options.Config().equipment, rt::season50::ClassSet));
+        QVERIFY(std::ranges::contains(options.Config().equipment, rt::season50::WaterWeapon));
+        QVERIFY(Wear(panel, 10, "weapons_48503"));
+        QVERIFY(!std::ranges::contains(options.Config().equipment, rt::season50::WaterWeapon));
+        QCOMPARE(options.Config().attributes.weapon, 64 + 43 / 2);
+        auto *raid = options.findChild<QCheckBox *>("raidFull");
+        raid->setChecked(true);
+        const auto fullRaid = options.Config();
+        QVERIFY(fullRaid.gear_score.has_value());
+        const auto prepared = rt::season50::Prepare(fullRaid);
+        QCOMPARE(prepared->config.gear_score.value(), *fullRaid.gear_score);
+        QCOMPARE(prepared->raid_pollen_damage, 1800);
+        raid->setChecked(false);
+        const auto saved = options.Snapshot();
+        QString error;
+        QTemporaryDir dir;
+        const auto path = dir.filePath("equipment.json");
+        QVERIFY2(options.ExportConfiguration(path, error), qPrintable(error));
+        Unequip(panel, 1);
+        QVERIFY(!std::ranges::contains(options.Config().equipment, rt::season50::ClassSet));
+        QVERIFY(Wear(panel, 1, "armors_112344"));
+        source->click();
+        QCOMPARE(options.Snapshot()["values"], original["values"]);
+        QCOMPARE(attack->value(), 13579);
+        QVERIFY2(options.ImportConfiguration(path, error), qPrintable(error));
+        QCOMPARE(options.Snapshot(), saved);
+        QVERIFY(attack->isReadOnly());
+        options.SaveSettings();
+        SimulationOptions reopened;
+        QCOMPARE(reopened.Snapshot(), saved);
+        reopened.ShowEquipment();
+        QCOMPARE(reopened.findChild<EquipmentPanel *>()->Loadout(), panel->Loadout());
+        reopened.findChild<QPushButton *>("equipmentSource")->click();
+        QCOMPARE(reopened.Snapshot()["values"], original["values"]);
+        // Invalid IDs, upgrades and injected panel values are rejected before touching the live state.
+        for (int invalid = 0; invalid < 5; ++invalid) {
+            auto bad = saved;
+            auto state = bad["loadout"].toObject();
+            auto items = state["items"].toObject();
+            auto shoes = items["鞋子"].toObject();
+            if (invalid == 0) shoes["id"] = "armors_112216";
+            if (invalid == 1) shoes["stone_levels"] = QJsonArray{0, 9};
+            if (invalid == 2) shoes["refine_level"] = 7;
+            if (invalid == 3) shoes["attributes"] = QJsonArray{};
+            if (invalid == 4) {
+                auto values = bad["values"].toObject();
+                values["attackBase"] = 999999;
+                bad["values"] = values;
+            }
+            items["鞋子"] = shoes;
+            state["items"] = items;
+            bad["loadout"] = state;
+            QVERIFY(!options.RestoreSnapshot(bad, error));
+            QCOMPARE(options.Snapshot(), saved);
+        }
+        auto legacy = original;
+        legacy.remove("loadout");
+        legacy["version"] = 9;
+        QVERIFY2(options.RestoreSnapshot(legacy, error), qPrintable(error));
+        QCOMPARE(options.Snapshot(), original);
+        QVERIFY(panel->Loadout()["items"].toObject().isEmpty());
+    }
+
+    void equipmentAllSchoolWeapons()
+    {
+        SimulationOptions options;
+        auto *school = options.findChild<QComboBox *>("specialization");
+        options.ShowEquipment();
+        auto *panel = options.findChild<EquipmentPanel *>();
+        auto *list = panel->findChild<QListWidget *>("equipmentChoices");
+        for (int i = 0; i < school->count(); ++i) {
+            school->setCurrentIndex(i);
+            const auto original = options.Snapshot();
+            panel->findChild<QToolButton *>("equipmentSlot10")->click();
+            QVERIFY2(list->currentItem(), qPrintable(school->currentText()));
+            emit list->itemClicked(list->currentItem());
+            const auto cfg = options.Config();
+            QVERIFY2(cfg.attributes.attack_base > 0 && cfg.base_major.value() > 18, qPrintable(school->currentText()));
+            QCOMPARE(cfg.attributes.attack_by_class, *cfg.base_major * cfg.book->info.attack_from_major / 1024);
+            if (cfg.book->raid.family == "天罗诡道") {
+                QCOMPARE(cfg.attributes.crit, 668 + 18 / 4 + 399 * 225 / 1024);
+                QCOMPARE(cfg.attributes.attack_base, 1159 + 399 * 195 / 1000);
+            }
+            QVERIFY(rt::season50::Prepare(cfg).get());
+            panel->findChild<QPushButton *>("clearEquipment")->click();
+            QCOMPARE(options.Snapshot(), original);
+        }
+    }
+
     void equipmentPreviewPreservesPausedSimulation()
     {
         Workbench window;
@@ -2269,11 +3127,12 @@ private slots:
         auto *dlg   = options->findChild<QDialog *>("equipmentDialog");
         auto *panel = dlg->findChild<EquipmentPanel *>();
         QTRY_VERIFY(panel && panel->isVisible());
-        auto *effect = options->findChild<QCheckBox *>("equipment/mw/神兵·羽");
-        QVERIFY(effect && !effect->isEnabled());
+        QVERIFY(dlg->findChild<QListWidget *>("activeEquipmentEffects"));
         panel->findChild<QToolButton *>("equipmentSlot0")->click();
         auto *items = panel->findChild<QListWidget *>("equipmentChoices");
         QVERIFY(items && items->count() > 0);
+        QTest::mouseClick(items->viewport(), Qt::LeftButton, {}, items->visualItemRect(items->item(0)).center());
+        QVERIFY(panel->Loadout()["items"].toObject().isEmpty());
         QCOMPARE(session->GetState(), DebugSession::PAUSED);
         dlg->close();
         QCOMPARE(options->Snapshot(), before);
@@ -2281,7 +3140,7 @@ private slots:
         school->setCurrentIndex(school->findData("gfj"));
         options->ShowEquipment();
         QCOMPARE(panel->findChild<QLabel *>("equipmentSchool")->text(), QStringLiteral("孤锋诀"));
-        QVERIFY(effect->isHidden() || !effect->isVisible());
+        QVERIFY(options->Config().equipment.empty());
         dlg->close();
     }
 
@@ -3362,16 +4221,20 @@ private slots:
         window.show();
         auto *editor = window.findChild<MacroEditor *>("macroEditor");
         auto *completer = editor->findChild<QCompleter *>("macroCompleter");
-        auto *weapon = window.findChild<QCheckBox *>("equipment/tx/橙武·960品");
-        QVERIFY(weapon && completer);
+        auto *options = window.findChild<SimulationOptions *>();
+        options->ShowEquipment();
+        auto *panel = window.findChild<EquipmentPanel *>();
+        QVERIFY(panel && completer);
+        QVERIFY(Wear(panel, 7, "trinkets_49919"));
         QVERIFY(editor->toPlainText().contains("/use [tbuff:风逝>3] 寒崖听籁"));
         auto *status = window.findChild<QLabel *>("macroStatus");
         QVERIFY(status);
         QTRY_VERIFY(status->text().contains("风·灭虚 已启用"));
         QVERIFY(status->text().contains("寒崖听籁 未启用"));
-        weapon->setChecked(true);
+        QVERIFY(Wear(panel, 10, "weapons_47739"));
         QTRY_VERIFY(status->text().contains("寒崖听籁 已启用"));
-        weapon->setChecked(false);
+        Unequip(panel, 10);
+        options->findChild<QDialog *>("equipmentDialog")->close();
         const auto suggestion = [&] {
             editor->setPlainText("/use 寒");
             editor->moveCursor(QTextCursor::End);
@@ -3379,7 +4242,7 @@ private slots:
             return completer->completionModel()->index(0, 0).data().toString();
         };
         QVERIFY(suggestion().contains("未启用"));
-        weapon->setChecked(true);
+        QVERIFY(Wear(panel, 10, "weapons_47739"));
         QVERIFY(suggestion().contains("已启用"));
         editor->setPlainText("/use 风·灭虚\n/use 志介");
         window.findChild<QAction *>("checkMacro")->trigger();
@@ -3400,6 +4263,41 @@ private slots:
         debugger.StepOver();
         QVERIFY(debugger.GetPlayerState().lastStep.contains("已使用 风·灭虚"));
         QCOMPARE(debugger.GetPlayerState().lastSkill, QStringLiteral("风·灭虚"));
+    }
+
+    void macroProblemsFollowClicksAndKeyboard()
+    {
+        Workbench window;
+        window.resize(1120, 820);
+        window.show();
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *problems = window.findChild<QTableWidget *>("macroProblems");
+        auto *check = window.findChild<QAction *>("checkMacro");
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto *status = window.findChild<QLabel *>("macroStatus");
+        editor->setPlainText("macro 起手\n/cast 不存在\n/switch 常规\nmacro 常规\n/cast 未知技能\n/cast 三环套月");
+        editor->SetAllFolded(true);
+        check->trigger();
+        QCOMPARE(problems->rowCount(), 2);
+        QTRY_VERIFY(problems->isVisible());
+        QCOMPARE(editor->textCursor().blockNumber(), 1);
+        QVERIFY(!editor->IsFolded(1) && editor->IsFolded(4));
+        QTest::mouseClick(problems->viewport(), Qt::LeftButton, {}, problems->visualItemRect(problems->item(1, 1)).center());
+        QCOMPARE(editor->textCursor().blockNumber(), 4);
+        QVERIFY(!editor->IsFolded(4));
+        QTest::keyClick(window.windowHandle(), Qt::Key_F8);
+        QCOMPARE(editor->textCursor().blockNumber(), 1);
+        QTest::keyClick(window.windowHandle(), Qt::Key_F8, Qt::ShiftModifier);
+        QCOMPARE(editor->textCursor().blockNumber(), 4);
+        editor->setPlainText("/cast 三环套月");
+        QTRY_VERIFY(problems->isHidden());
+        QTRY_VERIFY(status->text().contains("通过"));
+        editor->appendPlainText("/cast 错误");
+        QVERIFY(!status->text().contains("通过"));
+        QTest::keyClick(window.windowHandle(), Qt::Key_F8);
+        QCOMPARE(editor->textCursor().blockNumber(), 1);
+        QCOMPARE(problems->rowCount(), 1);
     }
 
     void foldMacroSections()
@@ -3612,6 +4510,11 @@ private slots:
         auto *check = window.findChild<QAction *>("checkMacro");
         auto *session = window.findChild<DebugSession *>();
         QVERIFY(editor && nav && check && session);
+        auto *options = window.findChild<SimulationOptions *>();
+        options->ShowEquipment();
+        QVERIFY(Wear(options->findChild<EquipmentPanel *>(), 7, "trinkets_" + QString::number(49919)));
+        options->findChild<QDialog *>("equipmentDialog")->close();
+        QVERIFY(options->IsItemEnabled("风·灭虚"));
         QVERIFY(nav->isHidden());
         const QString source = QStringLiteral("macro 起手\n/use 风·灭虚\n/switch [buff:风·灭虚] 常规循环\n\n"
                                               "macro 常规循环\n/cast 三环套月");
@@ -3801,6 +4704,40 @@ private slots:
         editor.SetSyntaxType(CodeEditor::J_X3_MACRO);
         QCOMPARE(editor.GetSyntaxErrors().size(), 1);
         QCOMPARE(editor.GetSyntaxErrors().front().severity, SyntaxError::SYNTAX_ERROR);
+    }
+
+    void searchShortcutsStayInContext()
+    {
+        Workbench window;
+        window.resize(1120, 820);
+        window.show();
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *search = window.findChild<MacroSearchBar *>();
+        auto *query = window.findChild<QLineEdit *>("macroSearchQuery");
+        editor->setPlainText("/cast 三环套月\n/cast 三柴剑法\n/cast 三环套月");
+        search->Open();
+        QTRY_VERIFY(query->width() >= 145);
+        query->setText("三环套月");
+        QTest::keyClick(query, Qt::Key_Return);
+        QCOMPARE(editor->textCursor().blockNumber(), 0);
+        QTest::keyClick(query, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(editor->textCursor().blockNumber(), 2);
+        QTest::keyClick(query, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(editor->textCursor().blockNumber(), 0);
+        query->setText("不存在");
+        QVERIFY(!search->findChild<QPushButton *>("macroSearchNext")->isEnabled());
+        QVERIFY(!search->findChild<QPushButton *>("macroSearchPrevious")->isEnabled());
+        editor->setFocus();
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QVERIFY(search->isHidden());
+        window.findChild<QPushButton *>("nav_settings")->click();
+        QTest::keyClick(window.windowHandle(), Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(window.findChild<QLineEdit *>("searchSettings")->hasFocus());
+        QVERIFY(search->isHidden());
+        QTest::keyClick(window.windowHandle(), Qt::Key_F3);
+        QVERIFY(search->isHidden());
     }
 
     void workbenchEditorTools()
@@ -4290,6 +5227,131 @@ private slots:
         COMPARE(trace.skills, serial.skills);
     }
 
+    void reportPickerAndBackgroundNavigation()
+    {
+        Workbench window;
+        window.resize(1120, 820);
+        window.show();
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto *start = window.findChild<QToolButton *>("startButton");
+        auto *gains = window.findChild<QToolButton *>("calculateInlineGains");
+        auto *picker = window.findChild<QComboBox *>("resultRunPicker");
+        auto *history = window.findChild<QTableWidget *>("resultHistory");
+        auto *empty = window.findChild<QLabel *>("emptyReport");
+        auto *skills = window.findChild<QTableWidget *>("skillDamage");
+        auto *filter = window.findChild<QLineEdit *>("skillFilter");
+        const auto nav = [&](const char *id) {
+            return window.findChild<QPushButton *>(QStringLiteral("nav_") + QString::fromLatin1(id));
+        };
+        QVERIFY(picker && !picker->isVisible());
+        window.findChild<QSpinBox *>("iterations")->setValue(8);
+        window.findChild<QDoubleSpinBox *>("seconds")->setValue(30);
+        gains->click();
+        start->click();
+        QTRY_VERIFY(start->isEnabled());
+        gains->click();
+        window.findChild<QSpinBox *>("attackBase")->setValue(11234);
+        start->click();
+        QTRY_VERIFY(start->isEnabled());
+        nav("analysis")->click();
+        QVERIFY(!picker->isVisible());
+        nav("gains")->click();
+        QVERIFY(empty->isVisible() && empty->text().contains("右上角"));
+        QCOMPARE(picker->count(), 2);
+        QCOMPARE(picker->currentData().toULongLong(), 2ULL);
+        picker->setCurrentIndex(picker->findData(1ULL));
+        QCOMPARE(history->currentRow(), 0);
+        QVERIFY(!empty->isVisible());
+        QVERIFY(window.findChild<QTableWidget *>("attributeGainsTable")->isVisible());
+        nav("skills")->click();
+        QTRY_VERIFY(skills->isVisible() && skills->rowCount() > 0);
+        QTRY_VERIFY(picker->visibleRegion().contains(picker->rect()));
+        const auto damage = skills->item(0, 2)->text();
+        QTest::keyClick(window.windowHandle(), Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(filter->hasFocus());
+        filter->setText("查无此招");
+        QVERIFY(window.findChild<QLabel *>("skillFilterEmpty")->isVisible());
+        QTest::keyClick(window.windowHandle(), Qt::Key_Escape);
+        QVERIFY(filter->text().isEmpty());
+        QVERIFY(skills->isVisible());
+        nav("settings")->click();
+        nav("about")->click();
+        nav("analysis")->click();
+        QVERIFY(nav("skills")->isChecked());
+        QCOMPARE(picker->currentData().toULongLong(), 1ULL);
+        nav("replay")->click();
+        nav("events")->click();
+        QVERIFY(!picker->isVisible());
+        nav("settings")->click();
+        QVERIFY(nav("about")->isChecked());
+        nav("replay")->click();
+        QVERIFY(nav("events")->isChecked());
+        nav("simulation")->click();
+        window.findChild<QComboBox *>("specialization")->setCurrentIndex(1);
+        nav("analysis")->click();
+        QVERIFY(nav("skills")->isChecked() && skills->isVisible());
+        QCOMPARE(skills->item(0, 2)->text(), damage);
+
+        // Finish a new simulation while looking at an earlier run.
+        QTest::keyClick(window.windowHandle(), Qt::Key_F5);
+        QTRY_COMPARE(history->rowCount(), 3);
+        QTRY_VERIFY(start->isEnabled());
+        QCOMPARE(picker->currentData().toULongLong(), 1ULL);
+        QCOMPARE(skills->item(0, 2)->text(), damage);
+        QVERIFY(nav("skills")->isChecked());
+        picker->setCurrentIndex(picker->findData(3ULL));
+        QCOMPARE(history->currentRow(), 2);
+        QVERIFY(picker->currentText().contains("莫问"));
+        QTRY_COMPARE(skills->horizontalScrollBar()->maximum(), 0);
+        QVERIFY(skills->isColumnHidden(9) && skills->isColumnHidden(10));
+        if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
+            QTest::qWait(200);
+            QVERIFY(window.grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-picker.png"));
+        }
+        nav("simulation")->click();
+        window.findChild<QToolButton *>("samplePerformance")->click();
+        start->click();
+        nav("settings")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(start->isEnabled(), 10000);
+        QVERIFY(nav("about")->isChecked() && !picker->isVisible());
+        QCOMPARE(history->rowCount(), 4);
+    }
+
+    void historyPickerKeepsStableRunIds()
+    {
+        ResultsPanel panel;
+        QComboBox picker;
+        panel.UseWorkspaceNavigation(&picker);
+        SimulationResult run;
+        run.options = { 1, 0, 160, 1, 4096, 8192 };
+        run.skillsCollected = true;
+        run.skills = {{0, "历史", 1000, 1, 1, 0, 0, 0}};
+        run.stats.Add(1000, 0);
+        for (int i = 0; i < 50; ++i) panel.AddResult(run, "test", {});
+        picker.setCurrentIndex(picker.findData(2ULL));
+        panel.AddResult(run, "next", {}, {}, true);
+        QCOMPARE(picker.count(), 50);
+        QCOMPARE(picker.currentData().toULongLong(), 2ULL);
+        auto *history = panel.findChild<QTableWidget *>("resultHistory");
+        QCOMPARE(history->currentRow(), 0);
+        panel.AddResult(run, "next", {}, {}, true);
+        QCOMPARE(picker.currentData().toULongLong(), 52ULL);
+        QCOMPARE(history->currentRow(), 49);
+        panel.ClearTrace(10);
+        panel.AppendTrace({{0, 4, "调试", 100, 0}});
+        auto *skills = panel.findChild<QTableWidget *>("skillDamage");
+        QCOMPARE(skills->item(0, 0)->text(), QStringLiteral("调试"));
+        picker.setCurrentIndex(picker.findData(33ULL));
+        panel.AppendTrace({{0, 4, "调试", 100, 0}});
+        QCOMPARE(skills->item(0, 0)->text(), QStringLiteral("历史"));
+        picker.setCurrentIndex(picker.findData(0ULL));
+        QCOMPARE(skills->item(0, 2)->text(), QStringLiteral("200"));
+        panel.ClearTrace(10, desktop::Specialization::MO_WEN, false);
+        QCOMPARE(skills->item(0, 0)->text(), QStringLiteral("历史"));
+        QCOMPARE(picker.currentData().toULongLong(), 33ULL);
+    }
+
     void skillStatisticsHistory()
     {
         ResultsPanel     panel;
@@ -4414,6 +5476,106 @@ private slots:
         QTRY_COMPARE(CANCELLED_STATS.count(), 1);
         QCOMPARE(qvariant_cast<SimulationResult>(CANCELLED_STATS.at(0).at(0)).stats.count, std::uint64_t(0));
         QVERIFY(qvariant_cast<SimulationResult>(CANCELLED_STATS.at(0).at(0)).skills.isEmpty());
+    }
+
+    void profileActionsExplainAndProtectTheSelection()
+    {
+        Workbench window;
+        window.show();
+        auto *profiles = window.findChild<QComboBox *>("configurationProfile");
+        auto *caption = window.findChild<QLabel *>("profileCaption");
+        auto *save = window.findChild<QPushButton *>("saveProfile");
+        auto *load = window.findChild<QPushButton *>("loadProfile");
+        auto *remove = window.findChild<QAction *>("deleteProfile");
+        auto *attack = window.findChild<QSpinBox *>("attackBase");
+        auto *status = window.findChild<QLabel *>("simulationResult");
+        auto *options = window.findChild<SimulationOptions *>();
+        QVERIFY(!save->isEnabled() && !load->isEnabled() && !remove->isEnabled());
+        profiles->setEditText("  ");
+        QVERIFY(!save->isEnabled());
+        profiles->setEditText(" 裸桩 ");
+        QVERIFY(save->isEnabled() && !load->isEnabled());
+        QCOMPARE(caption->text(), QStringLiteral("新方案"));
+        save->click();
+        const auto saved = options->Snapshot();
+        QCOMPARE(profiles->currentText(), QStringLiteral("裸桩"));
+        QVERIFY(status->text().contains("已保存"));
+        QVERIFY(!save->isEnabled() && load->isEnabled() && remove->isEnabled());
+        attack->setValue(10501);
+        QTRY_COMPARE(caption->text(), QStringLiteral("已修改"));
+        QVERIFY(save->isEnabled());
+        profiles->setEditText("副本");
+        save->click();
+        QCOMPARE(options->ProfileName(), QStringLiteral("副本"));
+        profiles->setCurrentIndex(profiles->findText("裸桩"));
+        QCOMPARE(caption->text(), QStringLiteral("待加载"));
+        QCOMPARE(save->text(), QStringLiteral("覆盖"));
+        QCOMPARE(attack->value(), 10501);
+        const auto center = profiles->rect().center();
+        QWheelEvent wheel(center, profiles->mapToGlobal(center), {}, {0, -120}, Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(profiles, &wheel);
+        QCOMPARE(profiles->currentText(), QStringLiteral("裸桩"));
+        QVERIFY(!wheel.isAccepted());
+        bool warned = false;
+        QTimer::singleShot(0, &window, [&] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                warned = box->text().contains("裸桩");
+                box->reject();
+            }
+        });
+        save->click();
+        QVERIFY(warned);
+        QCOMPARE(options->ProfileName(), QStringLiteral("副本"));
+        load->click();
+        QCOMPARE(options->Snapshot(), saved);
+        QCOMPARE(options->ProfileName(), QStringLiteral("裸桩"));
+        QCOMPARE(caption->text(), QStringLiteral("已保存"));
+        QVERIFY(status->text().contains("已加载"));
+    }
+
+    void historyProtectsTheDestinationMacro()
+    {
+        Workbench window;
+        window.show();
+        auto *options = window.findChild<SimulationOptions *>();
+        auto *school = options->findChild<QComboBox *>("specialization");
+        auto *editor = window.findChild<MacroEditor *>("macroEditor");
+        auto *results = window.findChild<ResultsPanel *>();
+        const auto source = editor->toPlainText();
+        const auto config = options->Snapshot();
+        editor->SetBreakpoint(2, true);
+        const auto cursor = editor->document()->findBlockByNumber(2);
+        editor->setTextCursor(QTextCursor(cursor));
+        emit results->InputsRequested(source, config);
+        QVERIFY(editor->HasBreakpoint(2));
+        QCOMPARE(editor->textCursor().blockNumber(), 2);
+        QVERIFY(!editor->document()->isModified());
+
+        editor->appendPlainText("# 未保存的太虚宏");
+        const auto draft = editor->toPlainText();
+        school->setCurrentIndex(school->findData("mw"));
+        const auto incoming = editor->toPlainText();
+        const auto original = options->Snapshot();
+        bool protectedDraft = false;
+        QTimer::singleShot(0, &window, [&] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                protectedDraft = box->text().contains("太虚剑意");
+                box->reject();
+            }
+        });
+        emit results->InputsRequested(source, config);
+        QVERIFY(protectedDraft);
+        QCOMPARE(options->Snapshot(), original);
+        QCOMPARE(editor->toPlainText(), incoming);
+        editor->appendPlainText("# 未保存的莫问宏");
+        const auto mwDraft = editor->toPlainText();
+        emit results->InputsRequested(draft, config);
+        QCOMPARE(editor->toPlainText(), draft);
+        QVERIFY(editor->document()->isModified() && editor->HasBreakpoint(2));
+        school->setCurrentIndex(school->findData("mw"));
+        QCOMPARE(editor->toPlainText(), mwDraft);
+        QVERIFY(editor->document()->isModified());
     }
 
     void configurationRoundTrip()
@@ -4569,6 +5731,7 @@ private slots:
         QCOMPARE(damage->item(0, 4)->text(), QStringLiteral("30.0"));
         QCOMPARE(damage->item(0, 7)->text(), QStringLiteral("1"));
         QCOMPARE(damage->item(0, 8)->text(), QStringLiteral("33.3%"));
+        QVERIFY(!damage->isColumnHidden(9) && !damage->isColumnHidden(10));
         QCOMPARE(damage->item(0, 10)->text(), QStringLiteral("1"));
         QCOMPARE(damage->item(1, 9)->text(), QStringLiteral("1"));
         panel.ClearTrace(10);
@@ -4576,6 +5739,7 @@ private slots:
             { 0, 0, "skill A", 0, 126 }
         });
         QCOMPARE(damage->item(0, 3)->text(), QStringLiteral("0.0%"));
+        QVERIFY(damage->isColumnHidden(9) && !damage->isColumnHidden(10));
 
         auto empty  = first;
         empty.stats = {};
@@ -4633,7 +5797,7 @@ private slots:
         QVERIFY(status && bar && !bar->isVisible());
         QVERIFY(!window.findChild<QPushButton *>("rerunChangedInputs"));
         auto *editor = window.findChild<MacroEditor *>("macroEditor");
-        auto *wrap = window.findChild<QAction *>("wrapMacro");
+        QVERIFY(!window.findChild<QAction *>("wrapMacro"));
         auto *seconds = window.findChild<QDoubleSpinBox *>("seconds");
         auto *history = window.findChild<QTableWidget *>("resultHistory");
         window.findChild<QSpinBox *>("iterations")->setValue(4);
@@ -4654,7 +5818,6 @@ private slots:
         QVERIFY(!summary->toolTip().contains("123456789"));
         QCOMPARE(start->text(), QStringLiteral("开始模拟"));
         const auto original = editor->toPlainText();
-        wrap->trigger();
         QCOMPARE(editor->lineWrapMode(), QPlainTextEdit::NoWrap);
         QCOMPARE(editor->toPlainText(), original);
         QCOMPARE(start->text(), QStringLiteral("开始模拟"));
@@ -4715,25 +5878,70 @@ private slots:
         QVERIFY(!table->isRowHidden(1));
     }
 
-    void gearFilteringKeepsSelections()
+    void wornEffectsFollowEquipment()
     {
-        SimulationOptions options;
+        Workbench window;
+        window.show();
+        auto &options = *window.findChild<SimulationOptions *>();
         options.ShowEquipment();
-        auto *search = options.findChild<QLineEdit *>("gearSearch");
-        auto *weapon = options.findChild<QCheckBox *>("equipment/tx/橙武·960品");
-        auto *ring = options.findChild<QCheckBox *>("equipment/tx/落潮平");
-        QVERIFY(search && weapon && ring);
-        const auto snapshot = options.Snapshot();
-        search->setText("寒崖听籁");
-        QVERIFY(!weapon->isHidden() && ring->isHidden());
-        QVERIFY(weapon->toolTip().contains("/use 寒崖听籁"));
-        search->setText("戒指");
-        QVERIFY(weapon->isHidden() && !ring->isHidden());
-        search->setText("960");
-        QVERIFY(!weapon->isHidden() && ring->isHidden());
-        search->clear();
-        QVERIFY(!weapon->isHidden() && !ring->isHidden());
-        QCOMPARE(options.Snapshot(), snapshot);
+        auto *panel = options.findChild<EquipmentPanel *>();
+        auto *list = options.findChild<QListWidget *>("activeEquipmentEffects");
+        auto *dialog = options.findChild<QDialog *>("equipmentDialog");
+        QVERIFY(dialog && panel && list && dialog->findChildren<QCheckBox *>().isEmpty());
+        const auto original = options.Snapshot();
+        const auto has = [&](std::string_view name) { return std::ranges::contains(options.Config().equipment, name); };
+        QVERIFY(Wear(panel, 7, "trinkets_49919"));
+        QVERIFY(options.IsItemEnabled("风·灭虚"));
+        QVERIFY(Wear(panel, 10, "weapons_47871"));
+        QVERIFY(options.IsItemEnabled("寒崖听籁"));
+        QVERIFY(has("橙武·1240品"));
+        QVERIFY(Wear(panel, 2, "armors_112467"));
+        QVERIFY(has("腰带·双属性188"));
+        QVERIFY(Wear(panel, 3, "armors_112501"));
+        QVERIFY(has("护腕·巽7档"));
+        QVERIFY(Wear(panel, 6, "trinkets_51516"));
+        QVERIFY(has("无观项链·破防转攻击64"));
+        QVERIFY(Wear(panel, 8, "trinkets_49945"));
+        QVERIFY(Wear(panel, 9, "trinkets_49947"));
+        QVERIFY(Wear(panel, 11, "weapons_48051"));
+        QVERIFY(has("无观囊·加速攻击181"));
+        QVERIFY(Wear(panel, 11, "weapons_48018"));
+        QVERIFY(!has("无观囊·加速攻击181"));
+        QVERIFY(has("无观囊·伤害10档"));
+        const auto prepared = rt::season50::Prepare(options.Config());
+        QCOMPARE(prepared->ring_crit_amount, 425);
+        QCOMPARE(prepared->ring_overcome_amount, 425);
+        QCOMPARE(prepared->legendary_strain_per_stack, 84);
+        QCOMPARE(list->count(), 8);
+        QCoreApplication::processEvents();
+        if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT"))
+            QVERIFY(dialog->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-auto-effects.png"));
+        const auto worn = options.Snapshot();
+        const auto choices = options.Config().equipment;
+        Unequip(panel, 9);
+        QVERIFY(has("戒指·会心425") && !has("戒指·破防425"));
+        auto *school = options.findChild<QComboBox *>("specialization");
+        school->setCurrentIndex(school->findData("dj"));
+        QVERIFY(options.Config().equipment.empty());
+        school->setCurrentIndex(school->findData("tx"));
+        QVERIFY(has("戒指·会心425") && !has("戒指·破防425"));
+        QString error;
+        QVERIFY2(options.RestoreSnapshot(worn, error), qPrintable(error));
+        QCOMPARE(options.Config().equipment, choices);
+        for (const int slot : {2, 3, 6, 7, 8, 9, 10, 11}) Unequip(panel, slot);
+        QCOMPARE(options.Snapshot(), original);
+        QVERIFY(options.Config().equipment.empty());
+        QVERIFY(!options.IsItemEnabled("风·灭虚") && !options.IsItemEnabled("寒崖听籁"));
+        QCOMPARE(list->count(), 0);
+        auto legacy = original;
+        legacy["version"] = 10;
+        auto values = legacy["values"].toObject();
+        values["equipment/tx/橙武·960品"] = true;
+        values["equipment/tx/风特效腰坠"] = true;
+        legacy["values"] = values;
+        QVERIFY2(options.RestoreSnapshot(legacy, error), qPrintable(error));
+        QVERIFY(options.Config().equipment.empty());
+        QCOMPARE(options.Snapshot(), original);
     }
 
     void denseTimelineDrillDown()
@@ -5234,8 +6442,7 @@ private slots:
         Workbench window;
         window.show();
         // This fixture follows the sword debuff at frame zero in isolation.
-        for (auto *box : window.findChildren<QCheckBox *>())
-            if (box->objectName().startsWith("equipment/tx/")) box->setChecked(false);
+        QVERIFY(window.findChild<SimulationOptions *>()->Config().equipment.empty());
         auto *editor = window.findChild<CodeEditor *>("macroEditor");
         editor->setPlainText(
             QStringLiteral("/cast [qidian>=8] 无我无剑\n/cast [nobuff:碎星辰] 碎星辰\n/cast 三环套月"));
@@ -5308,7 +6515,11 @@ private slots:
         session->Continue();
         QTRY_COMPARE(session->GetState(), DebugSession::PAUSED);
         QCOMPARE(session->GetDebugInfo().currentFrame, 0);
-        QCOMPARE(coverage->rowCount(), 2);
+        QCOMPARE(coverage->rowCount(), 3);
+        QStringList active;
+        for (int row = 0; row < coverage->rowCount(); ++row)
+            active << coverage->item(row, 1)->text();
+        QVERIFY(active.contains("玄应回气") && active.contains("叠刃") && active.contains("三柴计时"));
         QCOMPARE(coverage->item(0, 4)->text(), QStringLiteral("0.0000"));
         QCOMPARE(coverage->item(0, 5)->text(), QStringLiteral("--"));
         session->RemoveBreakpoint(2);

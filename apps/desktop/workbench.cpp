@@ -51,6 +51,7 @@
 #include "code_editor/simulation_toolbar.h"
 #include "controls/player_state_panel/player_state_panel.h"
 #include "controls/theme/header_group_box.h"
+#include "controls/theme/text_combo_box.h"
 #include "controls/theme/magpie_shell.h"
 #include "controls/theme/magpie_check_button.h"
 #include "controls/theme/segmented_tabs.h"
@@ -125,7 +126,7 @@ QString MacroHelp(desktop::Specialization specialization)
         "<p>调试时上方显示实际切换路径，末尾高亮的是当前宏。悬停查看切换帧和来源行。"
         "/scast 和 /sfcast 在同一场里切回原宏时不会重置。</p>"
         "<h3>主动装备</h3><p>输入 /use 和空格，选择腰坠特效名或本心法的橙武名。支持与 /cast 相同的条件，"
-        "例如 <code>/use [tlife&lt;0.5] 风·灭虚</code>。请在配装中勾选对应特效，未启用时会跳过该行。</p>")
+        "例如 <code>/use [tlife&lt;0.5] 风·灭虚</code>。穿上对应的特效腰坠或橙武即可使用，卸下后自动跳过该行。</p>")
         .arg(QKeySequence(DebugToolbar::RestartKey).toString(QKeySequence::NativeText), example.toHtmlEscaped());
     html.prepend(QStringLiteral("<p><b>%1 · 苍生铸世 50 级</b></p>").arg(desktop::ClassName(specialization)));
     for (const auto &item : CATALOG.items) {
@@ -164,6 +165,7 @@ struct Workbench::Impl
     QToolBar               *traceTools;
     QLabel                 *traceHint;
     QWidget                *statusBar;
+    QWidget                *runBar;
     QWidget                *settingsPage;
     QWidget                *aboutPage;
     QLabel                 *emptyReport;
@@ -204,6 +206,8 @@ struct Workbench::Impl
     QTableView                         *eventsTable;
     QTableWidget                       *problems;
     ResultsPanel                       *results;
+    QComboBox                          *runPicker;
+    QLabel                             *runPickerLabel;
     BuffPanel                          *buffs;
     MacroTracePanel                    *macroSteps;
     QTabWidget                         *views;
@@ -211,10 +215,12 @@ struct Workbench::Impl
     QWidget                            *editorPage;
     QLabel                             *macroStatus;
     QStringList                         macroItems;
+    bool                                checkingMacro = false;
     QLabel                             *meanDps;
     QLabel                             *outputDetails;
     QLabel                             *dpsRange;
     bool                                staleResult = false;
+    bool                                hasBatchResult = false;
     QJsonObject                         lastInputs;
     QString                             lastMacro, lastSummary;
     QDialog                            *helpDialog;
@@ -224,7 +230,7 @@ struct Workbench::Impl
     QPushButton                        *cancel;
     QTimer                             *progressTimer;
     QTimer                              noticeTimer;
-    enum class Status { Notice, Activity, Error, MacroError, FlowError };
+    enum class Status { Notice, Activity, Error, MacroError, FlowError, SeedError };
     Status                              statusKind = Status::Notice;
     QPointer<BatchWorker>               batch;
     QAction                            *traceAction;
@@ -258,7 +264,7 @@ struct Workbench::Impl
         auto *home_layout = new QVBoxLayout(homePage);
         home_layout->setContentsMargins(0, 0, 0, 0);
         home_layout->setSpacing(6);
-        auto *run_bar = new QFrame(homePage);
+        auto *run_bar = runBar = new QFrame(homePage);
         run_bar->setObjectName("runBar");
         auto *bar = new QHBoxLayout(run_bar);
         bar->setContentsMargins(12, 8, 10, 8);
@@ -396,7 +402,7 @@ struct Workbench::Impl
         documentLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         documentLabel->setStyleSheet(QStringLiteral("color: #92929d; padding: 2px;"));
         document_info_layout->addWidget(documentLabel, 1);
-        macroNavigator = new QComboBox(document_info);
+        macroNavigator = new desktop::TextComboBox(document_info);
         macroNavigator->setObjectName(QStringLiteral("macroNavigator"));
         macroNavigator->setAccessibleName(QStringLiteral("当前宏"));
         macroNavigator->setToolTip(QStringLiteral("跳到宏定义。每场仍从第一段开始，战斗中用 /switch 切换。"));
@@ -444,6 +450,14 @@ struct Workbench::Impl
         macroSplit->addWidget(editor);
         editor_layout->addWidget(macroSplit, 1);
         auto *find     = action(QStringLiteral("查找"), "findMacro", QKeySequence::Find, [this] {
+            // A visible filter belongs to the current page. Never move away from it to search a hidden macro.
+            for (auto *name : {"searchSettings", "searchAbout", "skillFilter", "buffFilter"}) {
+                auto *field = window->findChild<QLineEdit *>(QString::fromLatin1(name));
+                if (!field || !field->isVisible()) continue;
+                field->setFocus(Qt::ShortcutFocusReason);
+                field->selectAll();
+                return;
+            }
             ShowEditor();
             search->Open();
         });
@@ -472,19 +486,6 @@ struct Workbench::Impl
         QObject::connect(convertItems, &QAction::triggered, macro_editor, &MacroEditor::ConvertItemCommands);
         QObject::connect(menu, &QMenu::aboutToShow, macro_editor, [convertItems, macro_editor] {
             convertItems->setEnabled(!macro_editor->isReadOnly());
-        });
-        menu->addSeparator();
-        auto *wrap = menu->addAction(QStringLiteral("长行自动换行"));
-        wrap->setObjectName(QStringLiteral("wrapMacro"));
-        wrap->setCheckable(true);
-        const auto apply_wrap = [this](bool enabled) {
-            editor->setLineWrapMode(enabled ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
-        };
-        wrap->setChecked(QSettings().value("interface/wrapMacro", true).toBool());
-        apply_wrap(wrap->isChecked());
-        QObject::connect(wrap, &QAction::toggled, editor, [apply_wrap](bool enabled) {
-            apply_wrap(enabled);
-            QSettings().setValue("interface/wrapMacro", enabled);
         });
         helpDialog = new QDialog(window);
         helpDialog->setObjectName(QStringLiteral("macroHelpDialog"));
@@ -536,7 +537,7 @@ struct Workbench::Impl
         auto *record = recordButton = new QToolButton;
         record->setObjectName("singleTraceButton");
         record->setDefaultAction(traceAction);
-        record->setToolTip(QStringLiteral("只运行一场并打开战斗回放，保留当前批跑次数。"));
+        record->setToolTip(QStringLiteral("只运行一场并打开战斗回放，保留工作台上次批跑的秒伤和收益。"));
         run_controls->addWidget(record);
         run_controls->addWidget(simToolbar);
 
@@ -641,7 +642,20 @@ struct Workbench::Impl
         buffs = new BuffPanel(views);
         views->addTab(buffs, QStringLiteral("增益分析"));
         views->tabBar()->hide();
-        results->UseWorkspaceNavigation();
+        runPicker = new desktop::TextComboBox;
+        runPicker->setObjectName("resultRunPicker");
+        runPicker->setAccessibleName(QStringLiteral("查看运行记录"));
+        runPicker->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        runPicker->setFixedWidth(350);
+        runPicker->setCursor(Qt::PointingHandCursor);
+        runPickerLabel = new QLabel(QStringLiteral("查看记录"));
+        runPickerLabel->setProperty("muted", true);
+        runPickerLabel->setBuddy(runPicker);
+        runPickerLabel->hide();
+        runPicker->hide();
+        shell->headerLayout->addWidget(runPickerLabel);
+        shell->headerLayout->addWidget(runPicker);
+        results->UseWorkspaceNavigation(runPicker);
         views->setCurrentWidget(results);
 
         debugSession = new DebugSession(window);
@@ -766,10 +780,15 @@ struct Workbench::Impl
         result->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         result->setTextInteractionFlags(Qt::TextSelectableByMouse);
         result->setStyleSheet(QStringLiteral("color: #92929d; font-size: 12px; padding: 3px;"));
-        statusBar = new QWidget;
+        // A running batch uses the space of the disabled toolbar. On other pages the
+        // same controls float over the workspace, never participating in its size hint.
+        statusBar = new QFrame(shell->pages);
         statusBar->setObjectName(QStringLiteral("workspaceStatus"));
         auto *status = new QHBoxLayout(statusBar);
-        status->setContentsMargins(0, 0, 0, 0);
+        statusBar->setStyleSheet(QStringLiteral(
+            "QFrame#workspaceStatus { background: #232327; border: 1px solid #414149; border-radius: 10px; }"));
+        status->setContentsMargins(12, 4, 10, 4);
+        status->setSpacing(12);
         status->addWidget(result, 1);
         progress = new QProgressBar(central);
         progress->setObjectName(QStringLiteral("batchProgress"));
@@ -784,7 +803,6 @@ struct Workbench::Impl
         cancel->hide();
         status->addWidget(progress);
         status->addWidget(cancel);
-        shell->bodyLayout->addWidget(statusBar);
         statusBar->hide();
         noticeTimer.setSingleShot(true);
         QObject::connect(&noticeTimer, &QTimer::timeout, window, [this] { ShowStatus({}); });
@@ -906,9 +924,22 @@ struct Workbench::Impl
                 StartDebug();
             }
         });
-        shortcut(QKeySequence(Qt::Key_F3), [this] { search->Find(); });
-        shortcut(QKeySequence(Qt::SHIFT | Qt::Key_F3), [this] { search->Find(true); });
+        const auto editorShortcut = [&](const QKeySequence &key, auto callback) {
+            auto *item = new QShortcut(key, editorPage);
+            item->setContext(Qt::WidgetWithChildrenShortcut);
+            QObject::connect(item, &QShortcut::activated, window, callback);
+        };
+        editorShortcut(QKeySequence(Qt::Key_F3), [this] { search->Find(); });
+        editorShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F3), [this] { search->Find(true); });
+        editorShortcut(QKeySequence(Qt::Key_F8), [this] { NextProblem(false); });
+        editorShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F8), [this] { NextProblem(true); });
 
+        QObject::connect(editor, &QPlainTextEdit::textChanged, window, [this] {
+            if (checkingMacro) return;
+            checkingMacro = true;
+            problems->setEnabled(false);
+            UpdateMacroStatus();
+        });
         QObject::connect(editor, &CodeEditor::SyntaxErrorsChanged, window, [this](int) { ShowProblems(); });
         editor->SetSyntaxValidator([this, convertItems](const QString &source) {
             const auto BYTES    = source.toUtf8();
@@ -935,12 +966,12 @@ struct Workbench::Impl
             }
             return errors;
         });
-        QObject::connect(problems, &QTableWidget::cellActivated, window, [this](int row, int) {
-            const int LINE = problems->item(row, 0)->text().toInt();
-            editor->RevealLine(LINE);
-            editor->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(LINE - 1)));
-            editor->setFocus();
-        });
+        problems->setSelectionMode(QAbstractItemView::SingleSelection);
+        problems->setAccessibleName(QStringLiteral("宏错误列表"));
+        problems->setToolTip(QStringLiteral("单击或按回车定位 · F8 下一处 · Shift+F8 上一处"));
+        const auto locate = [this](int row, int) { LocateProblem(row); };
+        QObject::connect(problems, &QTableWidget::cellClicked, window, locate);
+        QObject::connect(problems, &QTableWidget::cellActivated, window, locate);
         QObject::connect(timeline, &Timeline::EventClicked, window, [this](int index, const Timeline::EventItem &) {
             if (index < 0 || index >= eventModel.rowCount()) return;
             ShowAnalysis(eventsTable);
@@ -953,11 +984,14 @@ struct Workbench::Impl
             eventsTable->scrollTo(eventModel.index(first, 0), QAbstractItemView::PositionAtCenter);
         });
         QObject::connect(editor->document(), &QTextDocument::modificationChanged, window, [this] { UpdateTitle(); });
-        QObject::connect(editor->document(), &QTextDocument::contentsChanged, options, &SimulationOptions::ClearAttributeGains);
         QObject::connect(editor->document(), &QTextDocument::contentsChanged, window, [this] { CheckResultInputs(); });
+        QObject::connect(options, &SimulationOptions::ProfileNotice, window, [this](const QString &message) {
+            if (statusKind == Status::Notice) ShowStatus(message);
+        });
         QObject::connect(options, &SimulationOptions::InputsChanged, window, [this] {
             CheckResultInputs();
             UpdateMacroStatus();
+            if (statusKind == Status::SeedError && options->SeedError().isEmpty()) ShowStatus({});
             if (statusKind == Status::FlowError) {
                 QString error;
                 if (options->CheckFlowMacro(error)) ShowStatus({});
@@ -965,7 +999,7 @@ struct Workbench::Impl
             }
         });
         QObject::connect(results, &ResultsPanel::InputsRequested, window, [this](const QString &source, const QJsonObject &configuration) {
-            if (batch || editor->isReadOnly() || !ReplaceDraft()) {
+            if (batch || editor->isReadOnly() || !CanRestoreMacro(configuration, source)) {
                 return;
             }
             QString error;
@@ -974,11 +1008,14 @@ struct Workbench::Impl
                 return;
             }
             debugSession->Stop();
-            filePath.clear();
-            editor->ClearAllBreakpoints();
-            editor->setPlainText(source);
-            editor->document()->setModified(true);
-            UpdateTitle();
+            // A matching macro needs no replacement. Keep the undo stack, file and breakpoints.
+            if (editor->toPlainText() != source) {
+                filePath.clear();
+                editor->ClearAllBreakpoints();
+                editor->setPlainText(source);
+                editor->document()->setModified(true);
+                UpdateTitle();
+            }
             ShowEditor();
             ShowStatus(QStringLiteral("已恢复所选模拟的宏与配置。"));
         });
@@ -1005,6 +1042,7 @@ struct Workbench::Impl
             else help->clear();
             ClearEvents();
             lastInputs = {};
+            hasBatchResult = false;
             lastMacro.clear();
             SetStale(false);
             dpsRange->setText(QStringLiteral("运行后在「结果分析」查看各技能占比"));
@@ -1097,6 +1135,7 @@ struct Workbench::Impl
 
     ~Impl()
     {
+        shell->pages->removeEventFilter(window);
         QObject::disconnect(focusObserver);
         // The highlighter can still signal document changes while Qt destroys
         // child widgets, after the workbench's Impl has gone away.
@@ -1266,7 +1305,7 @@ struct Workbench::Impl
             auto *status = TOGGLE("showStatus", "appearance/showStatus", true, [this](bool) { UpdateStatusVisibility(); });
             status->setAccessibleName(QStringLiteral("运行状态栏"));
             ADD(QStringLiteral("运行状态栏"), QStringLiteral("底部短暂显示操作提示，空闲时收起。运行进度、取消按钮和错误始终可见。"), status);
-            auto *size = new QComboBox;
+            auto *size = new desktop::TextComboBox;
             size->setObjectName(QStringLiteral("editorFontSize"));
             for (const int PIXELS : { 12, 13, 14, 16, 18, 20 }) {
                 size->addItem(QStringLiteral("%1 px").arg(PIXELS), PIXELS);
@@ -1366,7 +1405,27 @@ struct Workbench::Impl
     {
         const bool feedback = !result->text().isEmpty() &&
             (statusKind != Status::Notice || QSettings().value(QStringLiteral("appearance/showStatus"), true).toBool());
-        statusBar->setVisible(!progress->isHidden() || feedback);
+        const bool visible = !progress->isHidden() || feedback;
+        statusBar->setVisible(visible);
+        if (visible) PositionStatus();
+    }
+
+    void PositionStatus()
+    {
+        if (statusBar->isHidden()) return;
+        const auto area = shell->pages->rect();
+        const bool inlineRun = batch && shell->pages->currentWidget() == homePage;
+        statusBar->setAttribute(Qt::WA_TransparentForMouseEvents, !batch);
+        if (inlineRun) {
+            statusBar->setGeometry(0, 0, area.width(), runBar->height());
+        } else {
+            const int controls = (progress->isHidden() ? 0 : progress->width() + 12) +
+                                 (cancel->isHidden() ? 0 : cancel->sizeHint().width() + 12);
+            const int w = std::min(area.width(), batch ? 820 : result->sizeHint().width() + controls + 32);
+            const int h = batch ? 44 : 36;
+            statusBar->setGeometry((area.width() - w) / 2, area.height() - h - 4, w, h);
+        }
+        statusBar->raise();
     }
 
     void ShowStatus(const QString &message, Status kind = Status::Notice)
@@ -1393,8 +1452,10 @@ struct Workbench::Impl
     void CheckResultInputs()
     {
         if (lastInputs.isEmpty()) return;
-        const bool stale = editor->document()->characterCount() - 1 != lastMacro.size() ||
-                           lastMacro != editor->toPlainText() || lastInputs != options->Snapshot();
+        const bool sameMacro = editor->document()->characterCount() - 1 == lastMacro.size() &&
+                               editor->toPlainText() == lastMacro;
+        options->SetGainMacroMatches(sameMacro);
+        const bool stale = !sameMacro || lastInputs != options->Snapshot();
         if (stale == staleResult) return;
         SetStale(stale);
         outputDetails->setText(stale ? QStringLiteral("上次结果 · 输入已修改") : lastSummary);
@@ -1537,9 +1598,14 @@ struct Workbench::Impl
 
     void UpdateMacroStatus()
     {
+        if (checkingMacro) {
+            macroStatus->setText(QStringLiteral("正在检查宏…"));
+            macroStatus->setToolTip({});
+            return;
+        }
         const auto count = problems->rowCount();
         if (count) {
-            macroStatus->setText(QStringLiteral("宏有 %1 处错误，点击“检查宏”查看详情").arg(count));
+            macroStatus->setText(QStringLiteral("宏有 %1 处错误 · F8 下一处 · Shift+F8 上一处").arg(count));
             macroStatus->setToolTip(problems->item(0, 1)->text());
             return;
         }
@@ -1551,11 +1617,45 @@ struct Workbench::Impl
                               .arg(QKeySequence(Qt::CTRL | Qt::Key_Space).toString(QKeySequence::NativeText));
         if (macroItems.isEmpty()) parts << hint;
         macroStatus->setText(parts.join(QStringLiteral(" · ")));
-        macroStatus->setToolTip(macroItems.isEmpty() ? hint : QStringLiteral("未启用的装备会跳过，可在「配装」中按名称搜索并勾选。\n") + hint);
+        macroStatus->setToolTip(macroItems.isEmpty() ? hint : QStringLiteral("未穿戴时会跳过，可在「配装」中搜索并穿上对应的腰坠或橙武。\n") + hint);
+    }
+
+    void LocateProblem(int row)
+    {
+        if (row < 0 || row >= problems->rowCount() || checkingMacro) return;
+        const int line = problems->item(row, 0)->text().toInt();
+        const auto block = editor->document()->findBlockByNumber(line - 1);
+        if (!block.isValid()) return;
+        problems->show();
+        problems->setCurrentCell(row, 0);
+        problems->scrollToItem(problems->item(row, 0));
+        editor->RevealLine(line);
+        editor->setTextCursor(QTextCursor(block));
+        editor->centerCursor();
+        editor->setFocus(Qt::ShortcutFocusReason);
+    }
+
+    void NextProblem(bool backwards)
+    {
+        if (checkingMacro) QMetaObject::invokeMethod(editor, "CheckSyntax", Qt::DirectConnection);
+        const int count = problems->rowCount();
+        if (!count) return;
+        const int line = editor->textCursor().blockNumber() + 1;
+        for (int i = 0; i < count; ++i) {
+            const int row = backwards ? count - 1 - i : i;
+            const int target = problems->item(row, 0)->text().toInt();
+            if (backwards ? target < line : target > line) {
+                LocateProblem(row);
+                return;
+            }
+        }
+        LocateProblem(backwards ? count - 1 : 0);
     }
 
     void ShowProblems()
     {
+        checkingMacro = false;
+        problems->setEnabled(true);
         const auto ERRORS = editor->GetSyntaxErrors();
         problems->setRowCount(ERRORS.size());
         for (int row = 0; row < ERRORS.size(); ++row) {
@@ -1577,7 +1677,7 @@ struct Workbench::Impl
         QMetaObject::invokeMethod(editor, "CheckSyntax", Qt::DirectConnection);
         if (problems->rowCount() != 0) {
             ShowEditor();
-            problems->show();
+            LocateProblem(0);
             ShowStatus(QStringLiteral("宏有 %1 处错误，点击诊断可定位对应行。").arg(problems->rowCount()), Status::MacroError);
             return false;
         }
@@ -1598,6 +1698,9 @@ struct Workbench::Impl
         const bool active = shell->pages->currentWidget() == analysisDialog;
         const bool replay = views->currentWidget() != results;
         const bool recorded = !events.isEmpty() || !history->History().Empty();
+        const bool showPicker = active && !replay && results->CurrentSection() != "statistics" && runPicker->count();
+        runPickerLabel->setVisible(showPicker);
+        runPicker->setVisible(showPicker);
         traceTools->setVisible(active && replay && recorded);
         if (!active) return;
 
@@ -1606,8 +1709,9 @@ struct Workbench::Impl
         if (!replay) {
             message = results->EmptyMessage();
         } else if (!recorded) {
-            message = batch ? QStringLiteral("正在准备战斗记录…")
-                            : QStringLiteral("在模拟工作台点击「记录单场」，即可查看时间轴、逐击伤害和增益。");
+            message = batch && batch->IsRecording() ? QStringLiteral("正在准备战斗记录…")
+                      : batch ? QStringLiteral("当前批量模拟只保留汇总数据。结束后点击「记录单场」查看回放。")
+                              : QStringLiteral("在模拟工作台点击「记录单场」，即可查看时间轴、逐击伤害和增益。");
         } else {
             traceHint->setText(QStringLiteral("%1 · %2 · %3 条伤害事件")
                                    .arg(desktop::ClassName(documentClass),
@@ -1626,7 +1730,7 @@ struct Workbench::Impl
         if (first) UpdateReport();
     }
 
-    void ClearEvents()
+    void ClearEvents(bool followTrace = false)
     {
         recordedFight = false;
         eventModel.Clear();
@@ -1636,7 +1740,7 @@ struct Workbench::Impl
         timeline->SetTimeRange(0, static_cast<int>(((static_cast<qint64>(activeOptions.duration) * 1000) + 15) / 16));
         buffs->Reset(activeOptions.duration, documentClass);
         macroSteps->Reset();
-        results->ClearTrace(JX3DPS::FramesToSeconds(activeOptions.duration), documentClass);
+        results->ClearTrace(JX3DPS::FramesToSeconds(activeOptions.duration), documentClass, followTrace);
         exportAction->setEnabled(false);
         UpdateReport();
     }
@@ -1667,17 +1771,29 @@ struct Workbench::Impl
         exportAction->setEnabled(!events.isEmpty());
     }
 
+    bool CheckRunInputs()
+    {
+        if (!CheckMacro()) return false;
+        const auto error = options->SeedError();
+        if (error.isEmpty()) return true;
+        ShowEditor();
+        focusEditor->setChecked(false);
+        options->FocusSeed();
+        ShowStatus(error, Status::SeedError);
+        return false;
+    }
+
     void StartBatch(bool trace)
     {
         if (batch || debugSession->GetState() == DebugSession::RUNNING || debugSession->GetState() == DebugSession::PAUSED)
         {
             return;
         }
-        if (!CheckMacro()) {
-            return;
-        }
+        if (!CheckRunInputs()) return;
         try {
             const bool GAINS = !trace && options->AutoCalculateGains();
+            // A one-fight inspection goes into replay and history. Keep the batch DPS and gains together.
+            const bool keepBatch = trace && hasBatchResult;
             auto       run   = options->Batch();
             if (trace) {
                 run.iterations = 1;
@@ -1697,7 +1813,7 @@ struct Workbench::Impl
             activeOptions = run;
             // Batch runs preserve a recorded fight. Debug traces belong to
             // their session and must not be mistaken for a recorded fight.
-            if (trace || !recordedFight) ClearEvents();
+            if (trace || !recordedFight) ClearEvents(trace);
             if (trace) ShowAnalysis(views->widget(0));
             cancelling = false;
             progress->setValue(0);
@@ -1717,28 +1833,34 @@ struct Workbench::Impl
             QObject::connect(worker,
                              &BatchWorker::StatisticsReady,
                              window,
-                             [this, source = editor->toPlainText(), inputs, snapshot, trace,
+                             [this, source = editor->toPlainText(), inputs, snapshot, trace, keepBatch,
                               profile = options->ProfileName()](const SimulationResult &stats) {
-                                 results->AddResult(stats, source, snapshot, profile);
+                                 const bool reading = shell->pages->currentWidget() == analysisDialog &&
+                                                      views->currentWidget() == results;
+                                 results->AddResult(stats, source, snapshot, profile, reading);
                                  qInfo().noquote() << (stats.Complete() ? "Simulation finished" : "Simulation cancelled")
                                                    << "completed" << stats.stats.count << "elapsed" << FormatElapsed(stats.elapsedSeconds);
+                                 if (statusKind == Status::Activity) {
+                                     if (!stats.Complete()) ShowStatus(QStringLiteral("模拟已取消"));
+                                     else if (reading) ShowStatus(QStringLiteral("新结果已加入模拟历史，保留当前查看位置。"));
+                                     else ShowStatus({});
+                                 }
+                                 if (keepBatch) return;
+                                 if (lastMacro != source) options->ClearAttributeGains();
                                  lastMacro = source;
                                  lastInputs = inputs;
+                                 hasBatchResult = !trace && stats.stats.count > 0;
                                  UpdateOutput(stats);
-                                 ShowStatus(stats.Complete() ? QString{} : QStringLiteral("模拟已取消"));
-                                 if (source == editor->toPlainText() && snapshot == options->Snapshot()) {
-                                     options->SetAttributeGainResult(stats);
-                                 } else {
-                                     options->ClearAttributeGains();
-                                 }
-                                 if (!trace && stats.hotspots) {
+                                 if (inputs == options->Snapshot()) options->SetAttributeGainResult(stats);
+                                 else options->ClearAttributeGains();
+                                 if (!trace && stats.hotspots && !staleResult && shell->pages->currentWidget() == homePage) {
                                      ShowAnalysis(results);
                                  }
                              });
-            QObject::connect(worker, &BatchWorker::ResultReady, window, [this](const QString &text) {
+            QObject::connect(worker, &BatchWorker::ResultReady, window, [this, keepBatch](const QString &text) {
                 progressTimer->stop();
                 progress->setValue(static_cast<int>(batch->Completed() * 1000 / batch->Requested()));
-                outputDetails->setToolTip(outputDetails->toolTip() + '\n' + text);
+                if (!keepBatch) outputDetails->setToolTip(outputDetails->toolTip() + '\n' + text);
             });
             QObject::connect(worker, &BatchWorker::Failed, window, [this](const QString &message) {
                 qWarning().noquote() << "Simulation failed" << message;
@@ -1767,7 +1889,14 @@ struct Workbench::Impl
                 }
             });
             elapsed.start();
-            ShowStatus(QStringLiteral("正在准备 %1 次模拟，使用 %2 个线程……").arg(run.iterations).arg(run.workers), Status::Activity);
+            const auto jobs = worker->Requested();
+            const auto threads = std::min<std::uint64_t>(run.iterations, run.workers);
+            progress->setToolTip(GAINS ? QStringLiteral("含基准和收益重跑，每组 %1 场，共 %2 场。").arg(run.iterations).arg(jobs)
+                                       : QStringLiteral("共 %1 场战斗").arg(jobs));
+            ShowStatus(GAINS ? QStringLiteral("正在计算属性收益 · 每组 %1 场，共 %2 场 · %3 个线程")
+                                   .arg(run.iterations).arg(jobs).arg(threads)
+                             : QStringLiteral("正在准备 %1 场模拟 · %2 个线程").arg(jobs).arg(threads),
+                       Status::Activity);
             UpdateControls();
             progressTimer->start();
             worker->start();
@@ -1782,14 +1911,15 @@ struct Workbench::Impl
             return;
         }
         const auto COMPLETED = batch->Completed();
-        progress->setValue(static_cast<int>(COMPLETED * 1000 / batch->Requested()));
+        const auto requested = batch->Requested();
+        progress->setValue(static_cast<int>(COMPLETED * 1000 / requested));
         const auto SECONDS = elapsed.elapsed() / 1000.0;
         const auto RATE    = SECONDS > 0 ? COMPLETED / SECONDS : 0;
-        const auto ETA = RATE > 0 ? QString::number((batch->Requested() - COMPLETED) / RATE, 'f', 1) : QStringLiteral("--");
-        ShowStatus(QStringLiteral("%1 %2 / %3 次 | 每秒 %4 次 | 已用 %5 秒 | 剩余 %6 秒")
+        const auto ETA = RATE > 0 ? QString::number((requested - COMPLETED) / RATE, 'f', 1) : QStringLiteral("--");
+        ShowStatus(QStringLiteral("%1 %2 / %3 场 | 每秒 %4 场 | 已用 %5 秒 | 剩余 %6 秒")
                             .arg(cancelling ? QStringLiteral("当前战斗完成后取消：") : QStringLiteral("运行中"))
                             .arg(COMPLETED)
-                            .arg(batch->Requested())
+                            .arg(requested)
                             .arg(RATE, 0, 'f', 0)
                             .arg(SECONDS, 0, 'f', 1)
                             .arg(ETA), Status::Activity);
@@ -1797,7 +1927,7 @@ struct Workbench::Impl
 
     void CancelBatch()
     {
-        if (!batch) {
+        if (!batch || cancelling) {
             return;
         }
         cancelling = true;
@@ -1808,7 +1938,7 @@ struct Workbench::Impl
 
     bool StartDebug()
     {
-        if (batch || !CheckMacro()) {
+        if (batch || !CheckRunInputs()) {
             return false;
         }
         try {
@@ -1816,12 +1946,13 @@ struct Workbench::Impl
             ShowEditor();
             activeOptions = options->Batch();
             debugSession->Stop();
-            ClearEvents();
+            ClearEvents(true);
             debugSession->SetSimulationOptions(options->ActiveConfig(),
                                                 activeOptions.duration,
                                                 activeOptions.random_seed ? rt::RandomSeed() : activeOptions.seed);
             progress->setValue(0);
             progress->setFormat(QStringLiteral("调试 %p%"));
+            progress->setToolTip(QStringLiteral("按当前战斗帧显示调试进度"));
             macroSteps->Reset(editor->toPlainText());
             debugSession->Start(editor->toPlainText());
             return debugSession->GetState() == DebugSession::PAUSED;
@@ -1847,11 +1978,11 @@ struct Workbench::Impl
 
     void Step(int mode)
     {
-        if (batch || !simToolbar->IsDebugModeEnabled()) {
-            return;
-        }
+        const auto state = debugSession->GetState();
+        if (batch || !simToolbar->IsDebugModeEnabled() ||
+            (state != DebugSession::STOPPED && state != DebugSession::PAUSED)) return;
         ShowEditor();
-        if (debugSession->GetState() == DebugSession::STOPPED || debugSession->GetState() == DebugSession::FINISHED) {
+        if (state == DebugSession::STOPPED) {
             if (!StartDebug()) {
                 return;
             }
@@ -1865,9 +1996,8 @@ struct Workbench::Impl
         }
     }
 
-    bool SaveMacro(bool save_as)
+    bool WriteMacro(const QString &source, QString &path, bool save_as)
     {
-        auto path = filePath;
         if (save_as || path.isEmpty()) {
             path = QFileDialog::getSaveFileName(window, QStringLiteral("保存宏"), path, QStringLiteral("宏文件 (*.txt);;所有文件 (*)"));
         }
@@ -1875,15 +2005,46 @@ struct Workbench::Impl
             return false;
         }
         QSaveFile  file(path);
-        const auto BYTES = editor->toPlainText().toUtf8();
+        const auto BYTES = source.toUtf8();
         if (!file.open(QIODevice::WriteOnly) || file.write(BYTES) != BYTES.size() || !file.commit()) {
             Error(QStringLiteral("无法保存宏：%1").arg(file.errorString()));
             return false;
         }
+        return true;
+    }
+
+    bool SaveMacro(bool save_as)
+    {
+        auto path = filePath;
+        if (!WriteMacro(editor->toPlainText(), path, save_as)) return false;
         filePath = path;
         editor->document()->setModified(false);
         UpdateTitle();
         SaveDraft();
+        return true;
+    }
+
+    bool CanRestoreMacro(const QJsonObject &configuration, const QString &source)
+    {
+        // Switching schools automatically stores the outgoing draft. Only the destination
+        // document is at risk, and the user can still cancel before any inputs change.
+        const auto code = configuration.value("specialization").toString();
+        if (code == desktop::Text(desktop::School(documentClass).code))
+            return editor->toPlainText() == source || ReplaceDraft();
+        const auto index = options->findChild<QComboBox *>("specialization")->findData(code);
+        if (index < 0) return true; // Let RestoreSnapshot report invalid configurations.
+        auto &draft = drafts.at(index);
+        if (!draft || !draft->modified || draft->text == source) return true;
+        const auto choice = QMessageBox::question(
+            window, QStringLiteral("恢复历史配置"),
+            QStringLiteral("恢复会替换「%1」尚未保存的宏。要先保存这份宏吗？")
+                .arg(desktop::ClassName(static_cast<desktop::Specialization>(index))),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (choice != QMessageBox::Save) return choice == QMessageBox::Discard;
+        auto path = draft->path;
+        if (!WriteMacro(draft->text, path, false)) return false;
+        draft->path = path;
+        draft->modified = false;
         return true;
     }
 
@@ -2017,6 +2178,7 @@ Workbench::Workbench(QWidget *parent) : Frameless(parent)
     resize(1206, 860);
     setMinimumSize(1120, 820);
     d = std::make_unique<Impl>(this);
+    d->shell->pages->installEventFilter(this);
     const QSettings SETTINGS;
     if (SETTINGS.value(QStringLiteral("workspace/rememberGeometry"), true).toBool() &&
         SETTINGS.contains(QStringLiteral("window/geometry")))
@@ -2026,6 +2188,12 @@ Workbench::Workbench(QWidget *parent) : Frameless(parent)
 }
 
 Workbench::~Workbench() = default;
+
+bool Workbench::eventFilter(QObject *watched, QEvent *event)
+{
+    if (d && watched == d->shell->pages && event->type() == QEvent::Resize) d->PositionStatus();
+    return Frameless::eventFilter(watched, event);
+}
 
 void Workbench::StartUpdateChecks() { d->updater.StartAutomaticChecks(); }
 

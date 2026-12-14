@@ -5,16 +5,18 @@
 #include <numeric>
 #include <tuple>
 
+#include <QComboBox>
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
-#include <QSignalBlocker>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QShortcut>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
@@ -59,6 +61,15 @@ QStringList Differences(const QJsonObject &before, const QJsonObject &after)
         for (int i = 0; i < qMax(old.size(), now.size()); ++i) {
             if (old.at(i) != now.at(i))
                 changes << QStringLiteral("第%1重奇穴 %2 → %3").arg(i + 1).arg(name(i, old.at(i)), name(i, now.at(i)));
+        }
+    }
+    const auto oldItems = before["loadout"].toObject()["items"].toObject();
+    const auto newItems = after["loadout"].toObject()["items"].toObject();
+    auto parts = oldItems.keys() + newItems.keys();
+    parts.removeDuplicates();
+    for (const auto &part : parts) {
+        if (oldItems[part] != newItems[part]) {
+            changes << QStringLiteral("配装 · %1").arg(part == "特殊" ? QStringLiteral("暗器") : part);
         }
     }
     if (before["flowMacro"] != after["flowMacro"]) changes << QStringLiteral("流程宏");
@@ -303,15 +314,10 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
     m_details->hide();
     splitter->setSizes({ 360, 140 });
     connect(m_history, &QTableWidget::itemSelectionChanged, this, [this] { ShowDetails(); });
-    m_chart->runSelected = [this](quint64 id) {
-        for (int row = 0; row < m_entries.size(); ++row) {
-            if (m_entries[row].id == id) {
-                m_history->selectRow(row);
-                m_history->scrollToItem(m_history->item(row, 0));
-                break;
-            }
-        }
-    };
+    m_chart->runSelected = [this](quint64 id) { SelectRun(id); };
+    connect(m_history, &QTableWidget::cellClicked, this, [this] {
+        if (m_followTrace) ShowDetails();
+    });
     m_tabs->addTab(history, QStringLiteral("模拟历史"));
     auto *trace        = new QWidget(m_tabs);
     auto *trace_layout = new QVBoxLayout(trace);
@@ -343,6 +349,8 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
               "skillDamage",
               trace);
     m_damage->setItemDelegateForColumn(3, new DamageShareDelegate(m_damage));
+    m_damage->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_traceSummary->setToolTip(tr("本次没有识破或未命中事件时，对应列自动收起。导出结果仍包含全部计数。"));
     m_damage->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
     m_damage->setColumnWidth(0, 200);
     m_damage->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
@@ -351,7 +359,16 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
     m_damage->setSortingEnabled(true);
     connect(m_skillFilter, &QLineEdit::textChanged, this, &ResultsPanel::FilterSkills);
     connect(m_damage->model(), &QAbstractItemModel::layoutChanged, this, &ResultsPanel::FilterSkills);
+    m_noSkills = new QLabel(tr("没有匹配的技能，清空筛选可查看全部技能。"), trace);
+    m_noSkills->setObjectName("skillFilterEmpty");
+    m_noSkills->setProperty("muted", true);
+    m_noSkills->setAlignment(Qt::AlignCenter);
+    m_noSkills->hide();
+    trace_layout->addWidget(m_noSkills, 1);
     trace_layout->addWidget(m_damage, 1);
+    auto *clearFilter = new QShortcut(QKeySequence(Qt::Key_Escape), m_skillFilter);
+    clearFilter->setContext(Qt::WidgetShortcut);
+    connect(clearFilter, &QShortcut::activated, m_skillFilter, &QLineEdit::clear);
     m_tabs->addTab(trace, QStringLiteral("技能统计"));
     auto *gain_page   = new QWidget(m_tabs);
     auto *gain_layout = new QVBoxLayout(gain_page);
@@ -393,7 +410,10 @@ ResultsPanel::ResultsPanel(QWidget *parent) : QWidget(parent)
     for (int i = 0; i < SECTIONS.size(); ++i) {
         m_tabs->widget(i)->setProperty("resultSection", SECTIONS[i]);
     }
-    connect(m_tabs, &QTabWidget::currentChanged, this, &ResultsPanel::SectionChanged);
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
+        SyncRunPicker();
+        emit SectionChanged();
+    });
     ClearTrace(1);
     ShowDetails();
 }
@@ -404,9 +424,70 @@ const ResultsPanel::Entry *ResultsPanel::Selected() const
     return ROW >= 0 && ROW < m_entries.size() ? &m_entries[ROW] : nullptr;
 }
 
-void ResultsPanel::UseWorkspaceNavigation()
+void ResultsPanel::UseWorkspaceNavigation(QComboBox *runPicker)
 {
     m_tabs->tabBar()->hide();
+    m_runPicker = runPicker;
+    connect(runPicker, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index < 0) return;
+        const auto id = m_runPicker->itemData(index).toULongLong();
+        if (id) SelectRun(id);
+        else ShowTraceSkills();
+    });
+    RefreshRunPicker();
+}
+
+void ResultsPanel::SelectRun(quint64 id)
+{
+    // IDs stay stable when the oldest of the 50 retained runs is evicted.
+    for (int row = 0; row < m_entries.size(); ++row) {
+        if (m_entries[row].id != id) continue;
+        {
+            const QSignalBlocker block(m_history);
+            m_history->selectRow(row);
+            m_history->scrollToItem(m_history->item(row, 0));
+        }
+        ShowDetails();
+        return;
+    }
+}
+
+void ResultsPanel::RefreshRunPicker()
+{
+    if (!m_runPicker) return;
+    const QSignalBlocker block(m_runPicker);
+    m_runPicker->clear();
+    for (auto it = m_entries.crbegin(); it != m_entries.crend(); ++it) {
+        const auto &r = it->result;
+        const auto spec = SchoolFor(it->configuration);
+        QStringList parts{QStringLiteral("#%1  %2").arg(it->id).arg(desktop::ClassName(spec))};
+        if (r.trace) parts << tr("单场");
+        if (!r.gains.isEmpty()) parts << desktop::GainComparisonName(r.gainMode);
+        if (r.hotspots) parts << tr("采样");
+        if (!r.Complete()) parts << tr("已取消");
+        if (r.stats.count) parts << tr("%1 DPS").arg(Number(r.MeanDps()));
+        if (!it->profile.isEmpty()) parts << it->profile;
+        const auto label = parts.join(QStringLiteral(" · "));
+        m_runPicker->addItem(desktop::GameIcon(spec, desktop::Text(desktop::School(spec).name)), label, it->id);
+        m_runPicker->setItemData(m_runPicker->count() - 1, label, Qt::ToolTipRole);
+    }
+    SyncRunPicker();
+}
+
+void ResultsPanel::SyncRunPicker()
+{
+    if (!m_runPicker) return;
+    const QSignalBlocker block(m_runPicker);
+    // Only skill statistics have a live data source. ID 0 is never a saved run.
+    const bool offerTrace = CurrentSection() == "skills" && m_traceCount;
+    const bool listed = m_runPicker->count() && m_runPicker->itemData(0).toULongLong() == 0;
+    if (offerTrace && !listed)
+        m_runPicker->insertItem(0, tr("当前调试 · %1").arg(desktop::ClassName(m_traceSchool)), quint64{0});
+    if (!offerTrace && listed) m_runPicker->removeItem(0);
+    const auto *entry = Selected();
+    const auto id = offerTrace && m_followTrace ? 0 : entry ? entry->id : 0;
+    m_runPicker->setCurrentIndex(m_runPicker->findData(id));
+    m_runPicker->setToolTip(tr("在当前页面切换运行记录。\n%1").arg(m_runPicker->currentText()));
 }
 
 QString ResultsPanel::CurrentSection() const
@@ -420,8 +501,16 @@ QString ResultsPanel::EmptyMessage() const
     const auto *entry = Selected();
     if (section == "statistics" && m_entries.isEmpty()) return tr("在模拟工作台开始模拟，这里会保留最近 50 次运行。");
     if (section == "skills" && !m_damage->rowCount()) return tr("模拟或记录产生伤害后，这里会显示各技能的伤害占比。");
-    if (section == "gains" && (!entry || entry->result.gains.isEmpty())) return tr("在模拟工作台勾选「自动收益」，选择比较方式后开始模拟。");
-    if (section == "hotspots" && (!entry || !entry->result.hotspots)) return tr("在模拟工作台勾选「性能采样」后开始模拟。");
+    if (section == "gains" && (!entry || entry->result.gains.isEmpty())) {
+        if (std::ranges::any_of(m_entries, [](const Entry &e) { return !e.result.gains.isEmpty(); }))
+            return tr("当前记录没有属性收益。请在右上角选择标有「同数值」或「同属性费用」的记录。");
+        return tr("在模拟工作台勾选「自动收益」，选择比较方式后开始模拟。");
+    }
+    if (section == "hotspots" && (!entry || !entry->result.hotspots)) {
+        if (std::ranges::any_of(m_entries, [](const Entry &e) { return e.result.hotspots.has_value(); }))
+            return tr("当前记录没有性能采样。请在右上角选择标有「采样」的记录。");
+        return tr("在模拟工作台勾选「性能采样」后开始模拟。");
+    }
     return {};
 }
 
@@ -444,27 +533,26 @@ const ResultsPanel::Entry *ResultsPanel::Baseline() const
     return nullptr;
 }
 
-void ResultsPanel::AddResult(const SimulationResult &result, const QString &source, const QJsonObject &configuration, const QString &profile)
+void ResultsPanel::AddResult(const SimulationResult &result, const QString &source, const QJsonObject &configuration,
+                             const QString &profile, bool keepView)
 {
+    const auto *selected = Selected();
+    const auto previous = keepView && selected ? selected->id : 0;
+    // A completed recording now has a real history ID. Do not list it twice.
+    if (result.trace) m_traceCount = 0;
     if (m_entries.size() == 50) {
         m_entries.removeFirst();
     }
     m_entries.push_back({ m_nextId++, QDateTime::currentDateTimeUtc(), result, source, configuration, profile });
     RefreshHistory();
-    {
-        const QSignalBlocker block(m_history);
-        m_history->selectRow(m_entries.size() - 1);
-    }
-    m_tabs->setCurrentIndex(0);
-    ShowDetails();
-    if (result.skillsCollected && (result.stats.count != 0u)) {
-        m_tabs->setCurrentIndex(1);
-    }
-    if (!result.gains.isEmpty()) {
-        m_tabs->setCurrentIndex(2);
-    }
-    if (result.hotspots) {
-        m_tabs->setCurrentWidget(m_hotspotPage);
+    const bool retained = previous && previous >= m_entries.first().id;
+    RefreshRunPicker();
+    SelectRun(retained ? previous : m_entries.last().id);
+    if (!keepView) {
+        if (result.hotspots) m_tabs->setCurrentWidget(m_hotspotPage);
+        else if (!result.gains.isEmpty()) m_tabs->setCurrentIndex(2);
+        else if (result.skillsCollected && result.stats.count) m_tabs->setCurrentIndex(1);
+        else m_tabs->setCurrentIndex(0);
     }
 }
 
@@ -513,6 +601,8 @@ void ResultsPanel::RefreshHistory()
 void ResultsPanel::ShowDetails()
 {
     const auto *entry        = Selected();
+    m_followTrace = false;
+    SyncRunPicker();
     const bool  HAS_HOTSPOTS = (entry != nullptr) && entry->result.hotspots.has_value();
     m_hotspotPage->layout()->setAlignment(HAS_HOTSPOTS ? Qt::Alignment{} : Qt::AlignTop);
     m_hotspotViews->setVisible(HAS_HOTSPOTS);
@@ -751,17 +841,27 @@ bool ResultsPanel::ExportSelected(const QString &path, QString &error) const
     return true;
 }
 
-void ResultsPanel::ClearTrace(double seconds, desktop::Specialization spec)
+void ResultsPanel::ClearTrace(double seconds, desktop::Specialization spec, bool follow)
 {
     m_traceSchool = spec;
-    m_skillFilter->clear();
     m_skills.clear();
     m_traceDamage  = 0;
     m_traceCount   = 0;
     m_traceSeconds = seconds > 0 ? seconds : 1;
-    m_damage->setRowCount(0);
+    const bool wasLive = m_followTrace;
+    m_followTrace = follow;
+    if (!follow && Selected()) {
+        if (wasLive) {
+            m_skillSchool = SchoolFor(Selected()->configuration);
+            ShowResultSkills(Selected()->result);
+        }
+    } else {
+        m_skillFilter->clear();
+        m_damage->setRowCount(0);
+        m_traceSummary->setText(tr("模拟完成后可查看技能统计，调试期间会持续更新当前战斗。"));
+    }
+    SyncRunPicker();
     emit ContentChanged();
-    m_traceSummary->setText(QStringLiteral("模拟完成后可查看技能统计；单次记录或调试时持续更新当前战斗。"));
 }
 
 void ResultsPanel::AppendTrace(const CombatEvents &events)
@@ -787,6 +887,16 @@ void ResultsPanel::AppendTrace(const CombatEvents &events)
         m_traceDamage += event.damage;
         ++m_traceCount;
     }
+    if (std::cmp_equal(m_traceCount, events.size())) SyncRunPicker();
+    if (m_followTrace) ShowTraceSkills();
+}
+
+void ResultsPanel::ShowTraceSkills()
+{
+    if (!m_followTrace) {
+        m_followTrace = true;
+        SyncRunPicker();
+    }
     m_skillSchool = m_traceSchool;
     RenderSkills(m_skills.values(), static_cast<double>(m_traceDamage), m_traceSeconds);
     emit ContentChanged();
@@ -806,6 +916,14 @@ void ResultsPanel::RenderSkills(QVector<Skill> skills, double totalDamage, doubl
     m_damage->setUpdatesEnabled(false);
     m_damage->setSortingEnabled(false);
     m_damage->setRowCount(skills.size());
+    // Check the whole run before filtering. Changing the filter must not move columns around.
+    const bool insight = std::ranges::any_of(skills, [](const Skill &skill) { return skill.insight != 0; });
+    const bool miss = std::ranges::any_of(skills, [](const Skill &skill) { return skill.miss != 0; });
+    m_damage->setColumnHidden(9, !insight);
+    m_damage->setColumnHidden(10, !miss);
+    const int sorted = m_damage->horizontalHeader()->sortIndicatorSection();
+    if ((sorted == 9 && !insight) || (sorted == 10 && !miss))
+        m_damage->horizontalHeader()->setSortIndicator(2, Qt::DescendingOrder);
     for (int row = 0; row < skills.size(); ++row) {
         const auto &skill = skills[row];
         Row(m_damage,
@@ -833,10 +951,16 @@ void ResultsPanel::RenderSkills(QVector<Skill> skills, double totalDamage, doubl
 void ResultsPanel::FilterSkills()
 {
     const auto query = m_skillFilter->text().trimmed();
+    int matches = 0;
     for (int row = 0; row < m_damage->rowCount(); ++row) {
         const auto *item = m_damage->item(row, 0);
-        m_damage->setRowHidden(row, item && !item->text().contains(query, Qt::CaseInsensitive));
+        const bool match = item && item->text().contains(query, Qt::CaseInsensitive);
+        m_damage->setRowHidden(row, !match);
+        matches += match;
     }
+    const bool empty = !query.isEmpty() && m_damage->rowCount() && !matches;
+    m_noSkills->setVisible(empty);
+    m_damage->setVisible(!empty);
 }
 
 void ResultsPanel::ShowResultSkills(const SimulationResult &result)

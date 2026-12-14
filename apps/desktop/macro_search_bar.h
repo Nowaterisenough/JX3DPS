@@ -29,7 +29,7 @@ private:
     QCheckBox         *m_case, *m_words;
     QLabel            *m_status;
     QWidget           *m_replaceRow;
-    QPushButton       *m_replaceOne, *m_replaceAll;
+    QPushButton       *m_previous, *m_next, *m_replaceOne, *m_replaceAll;
     QList<QTextCursor> m_matches;
     bool               m_replacing = false;
     void               Refresh();

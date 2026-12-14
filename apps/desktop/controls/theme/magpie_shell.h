@@ -301,18 +301,26 @@ public:
             parent->setChecked(ACTIVE);
             group->setVisible(ACTIVE);
         }
+        // Remember the last page actually shown in each group, including explicit drill-downs.
+        if (selected->parentWidget() == analysisChildren_) analysisPage_ = KEY;
+        if (selected->parentWidget() == replayChildren_) replayPage_ = KEY;
+        if (selected->parentWidget() == settingsChildren_) settingsPage_ = KEY;
         header_->setVisible(selected->property("navChild").toBool());
         bodyLayout->setContentsMargins(18, KEY == "simulation" ? 10 : 0, 18, 10);
         bodyLayout->setSpacing(6);
     }
 
 private:
-    static QString Destination(const QString &id)
+    QString analysisPage_ = QStringLiteral("statistics");
+    QString replayPage_   = QStringLiteral("timeline");
+    QString settingsPage_ = QStringLiteral("general");
+
+    QString Destination(const QString &id) const
     {
-        return id == "settings"    ? QStringLiteral("general")
-               : id == "replay"    ? QStringLiteral("timeline")
-               : id == "analysis"  ? QStringLiteral("statistics")
-                                   : id;
+        if (id == "settings") return settingsPage_;
+        if (id == "replay") return replayPage_;
+        if (id == "analysis") return analysisPage_;
+        return id;
     }
 
     QPushButton *AddItem(QBoxLayout *layout, const char *id, const QString &text, ShellIcon icon, bool child = false)

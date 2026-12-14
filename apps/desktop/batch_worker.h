@@ -27,6 +27,7 @@ public:
                 bool                          hotspots        = false);
     ~BatchWorker() override;
 
+    bool          IsRecording() const { return m_captureTrace; }
     void          RequestCancel();
     std::uint64_t Completed() const;
     std::uint64_t Requested() const;

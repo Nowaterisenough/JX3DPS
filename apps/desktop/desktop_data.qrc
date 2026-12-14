@@ -7,5 +7,27 @@
     <file alias="season50_icons.json">data/season50_icons.json</file>
     <file alias="skill_icons50.json">data/skill_icons50.json</file>
     <file alias="equipment50.z">data/equipment50.z</file>
+    <file alias="equipment50_icons.json">data/equipment50_icons.json</file>
+    <file alias="equipment50_icons.png">data/equipment50_icons.png</file>
+    <file alias="equipment/slot_belt.png">data/equipment/slot_belt.png</file>
+    <file alias="equipment/slot_bottoms.png">data/equipment/slot_bottoms.png</file>
+    <file alias="equipment/slot_hat.png">data/equipment/slot_hat.png</file>
+    <file alias="equipment/slot_jacket.png">data/equipment/slot_jacket.png</file>
+    <file alias="equipment/slot_necklace.png">data/equipment/slot_necklace.png</file>
+    <file alias="equipment/slot_pendant.png">data/equipment/slot_pendant.png</file>
+    <file alias="equipment/slot_ranged.png">data/equipment/slot_ranged.png</file>
+    <file alias="equipment/slot_ring.png">data/equipment/slot_ring.png</file>
+    <file alias="equipment/slot_shoes.png">data/equipment/slot_shoes.png</file>
+    <file alias="equipment/slot_weapon.png">data/equipment/slot_weapon.png</file>
+    <file alias="equipment/slot_wrist.png">data/equipment/slot_wrist.png</file>
+    <file alias="equipment/stone_0.png">data/equipment/stone_0.png</file>
+    <file alias="equipment/stone_1.png">data/equipment/stone_1.png</file>
+    <file alias="equipment/stone_2.png">data/equipment/stone_2.png</file>
+    <file alias="equipment/stone_3.png">data/equipment/stone_3.png</file>
+    <file alias="equipment/stone_4.png">data/equipment/stone_4.png</file>
+    <file alias="equipment/stone_5.png">data/equipment/stone_5.png</file>
+    <file alias="equipment/stone_6.png">data/equipment/stone_6.png</file>
+    <file alias="equipment/stone_7.png">data/equipment/stone_7.png</file>
+    <file alias="equipment/stone_8.png">data/equipment/stone_8.png</file>
   </qresource>
 </RCC>

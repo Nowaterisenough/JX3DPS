@@ -17,9 +17,12 @@
 #include "runtime_catalog.h"
 
 class QCheckBox;
+class QPushButton;
+class EquipmentPanel;
 class QSpinBox;
 class QDoubleSpinBox;
 class QLineEdit;
+class QListWidget;
 class QVBoxLayout;
 class QComboBox;
 class QTabWidget;
@@ -67,6 +70,7 @@ public:
     QWidget                        *TakeProfileBar();
     void                            SetAttributeGainResult(const SimulationResult &result);
     void                            ClearAttributeGains();
+    void                            SetGainMacroMatches(bool matches);
     desktop::GainComparisonMode     GainMode() const;
     bool                            AutoCalculateGains() const;
     void                            ShowEquipment();
@@ -74,12 +78,15 @@ public:
     void                            CloseAuxiliaryWindows();
     bool                            CheckFlowMacro(QString &error) const;
     void                            FocusFlowMacro();
+    QString                         SeedError() const;
+    void                            FocusSeed();
 
     QAction *GainsAction() const;
 
 signals:
     void SpecializationChanged();
     void InputsChanged();
+    void ProfileNotice(const QString &message);
 
 private:
     std::map<std::string, std::string> SelectedPermanents(const QJsonObject &, desktop::Specialization) const;
@@ -95,8 +102,13 @@ private:
     bool            ValidateSnapshot(const QJsonObject &snapshot, QString &error) const;
     void            SetupProfiles(QVBoxLayout *layout);
     void            RefreshGameAttributes();
+    void            ApplyEquipment(const QJsonObject &items, bool active);
+    void            UpdateEquipmentSource();
+    int             LightWeaponGap() const;
+    void            UpdateEquippedItems(const QJsonObject &items);
+    bool            ValidateLoadout(const QJsonObject &state, const QJsonObject &values,
+                                    desktop::Specialization spec, QString &error) const;
     void            UpdateFlowMacro();
-    void            UpdateTalentHeight();
     QWidget        *m_profileBar;
     QWidget        *m_attributePane;
     desktop::GameAttributePanel              *m_gameAttributes;
@@ -104,11 +116,21 @@ private:
     QTabBar                                  *m_permanentsInPanel;
     QDialog                                  *m_attributeEditor;
     QDialog                                  *m_equipmentDialog;
+    EquipmentPanel                           *m_equipment;
+    QLabel                                   *m_equipmentUsage;
+    QLabel                                   *m_attributeNote;
+    QPushButton                              *m_equipmentSource;
+    QJsonObject                               m_loadout;
+    QLabel                                   *m_equipmentStatsTitle;
+    std::vector<std::pair<QLabel *, QLabel *>> m_equipmentStats;
     QMap<QString, QSpinBox *>                 m_integers;
     QMap<QString, QDoubleSpinBox *>           m_decimals;
     QList<QCheckBox *>                        m_checks;
-    using MacroItem = std::pair<QString, QCheckBox *>;
-    std::vector<QList<MacroItem>>             m_macroItems;
+    QListWidget                              *m_equipmentEffects;
+    QLabel                                   *m_effectsEmpty;
+    QLabel                                   *m_effectsCount;
+    QJsonObject                               m_equippedItems;
+    std::vector<std::string>                  m_activeEffects;
     QJsonObject                               m_values;
     QJsonObject                               m_talents;
     CodeEditor                               *m_flowEditor;
@@ -120,6 +142,7 @@ private:
     QString                                   m_flowError;
     bool                                      m_flowInitialized = false;
     QJsonObject                               m_gainSnapshot;
+    bool                                      m_gainMacroMatches = true;
     QString                                   m_panelSchool;
     QString                                   m_profileName;
     QJsonObject                               m_panelDrafts;

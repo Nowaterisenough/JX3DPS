@@ -471,9 +471,18 @@ public:
         Refresh();
     }
 
+    // Keep both comparison modes for one input set. Undo can reveal them without another simulation.
+    void SetInputsCurrent(bool current)
+    {
+        if (current_ == current) return;
+        current_ = current;
+        Refresh();
+    }
+
     void Clear(Specialization specialization)
     {
-        if (specialization == specialization_ && !results_[0] && !results_[1]) return;
+        if (current_ && specialization == specialization_ && !results_[0] && !results_[1]) return;
+        current_ = true;
         specialization_ = specialization;
         results_        = {};
         Refresh();
@@ -489,12 +498,14 @@ public:
 private:
     void Refresh()
     {
-        const auto      &cached = results_[mode_->currentIndex()];
+        const auto &selected = results_[mode_->currentIndex()];
+        const bool cached = current_ && selected.has_value();
         SimulationResult empty;
         empty.gainMode          = Mode();
-        const auto &result      = cached ? *cached : empty;
+        const auto &result      = cached ? *selected : empty;
         const auto  DESCRIPTION = GainComparisonDescription(Mode());
-        units_->setText(cached ? tr("排名 · 秒伤 / 提升")
+        units_->setText(!current_ ? tr("输入已修改")
+                               : cached ? tr("排名 · 秒伤 / 提升")
                                : calculate->isChecked() ? tr("下次模拟时计算") : tr("开启自动收益后模拟"));
         // Rank displayed attributes only. The legacy API still returns a zero-gain surplus slot.
         AttributeRows<const AttributeGain *> active{};
@@ -555,6 +566,7 @@ private:
     AttributeRows<QLabel *>                       ranks_{}, names_{};
     Specialization                                 specialization_ = Specialization::TAI_XU;
     std::array<std::optional<SimulationResult>, 2> results_{};
+    bool current_ = true;
     AttributeRows<AttributeComparisonRow *>       rows_{};
     AttributeRows<QStackedLayout *>               stacks_{};
     AttributeRows<QLabel *>                       gains_{}, changes_{}, status_{};

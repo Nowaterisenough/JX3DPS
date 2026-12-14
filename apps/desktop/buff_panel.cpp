@@ -11,11 +11,13 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QShortcut>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
 #include "controls/theme/segmented_tabs.h"
+#include "controls/theme/text_combo_box.h"
 
 #include "game_icons.h"
 
@@ -81,7 +83,7 @@ BuffPanel::BuffPanel(QWidget *parent) : QWidget(parent)
     auto *layout = new QVBoxLayout(this);
     auto *tools  = new QHBoxLayout;
     tools->addWidget(new QLabel(QStringLiteral("显示"), this));
-    m_scope = new QComboBox(this);
+    m_scope = new desktop::TextComboBox(this);
     m_scope->setObjectName(QStringLiteral("buffScope"));
     m_scope->addItem(QStringLiteral("全部"), -1);
     m_scope->addItem(QStringLiteral("自身增益"), 0);
@@ -92,6 +94,10 @@ BuffPanel::BuffPanel(QWidget *parent) : QWidget(parent)
     m_filter = new QLineEdit(this);
     m_filter->setObjectName(QStringLiteral("buffFilter"));
     m_filter->setClearButtonEnabled(true);
+    m_filter->setPlaceholderText(tr("筛选增益名称"));
+    auto *clearFilter = new QShortcut(QKeySequence(Qt::Key_Escape), m_filter);
+    clearFilter->setContext(Qt::WidgetShortcut);
+    connect(clearFilter, &QShortcut::activated, m_filter, &QLineEdit::clear);
     filter_label->setBuddy(m_filter);
     tools->addWidget(m_filter, 1);
     const auto EXPORT_BUTTON = [&](const QString &label, const char *name, bool coverage) {

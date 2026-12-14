@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 
 #include "controls/choice_popup.h"
+#include "controls/icon_atlas.h"
 #include "controls/theme/accent_color.h"
 
 #include "resources.h"
@@ -191,15 +192,11 @@ private:
 
 static QIcon AtlasIcon(const QString &key)
 {
-    static const auto index = [] {
-        QFile f(":/desktop/season50_icons.json");
-        if (!f.open(QIODevice::ReadOnly)) return QJsonObject{};
-        return QJsonDocument::fromJson(f.readAll()).object();
-    }();
-    static const QPixmap sheet(":/desktop/season50_icons.png");
-    const int            cell = index.value(key).toInt(-1);
-    return cell < 0 ? QIcon{} : QIcon(sheet.copy((cell % 24) * 48, (cell / 24) * 48, 48, 48));
+    static const IconAtlas atlas(":/desktop/season50_icons");
+    const auto icon = atlas.Lookup(key);
+    return icon.isNull() ? QIcon{} : QIcon(icon);
 }
+
 QIcon GameIcon(int id)
 {
     static const int initialized = Resources::InitResources();

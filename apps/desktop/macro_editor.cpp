@@ -133,6 +133,11 @@ QString Name(std::string_view text)
 
 MacroEditor::MacroEditor(QWidget *parent) : CodeEditor(parent)
 {
+    // One source line is always one visual line, including restored drafts and long URLs.
+    setLineWrapMode(QPlainTextEdit::NoWrap);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    horizontalScrollBar()->setObjectName(QStringLiteral("macroHorizontalScroll"));
+    horizontalScrollBar()->setAccessibleName(tr("横向滚动循环宏"));
     m_completer  = new QCompleter(this);
     m_candidates = new QStandardItemModel(this);
     SetSyntaxType(CodeEditor::J_X3_MACRO);

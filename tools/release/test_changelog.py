@@ -5,9 +5,18 @@ import tempfile
 import unittest
 
 from changelog import changes, previous_release, release_base, render
+from notes_feed import entries, history
 
 
 class ReleaseNotesTest(unittest.TestCase):
+    def test_structured_entries(self):
+        rows = entries(["feat(editor)!: 新命令", "feat(editor)!: 新命令", "perf: 加速",
+                        "fix: 修复输出", "docs: 说明", "ci: 打包", "another subject"])
+        self.assertEqual([r["type"] for r in rows],
+                         ["feature", "performance", "fix", "documentation", "other", "other"])
+        self.assertEqual(rows[0], dict(type="feature", scope="editor", title="新命令", breaking=True))
+        self.assertEqual(history("v1", "", ["fix: 修复"], set())["releases"][0]["previous"], "")
+
     def test_published_ancestor_and_grouping(self):
         cwd = Path.cwd()
         with tempfile.TemporaryDirectory() as temp:
@@ -67,6 +76,17 @@ class ReleaseNotesTest(unittest.TestCase):
                 self.assertIsNone(previous_release(head, "first", []))
                 self.assertEqual(len(changes(head, None)), 5)
                 self.assertEqual(changes(head, "v2"), [])
+                # Neither unpublished tags nor tags reachable only on a side branch
+                # are release boundaries. The same commit may have multiple tags.
+                git("tag", "v7")
+                next_sha = commit("perf(runtime): 加速")
+                feed = history("v8", "v7", [row[2] for row in changes(next_sha, "v7")],
+                               {"v1", "v2", "v2-rc", "v3", "v7"})
+                self.assertEqual(feed["schema"], 1)
+                self.assertEqual([r["version"] for r in feed["releases"]], ["v8", "v7", "v1"])
+                self.assertEqual(feed["releases"][0]["changes"][0]["title"], "加速")
+                self.assertEqual(len(feed["releases"][1]["changes"]), 3)
+                self.assertEqual(len(history("v8", "v7", [], {"v1"}, limit=2)["releases"]), 2)
             finally:
                 os.chdir(cwd)
 

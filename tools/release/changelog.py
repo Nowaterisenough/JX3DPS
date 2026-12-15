@@ -8,6 +8,8 @@ from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+import notes_feed
+
 CATEGORIES = {
     "Features": {"feat", "feature"},
     "Bug Fixes": {"fix", "bugfix", "revert"},
@@ -18,7 +20,7 @@ CATEGORIES = {
     "Tests": {"test", "tests"},
     "Others": set(),
 }
-CONVENTIONAL = re.compile(r"^([a-zA-Z]+)(?:\(([^()]+)\))?(!)?:\s*(.+)$")
+CONVENTIONAL = notes_feed.SUBJECT
 
 
 def git(*args):
@@ -142,6 +144,7 @@ if __name__ == "__main__":
         parser.add_argument("--"+arg, required=True)
     parser.add_argument("--previous-tag")
     parser.add_argument("--previous-sha")
+    parser.add_argument("--feed", type=Path, help="Write the reusable structured release history")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--select-base", action="store_true", help="Pin the previous release in GitHub job outputs")
     source.add_argument("--performance", type=Path, help="Append an existing performance report")
@@ -163,5 +166,11 @@ if __name__ == "__main__":
                      previous_tag=base, previous_sha=base_sha)
         performance = args.benchmarks / "performance.md"
     commits = changes(head, base)
+    if args.feed:
+        published = {r["tag_name"] for r in published_releases(args.repo)
+                     if not r["draft"] and not r["prerelease"]
+                     and re.fullmatch(r"v?[0-9]+(?:\.[0-9]+){1,3}", r["tag_name"])}
+        notes_feed.write(args.feed, notes_feed.history(args.tag, base,
+                                                      [c[2] for c in commits], published))
     notes = render(args.repo, args.tag, base, commits, author_logins(args.repo, commits))
     Path(args.output).write_text(notes+"\n"+performance.read_text(encoding="utf-8"), encoding="utf-8")

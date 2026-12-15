@@ -258,6 +258,27 @@ struct Workbench::Impl
         root->setSpacing(0);
         shell = new desktop::MagpieShell(central);
         window->SetupDefaultTitleBar(shell->navigation);
+        auto *badge = new QToolButton(shell->navigation);
+        badge->setObjectName("updateBadge");
+        badge->setStyleSheet(QStringLiteral("QToolButton { background:#323347; border:none; color:#b8c2ff; font-weight:600; }"
+                                            "QToolButton:hover { background:#40435a; }"));
+        badge->hide();
+        shell->navigation->left->addWidget(badge, 0, Qt::AlignVCenter);
+        shell->navigation->left->addSpacing(12);
+        window->AddIgnoreWidget(badge);
+        QObject::connect(badge, &QToolButton::clicked, &updater, [this] {
+            if (updater.state() == desktop::ReleaseUpdater::State::Downloading || updater.workActive())
+                updater.ShowNotes();
+            else updater.Act();
+        });
+        QObject::connect(&updater, &desktop::ReleaseUpdater::changed, badge, [this, badge] {
+            using State = desktop::ReleaseUpdater::State;
+            badge->setVisible(updater.hasUpdate() && updater.state() != State::Checking &&
+                              updater.state() != State::Installing && QSettings().value("updates/badge", true).toBool());
+            badge->setToolTip(updater.status());
+            badge->setText(updater.state() == State::Ready ? QStringLiteral("更新就绪") :
+                           updater.state() == State::Downloading ? QStringLiteral("下载中") : QStringLiteral("更新"));
+        });
         root->addWidget(shell);
         homePage = new QWidget(central);
         homePage->setObjectName(QStringLiteral("simulationPage"));
@@ -1108,6 +1129,7 @@ struct Workbench::Impl
         shell->pages->addWidget(aboutPage);
         QObject::connect(options, &SimulationOptions::SpecializationChanged, window, [this] {
             ApplySpecializationTheme();
+            updater.SetInterests({desktop::ClassName(documentClass), desktop::Text(desktop::School(documentClass).code)});
         });
         shell->navigate = [this](const QString &page) {
             Navigate(page);
@@ -1128,6 +1150,7 @@ struct Workbench::Impl
             UpdateFocusAccent(current);
         });
         ApplySpecializationTheme();
+        updater.SetInterests({desktop::ClassName(documentClass), desktop::Text(desktop::School(documentClass).code)});
         Navigate(QStringLiteral("simulation"));
         UpdateTitle();
         UpdateControls();
@@ -1232,8 +1255,9 @@ struct Workbench::Impl
             auto *name = new QLabel(title);
             name->setProperty("cardTitle", true);
             labels->addWidget(name);
+            QLabel *note = nullptr;
             if (!description.isEmpty()) {
-                auto *note = new QLabel(description);
+                note = new QLabel(description);
                 note->setProperty("muted", true);
                 note->setWordWrap(true);
                 labels->addWidget(note);
@@ -1241,7 +1265,9 @@ struct Workbench::Impl
             content->addLayout(labels, 1);
             control->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
             content->addWidget(control);
+            if (control->accessibleName().isEmpty()) control->setAccessibleName(title);
             rows->addWidget(row);
+            return note;
         };
         const auto value = [](const QString &text) {
             auto *label = new QLabel(text);
@@ -1262,11 +1288,76 @@ struct Workbench::Impl
             return control;
         };
         if (about) {
+            using State = desktop::ReleaseUpdater::State;
+            const auto refresh = [this](bool) { updater.RefreshSettings(); };
+            const auto choice = [this](const char *id, const char *key, const QStringList &names,
+                                       const QStringList &values, const QString &fallback, bool channel = false) {
+                auto *combo = new desktop::TextComboBox;
+                combo->setObjectName(QString::fromLatin1(id));
+                for (int i = 0; i < names.size(); ++i) combo->addItem(names[i], values[i]);
+                combo->setCurrentIndex(qMax(0, combo->findData(QSettings().value(key, fallback).toString())));
+                QObject::connect(combo, &QComboBox::currentIndexChanged, window, [this, combo, key, channel] {
+                    QSettings().setValue(key, combo->currentData());
+                    updater.RefreshSettings(channel);
+                });
+                return combo;
+            };
+            auto *actions = new QWidget;
+            auto *buttons = new QHBoxLayout(actions);
+            buttons->setContentsMargins(0, 0, 0, 0);
+            buttons->setSpacing(6);
             auto *check = new QToolButton;
             check->setObjectName(QStringLiteral("checkForUpdates"));
-            check->setText(QStringLiteral("检查更新"));
-            QObject::connect(check, &QToolButton::clicked, window, [this] { updater.Check(true); });
-            ADD(QStringLiteral("软件更新"), QStringLiteral("当前版本 %1").arg(updater.Version()), check);
+            auto *action = new QPushButton;
+            action->setObjectName("updateAction");
+            buttons->addWidget(check);
+            buttons->addWidget(action);
+            QObject::connect(check, &QToolButton::clicked, &updater, [this] { updater.Check(true); });
+            QObject::connect(action, &QPushButton::clicked, &updater, &desktop::ReleaseUpdater::Act);
+            const auto current = QStringLiteral("当前版本 %1").arg(updater.Version());
+            auto *version = ADD(QStringLiteral("软件更新"), current, actions);
+            version->setObjectName("updateStatus");
+            version->setTextFormat(Qt::PlainText);
+            auto *notes = new QToolButton;
+            notes->setObjectName("showReleaseNotes");
+            notes->setText(QStringLiteral("打开"));
+            notes->setAccessibleName(QStringLiteral("查看更新内容"));
+            QObject::connect(notes, &QToolButton::clicked, &updater, &desktop::ReleaseUpdater::ShowNotes);
+            ADD(QStringLiteral("更新内容"), QStringLiteral("上次更新以来的改动、历史版本和性能对比"), notes);
+            ADD(QStringLiteral("何时显示更新内容"), QStringLiteral("关闭后仍可在这里查看"),
+                choice("showNotesWhen", "updates/when", {"更新前", "更新后", "关闭"}, {"before", "after", "off"}, "before"));
+            ADD(QStringLiteral("更新按钮"), QStringLiteral("发现新版本时在顶栏显示"),
+                TOGGLE("showUpdateBadge", "updates/badge", true, refresh));
+            auto *automatic = TOGGLE("autoCheckUpdates", "updates/autoCheck", true, refresh);
+            ADD(QStringLiteral("自动检查更新"), QStringLiteral("启动后及指定间隔检查新版本"), automatic);
+            auto *interval = choice("checkInterval", "updates/interval", {"30 分钟", "1 小时", "6 小时", "24 小时"},
+                                    {"30", "60", "360", "1440"}, "360");
+            ADD(QStringLiteral("检查间隔"), {}, interval);
+            auto *channel = choice("updateChannel", "updates/channel", {"每个版本", "每日版", "稳定版"},
+                                   {"every", "daily", "stable"}, "every", true);
+            ADD(QStringLiteral("更新渠道"), QStringLiteral("仅使用正式发布。每日版每天选取一次，稳定版每周选取已发布至少三天的版本"), channel);
+            auto *download = TOGGLE("autoDownloadUpdate", "updates/autoDownload", false, refresh);
+            ADD(QStringLiteral("自动下载更新"), QStringLiteral("后台每 24 小时最多下载一次，模拟和调试结束后手动确认重启"), download);
+            const auto sync = [this, check, action, version, current, automatic, interval, channel, download, notes] {
+                const auto state = updater.state();
+                const bool transfer = state == State::Downloading || state == State::Installing;
+                const bool checking = state == State::Checking;
+                const bool waiting = state == State::Ready && updater.workActive();
+                QString text = current;
+                if (!updater.status().isEmpty()) text += QStringLiteral(" · ") + updater.status();
+                version->setText(text);
+                check->setEnabled(!checking && !transfer);
+                check->setText(checking ? QStringLiteral("检查中…") : QStringLiteral("检查更新"));
+                action->setVisible(updater.hasUpdate() && !checking);
+                action->setText(updater.actionText());
+                action->setEnabled(!waiting && state != State::Installing);
+                notes->setEnabled(state != State::Installing);
+                interval->setEnabled(automatic->isChecked());
+                download->setEnabled(automatic->isChecked());
+                channel->setEnabled(!transfer);
+            };
+            QObject::connect(&updater, &desktop::ReleaseUpdater::changed, window, sync);
+            sync();
             ADD(QStringLiteral("Qt 版本"), QStringLiteral("原生 Qt Widgets 界面，不嵌入网页"), value(QString::fromLatin1(qVersion())));
             ADD(QStringLiteral("支持心法"),
                 QStringLiteral("独立保存心法配置与循环宏草稿"),
@@ -1504,6 +1595,7 @@ struct Workbench::Impl
     {
         const auto STATE     = debugSession->GetState();
         const bool DEBUGGING = STATE == DebugSession::RUNNING || STATE == DebugSession::PAUSED;
+        updater.SetWorkActive(batch || DEBUGGING);
         editor->setReadOnly(DEBUGGING);
         macroNavigator->setEnabled(!DEBUGGING);
         if (!DEBUGGING) SelectMacroAt(editor->textCursor().blockNumber() + 1);

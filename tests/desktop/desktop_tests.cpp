@@ -139,11 +139,44 @@ private slots:
         auto selected = Updater::ReadRelease(release, "windows-x86_64-gcc");
         QCOMPARE(selected.package.fileName(), gcc["name"].toString());
         QCOMPARE(selected.notes, QStringLiteral("修复木桩模拟"));
+        release["body"] = "修复木桩模拟\n## 各心法批跑耗时\n\n![图表](https://example.org/chart.png)";
+        QCOMPARE(Updater::ReadRelease(release, "windows-x86_64-gcc").notes, QStringLiteral("修复木桩模拟"));
         gcc.remove("digest");
         release["assets"] = QJsonArray{msvc, gcc};
         QVERIFY(Updater::ReadRelease(release, "windows-x86_64-gcc").package.isEmpty());
         release["prerelease"] = true;
         QVERIFY(Updater::ReadRelease(release, "windows-x86_64-msvc").tag.isEmpty());
+    }
+
+    void releasePreferences()
+    {
+        Workbench window;
+        window.show();
+        window.findChild<QPushButton *>("nav_settings")->click();
+        window.findChild<QPushButton *>("nav_about")->click();
+        auto *check = window.findChild<QAbstractButton *>("autoCheckUpdates");
+        auto *interval = window.findChild<QComboBox *>("checkInterval");
+        auto *autoDownload = window.findChild<QAbstractButton *>("autoDownloadUpdate");
+        auto *channel = window.findChild<QComboBox *>("updateChannel");
+        auto *when = window.findChild<QComboBox *>("showNotesWhen");
+        auto *badge = window.findChild<QToolButton *>("updateBadge");
+        QVERIFY(check && interval && autoDownload && channel && when && badge);
+        QVERIFY(!badge->isVisible() && check->isChecked() && !autoDownload->isChecked());
+        QVERIFY(window.findChild<QToolButton *>("showReleaseNotes")->isVisible());
+        QCOMPARE(interval->currentData().toString(), QStringLiteral("360"));
+        if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
+            QTest::qWait(180);
+            QVERIFY(window.grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-updates.png"));
+        }
+        interval->setCurrentIndex(0);
+        when->setCurrentIndex(1);
+        check->click();
+        channel->setCurrentIndex(2);
+        QVERIFY(!interval->isEnabled() && !autoDownload->isEnabled());
+        QCOMPARE(QSettings().value("updates/interval").toInt(), 30);
+        QCOMPARE(QSettings().value("updates/when").toString(), QStringLiteral("after"));
+        QCOMPARE(QSettings().value("updates/channel").toString(), QStringLiteral("stable"));
+        QVERIFY(!QSettings().value("updates/autoCheck").toBool());
     }
 
     void season50Fight()

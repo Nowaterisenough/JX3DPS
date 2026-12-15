@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.21)
+project(DesktopUpdates LANGUAGES CXX)
+# Independently consumable from any Qt 6 application via add_subdirectory().
+find_package(Qt6 REQUIRED COMPONENTS Core Network Widgets)
+add_library(ReleaseFeed STATIC release_notes.cpp github_feed.cpp archive_download.cpp)
+target_include_directories(ReleaseFeed PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ReleaseFeed PUBLIC Qt6::Core Qt6::Network)
+target_compile_features(ReleaseFeed PUBLIC cxx_std_17)
+set_target_properties(ReleaseFeed PROPERTIES AUTOMOC ON)
+
+add_library(ReleaseWidgets STATIC notes_dialog.cpp)
+target_link_libraries(ReleaseWidgets PUBLIC ReleaseFeed Qt6::Widgets)
+set_target_properties(ReleaseWidgets PROPERTIES AUTOMOC ON)
+
+if(PROJECT_IS_TOP_LEVEL)
+    enable_testing()
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(update_tests tests/update_tests.cpp)
+    set_target_properties(update_tests PROPERTIES AUTOMOC ON)
+    target_link_libraries(update_tests PRIVATE ReleaseWidgets Qt6::Test)
+    add_test(NAME desktop_updates COMMAND update_tests -platform offscreen)
+endif()

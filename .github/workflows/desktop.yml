@@ -191,6 +191,12 @@ jobs:
           aqtsource: git+https://github.com/miurahr/aqtinstall.git@7e5a5c3d95cf962cfc2f36c86ffa0d2c07f1a0d4
           cache: true
 
+      - name: Test standalone updater and notes dialog
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: |
+          cmake -S components/updates -B build-updates -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-updates
+          ctest --test-dir build-updates --output-on-failure
       - name: Configure Release desktop
         shell: python {0}
         env:
@@ -375,7 +381,7 @@ jobs:
           PREVIOUS_TAG: ${{ needs.version.outputs.previous_tag }}
           PREVIOUS_SHA: ${{ needs.version.outputs.previous_sha }}
         run: |
-          python tools/release/changelog.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --tag "$TAG" --benchmarks packages --output packages/release.md \
+          python tools/release/changelog.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --tag "$TAG" --benchmarks packages --output packages/release.md --feed packages/changelog.json \
             --previous-tag "$PREVIOUS_TAG" --previous-sha "$PREVIOUS_SHA"
       - uses: softprops/action-gh-release@v3
         with:
@@ -393,4 +399,5 @@ jobs:
             packages/performance.png
             packages/performance-comparison-*.png
             packages/performance.json
+            packages/changelog.json
           fail_on_unmatched_files: true

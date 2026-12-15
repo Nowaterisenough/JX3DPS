@@ -42,6 +42,7 @@ add_subdirectory(controls/equipment_panel)
 
 find_package(QT NAMES Qt6 REQUIRED COMPONENTS Widgets Network)
 find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets Network)
+add_subdirectory("${CMAKE_SOURCE_DIR}/components/updates" "${CMAKE_BINARY_DIR}/components/updates")
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -93,7 +94,7 @@ set(SOURCE_FILES
 
 add_library(DesktopWorkbench STATIC ${HEADER_FILES} ${SOURCE_FILES})
 target_sources(DesktopWorkbench PRIVATE application_log.cpp application_log.h combat_event_model.h)
-target_link_libraries(DesktopWorkbench PRIVATE BqLog)
+target_link_libraries(DesktopWorkbench PRIVATE BqLog PUBLIC ReleaseWidgets)
 target_sources(DesktopWorkbench PRIVATE release_updater.cpp portable_update.cpp)
 set(_desktop_version "$ENV{JX3DPS_RELEASE_TAG}")
 if(NOT _desktop_version)
@@ -159,6 +160,9 @@ if(JX3DPS_DESKTOP_TESTS)
     add_executable(desktop_tests ${CMAKE_SOURCE_DIR}/tests/desktop/desktop_tests.cpp)
     target_link_libraries(desktop_tests PRIVATE DesktopWorkbench Qt${QT_VERSION_MAJOR}::Test)
     add_test(NAME desktop_tests COMMAND desktop_tests -platform offscreen)
+    add_executable(update_tests ${CMAKE_SOURCE_DIR}/components/updates/tests/update_tests.cpp)
+    target_link_libraries(update_tests PRIVATE ReleaseWidgets Qt6::Test)
+    add_test(NAME desktop_updates COMMAND update_tests -platform offscreen)
     set_tests_properties(desktop_tests PROPERTIES TIMEOUT 180)
 endif()
 

@@ -379,6 +379,7 @@ Book 冰心诀()
         b.pre_damage("剑气长江", {b.buff("急曲"), layers, {.critical = 1000 * layers, .power = 102 * layers}, "灼桃"});
     b.post_damage("剑气长江", {b.selected("灼桃", b.advance("急曲", 2)), b.selected("灼桃", b.apply("急曲"))});
     b.legendary_proc("剑破虚空", 25769, "剑破虚空·神兵", 307, { 0, 2, 65, 0, 0, 0, false, { .pve = 266 } });
+    b.area({"剑破虚空"}, {AreaCenter::Target, 6, 3}, {b.apply("急曲")});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

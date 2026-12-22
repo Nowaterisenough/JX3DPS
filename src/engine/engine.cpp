@@ -195,6 +195,7 @@ public:
                 hits.push_back({
                     { "frame",    h.frame                         },
                     { "sequence", h.sequence                      },
+                    { "target",   h.target + 1                    },
                     { "level",    h.level                         },
                     { "snapshot", h.snapshot_version              },
                     { "live",     h.live_version                  },
@@ -335,13 +336,22 @@ Json nativeBatch(jx3dps_engine &engine, const Json &j, const C &cfg, rt::SkillCa
     const bool                                collect = j.value("collectSkills", true);
     std::vector<std::vector<rt::SkillTotals>> totals(std::min<uint64_t>(opts.workers, opts.iterations),
                                                      std::vector<rt::SkillTotals>(collect ? catalog.skills.size() : 0));
-    auto                                      reducer = [&](auto &sim, unsigned worker) {
-        if (!collect) {
-            return sim.TotalDamage();
-        }
-        return sim.TotalDamage([&](const rt::DamageIntent &h, value_t amount) {
-            totals[worker].at(h.skill).Add(amount, h.outcome);
+    // The graph uses uniform time buckets. Bound the exact distribution's
+    // storage independently of the number of simulation workers.
+    const bool charts = j.value("charts", false);
+    const bool distribution = charts && opts.iterations <= 1000000;
+    const auto width = std::max<size_t>(16, (frames + 119) / 120);
+    const auto buckets = charts ? (frames + width - 1) / width : 0;
+    std::vector<std::vector<double>> series(totals.size(), std::vector<double>(buckets));
+    std::vector<std::vector<value_t>> samples(totals.size());
+    auto reducer = [&](auto &sim, unsigned worker) {
+        if (!collect && !charts) return sim.TotalDamage();
+        const auto damage = sim.TotalDamage([&](const rt::DamageIntent &h, value_t amount) {
+            if (collect) totals[worker].at(h.skill).Add(amount, h.outcome);
+            if (charts) series[worker].at(h.frame / width) += amount;
         });
+        if (distribution) samples[worker].push_back(damage);
+        return damage;
     };
     engine.control.completed.store(0, std::memory_order_relaxed);
     Json       result;
@@ -393,6 +403,25 @@ Json nativeBatch(jx3dps_engine &engine, const Json &j, const C &cfg, rt::SkillCa
         result["profile"] = std::move(report);
     } else {
         EXECUTE.template operator()<false>(nullptr);
+    }
+    const auto completed = result.at("stats").at("count").get<uint64_t>();
+    if (charts && completed) {
+        std::vector<double> mean(buckets);
+        for (const auto &worker : series) {
+            for (size_t i = 0; i < buckets; ++i) mean[i] += worker[i];
+        }
+        for (size_t i = 0; i < buckets; ++i)
+            mean[i] /= completed * FramesToSeconds(std::min(width, frames - i * width));
+        result["series"] = mean;
+        if (distribution && completed > 1) {
+            const auto low = result.at("stats").at("min_damage").get<value_t>();
+            const auto high = result.at("stats").at("max_damage").get<value_t>();
+            std::array<uint64_t, 24> bins{};
+            for (const auto &worker : samples)
+                for (auto d : worker)
+                    ++bins[high == low ? 0 : std::min<size_t>(23, double(d - low) / (high - low) * 24)];
+            result["histogram"] = bins;
+        }
     }
     result["skills"] = Json::array();
     for (size_t i = 0; collect && i < catalog.skills.size(); ++i) {

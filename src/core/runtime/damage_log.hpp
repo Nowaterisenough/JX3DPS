@@ -38,7 +38,8 @@ enum class MutationKind : std::uint8_t
     CASTING,
     TARGET_LIFE,
     TARGET_DISTANCE,
-    PLAYER_LIFE
+    PLAYER_LIFE,
+    TARGET_INDEX
 };
 
 struct StateMutation
@@ -104,10 +105,13 @@ public:
         intents_.push_back({ frame, Sequence(frame), skill, target, level, outcome, random_key, base, coefficient, effect, snapshot, sub, snapshot_version, live_version });
     }
 
+    // Background DOTs still record damage and player effects, but must not
+    // mutate the selected target's replay view.
+    bool background_target = false;
     void RecordBuff(tick_t frame, bool target, Slot slot, tick_t expires_at, tick_t tick_at, int stacks)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordBuff");
-        RecordMutation(frame, MutationKind::BUFF, slot, target, expires_at, tick_at, stacks);
+        if (!target || !background_target) RecordMutation(frame, MutationKind::BUFF, slot, target, expires_at, tick_at, stacks);
     }
 
     void RecordSkillCooldown(tick_t frame, Slot slot, tick_t ready_at)
@@ -149,7 +153,7 @@ public:
     void RecordTarget(tick_t frame, MutationKind kind, int value)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordTarget");
-        if (kind != MutationKind::TARGET_LIFE && kind != MutationKind::TARGET_DISTANCE && kind != MutationKind::PLAYER_LIFE) {
+        if (kind != MutationKind::TARGET_LIFE && kind != MutationKind::TARGET_DISTANCE && kind != MutationKind::PLAYER_LIFE && kind != MutationKind::TARGET_INDEX) {
             throw std::invalid_argument("invalid target mutation");
         }
         RecordMutation(frame, kind, INVALID_SLOT, true, value);
@@ -266,6 +270,7 @@ public:
                 state.skill_casting_at.at(m.slot) = m.a;
                 state.casting_skill               = (m.b != 0) ? m.slot : INVALID_SLOT;
                 break;
+            case MutationKind::TARGET_INDEX: state.target_index = static_cast<Slot>(m.a); break;
             case MutationKind::TARGET_LIFE: state.target_life = m.a / 10000.0; break;
             case MutationKind::TARGET_DISTANCE: state.target_distance = m.a / 100.0; break;
             case MutationKind::PLAYER_LIFE: state.life = m.a / 10000.0; break;

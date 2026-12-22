@@ -328,6 +328,11 @@ Book 北傲诀()
     b.legendary_damage({ "醉斩白蛇" });
     // 辟易直接缩短破釜的调息，普通与充能恢复都读取改后的帧数。
     b.timing_adjustment("辟易", "破釜沉舟", -64);
+    b.area({"上将军印", "上将军印·连续1", "上将军印·连续2", "上将军印·连续3", "上将军印·连续4",
+            "上将军印·连续5", "上将军印·连续6"}, {AreaCenter::Caster, 10, 5});
+    b.area({"龙骧虎步·大刀一", "龙骧虎步·大刀二", "龙骧虎步·双刀", "破釜沉舟", "楚歌"}, {AreaCenter::Caster, 6, 5});
+    b.area({"坚壁清野·直伤", "坚壁清野·残留"}, {AreaCenter::Caster, 20, 10});
+    b.area({"西楚悲歌"}, {AreaCenter::Caster, 12, 5});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

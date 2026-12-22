@@ -168,6 +168,9 @@ Book 隐龙诀()
     b.recipe("隐风雷", "隐风雷·5%伤害", {.damage = 51}, {"隐风雷", "隐风雷·副手"});
     b.recipe("隐风雷", "隐风雷·4%会心", {.critical = 400}, {"隐风雷", "隐风雷·副手"});
     b.recipe("金戈回澜", "金戈回澜·4%伤害", {.damage = 41}, {"金戈回澜"});
+    b.area({"星垂平野·一", "星垂平野·二", "星垂平野·三", "斩无常"}, {AreaCenter::Caster, 6, 6});
+    b.area({"乱天狼", "乱天狼·副手", "隐风雷", "隐风雷·副手"}, {AreaCenter::Caster, 12, 6});
+    b.area({"山河渊隙"}, {AreaCenter::Ground, 4, 10, b.buff("山河渊隙")});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

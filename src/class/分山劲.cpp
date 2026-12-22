@@ -470,7 +470,7 @@ Book 分山劲()
     b.recipe("斩刀", "斩刀·6尺内不突进", {}, {});
     b.damage(38973, "盾舞", {32, 3, 156, 1024, 0, 0, true, { .pve = 154 } });
     b.cast("盾舞", 128, 16, 0, { .forbidden = b.buff("擎刀"), .pulses = 10, .spacing = 8, .range = 8, .distribute_pulses = true },
-           { b.within(8, b.hit("盾舞")), b.within(8, b.gain(0, 1)) });
+           { b.within(8, b.hit("盾舞")) });
     b.recipe("盾舞", "盾舞·4%会心", { .critical = 400 }, { "盾舞" });
     b.recipe("盾舞", "盾舞·3%会心", { .critical = 300 }, { "盾舞" });
     b.recipe("盾舞", "盾舞·5%伤害", { .damage = 51 }, { "盾舞" });
@@ -491,6 +491,8 @@ Book 分山劲()
     enhanced_bleed.ticks = 26;
     enhanced_bleed.interval = 16;
     b.damage(41737, "流血·登锋(DOT)", std::move(enhanced_bleed));
+    b.post_damage("盾舞", {b.gain(0, 1)});
+    b.area({"盾舞"}, {.center=AreaCenter::Caster, .radius=8, .limit=6, .repeat_triggers=true});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

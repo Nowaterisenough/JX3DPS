@@ -29,6 +29,7 @@ struct TimerHandle
     TimerKind kind   = TimerKind::SKILL_COOLDOWN;
     Slot      slot   = INVALID_SLOT;
     bool      target = false;
+    Slot      owner  = 0;
 };
 
 // One heap entry per timer. Re-arming neither allocates nor retains stale

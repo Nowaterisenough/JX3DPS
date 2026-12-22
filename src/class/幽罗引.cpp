@@ -143,7 +143,7 @@ Book 幽罗引()
     // 生地狱出手时按缠绞层数加一锁定三段档位，
     // 分别延迟 4、9、14 帧。收招清缠绞后，已经排定的档位仍有效。
     for (int delay : {4, 9, 14}) {
-        b.pre_cast("生地狱", {{ .op = Op::DelayedHit, .slot = b.effect("生地狱"), .amount = delay, .extra = b.buff("缠绞"), .rank_offset = 1 }});
+        b.pre_cast("生地狱", {{ .op = Op::DelayedHit, .slot = b.effect("生地狱"), .amount = delay, .extra = b.buff("缠绞"), .rank_offset = 1, .consume_rank = delay == 14 }});
     }
     b.post_cast("生地狱", { b.remove("缠绞", 5) });
     b.post_cast("绊线", { b.when("迭影", b.gain(0, 10)), b.when("迭影", { Op::ShortenGcd, 0, 8 }) });
@@ -220,6 +220,12 @@ Book 幽罗引()
     b.legendary_damage({ "勾线", "生地狱" });
     // Estimate from the preceding four schools until a season-50 event row is available.
     b.legendary_proc("绊线", 43086, "绊线·神兵", 256, { 0, 2, 65, 0, 0, 0, false, { .pve = 553 } });
+    b.area({"挑丝"}, {AreaCenter::Caster, 20, 5});
+    b.area({"勾线"}, {AreaCenter::Caster, 20, 5}, {b.apply("缠绞")});
+    b.area({"千里急·壹", "千里急·贰", "千里急·叁"}, {AreaCenter::Caster, 6, 5, puppet_position});
+    b.area({"生地狱"}, {AreaCenter::Caster, 12, 5});
+    b.area({"寄线"}, {AreaCenter::Target, 6, 5});
+    b.area({"障幕虚影"}, {AreaCenter::Caster, 8, 5});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

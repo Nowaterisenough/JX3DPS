@@ -24,6 +24,51 @@ struct Target
     int    level = 54, shield = 6592;
     double life = 1., distance = 4.;
     int    vulnerable = 0;
+    bool operator==(const Target &) const = default;
+};
+// Index zero shares the existing target and flow macro. Other targets have
+// their own timelines. Intervals use [start, end), in combat frames.
+struct TargetTrack
+{
+    std::string name;
+    value_t max_life = 10000000;
+    tick_t enter = 0, leave = MaximumFlowFrame;
+    Target initial;
+    std::vector<TargetEvent> events;
+};
+
+struct TargetSwitch
+{
+    tick_t frame = 0;
+    int index = 0;
+};
+
+enum class TeamEffect : int {
+    Cauldron, HanXiao, ShengYu, Drums, Pollen, JiaoSu, ArmorBreak, LingXue, PengLai, YiJin,
+    HanRuLei, PoFeng, JingFeng, JieHuo, ChaoSheng, ZhenFen, ShuKuang, HanChang, JiLei, NongMei, HongFa, Count
+};
+struct TeamWindow
+{
+    TeamEffect effect{};
+    tick_t start = 0, length = 0, period = 0;
+    bool enabled = true;
+
+    bool operator==(const TeamWindow &) const = default;
+
+    int Age(tick_t now) const
+    {
+        if (!enabled || now < start) return -1;
+        const auto age = period > 0 ? (now - start) % period : now - start;
+        return age < length ? age : -1;
+    }
+};
+inline constexpr size_t MaxEncounterTargets = 32;
+
+struct Encounter
+{
+    std::vector<TargetTrack> targets;
+    std::vector<TargetSwitch> switches;
+    std::vector<TeamWindow> windows;
 };
 struct Book;
 struct Module;
@@ -46,6 +91,7 @@ struct Config
     bool                               raid_full = false;
     std::optional<int>                 gear_score;
     double                             player_life = 1.;
+    Encounter                          encounter;
 
     bool HasAdaptiveOvercome() const
     {
@@ -135,6 +181,7 @@ struct Step
     Slot             blocked_by = INVALID_SLOT;
     void (*effect)(EffectContext &, const Step &) = nullptr;
     Slot range_origin = INVALID_SLOT; // Active placement from which to measure this step's range.
+    bool consume_rank = false; // Clear each recipient's captured stacks after the last scheduled strike.
 };
 
 struct Resource
@@ -166,6 +213,7 @@ struct Stats
     int    class_attack_flat               = 0;
     int    strain_flat                     = 0;
     int    target_shield_percent           = 0;
+    int    target_index                    = 0;
     bool   operator==(const Stats &) const = default;
 };
 
@@ -181,6 +229,25 @@ struct Modifier
     bool             replaced_by_raid = false;
     int              max_distance = 0;
     int              target_life_below = 0; // Exclusive threshold in basis points, zero disables the condition.
+};
+
+enum class AreaCenter { Caster, Target, Ground };
+
+// Each damage component has its own footprint. A cast can mix single-target
+// damage, a splash and an independent weapon or periodic component.
+struct Area
+{
+    AreaCenter center = AreaCenter::Caster;
+    int radius = 0, limit = 1;
+    Slot field = INVALID_SLOT;
+    Slot required = INVALID_SLOT;
+    int layers = 0;
+    int secondary_scale = 1024;
+    int extra_damage = 0, primary_pve = 0;
+    int shrink_interval = 0;
+    bool repeat_triggers = false;
+    std::string_view choice{}, extra_choice{}, primary_choice{};
+    Slot bounce_exclusion = INVALID_SLOT;
 };
 
 struct Hit
@@ -203,6 +270,8 @@ struct Hit
     bool light_weapon = false;
     bool expected_critical = false; // 无质伤害按快照会心期望结算，不产生会心事件。
 
+    Area area;
+    std::vector<Step> secondary;
     int Channel(int rank) const { return rank_channels.empty() ? channel : rank_channels.at(rank - 1); }
 };
 
@@ -497,10 +566,11 @@ inline std::string_view EquipmentSlot(const Book &book, std::string_view name)
 std::span<const Book> Books();
 const Book           *Find(std::string_view code);
 
+void ValidateEncounter(const Encounter &encounter);
+
 struct Prepared
 {
-    enum class RaidFormation { Other, LingXue, PengLai, YiJin };
-    RaidFormation raid_formation = RaidFormation::Other;
+    std::vector<TeamWindow> team_windows;
     Slot raid_pollen = INVALID_SLOT;
     int raid_pollen_damage = 0, raid_hanxiao_stacks = 100;
     Config                             config;
@@ -516,6 +586,8 @@ struct Prepared
     tick_t                             distant_linger = 0;
     std::vector<bool>                  enabled_actions;
     std::vector<std::vector<Step>>     impacts, pre_cast, post_cast, pulses, pre_damage, post_damage, expires;
+    std::vector<Area> areas;
+    std::vector<std::vector<Step>> secondary;
     std::vector<std::vector<Modifier>> modifiers;
     std::vector<Stats>                 passive;
     std::vector<Slot>                  dot_effects;

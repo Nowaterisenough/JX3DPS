@@ -75,7 +75,7 @@ Book 太虚剑意()
     b.dot("叠刃", "叠刃(DOT)");
     b.cast("碎星辰", 160, 24, 16, {}, { b.apply("碎星辰") });
     b.cast("三环套月", 32, 24, 0, { .hasted_cd = true, .range = 4 }, { b.hit("三环套月", 3), b.gain(0, 2) });
-    b.cast("万剑归宗", 192, 24, 0, { .range = 8 }, { b.hit("万剑归宗"), b.gain(0, 1) });
+    b.cast("万剑归宗", 192, 24, 0, { .range = 8 }, { b.hit("万剑归宗") });
     // 无我无剑先打出当前气点对应的一击，再挂一层叠刃；这一击会心则多挂一层，最后清空气点。
     b.cast("无我无剑",
            0,
@@ -154,7 +154,7 @@ Book 太虚剑意()
     b.state({889, "人剑持续", 192, 48, 1}, true);
     b.damage(37453, "人剑合一(DOT)", {1, 0, 450, 0, 4, 48, true, npc, field});
     b.dot("人剑持续", "人剑合一(DOT)");
-    b.cast("人剑合一", 288, 24, 0, { .range = 4 }, { b.hit("人剑合一"), b.selected("人剑合一·持续伤害12秒", b.apply("人剑持续")) });
+    b.cast("人剑合一", 288, 24, 0, { .range = 4 }, { b.hit("人剑合一") });
     b.recipe("吞日月", "吞日月·移速提高30%", {}, {});
     b.recipe("人剑合一", "人剑合一·40%伤害", { .damage = 410 }, { "人剑合一" });
     b.recipe("人剑合一", "人剑合一·60%伤害", { .damage = 614 }, { "人剑合一" });
@@ -282,6 +282,14 @@ Book 太虚剑意()
         if (chosen("归剑")) { p.skills[skill("万剑归宗")].cooldown += 112; p.skills[skill("万剑归宗")].gcd = 0; }
     });
     b.legendary_proc("八荒归元", 25771, "八荒归元·神兵", 307, { 0, 2, 65, 0, 0, 0, true, { .pve = 686 }, field });
+    b.post_damage("万剑归宗", {b.gain(0, 1)});
+    b.area({"万剑归宗"}, {.center=AreaCenter::Caster, .radius=8, .limit=6, .repeat_triggers=true});
+    b.post_damage("人剑合一", {b.selected("人剑合一·持续伤害12秒", b.apply("人剑持续"))});
+    b.area({"人剑合一"}, {.center=AreaCenter::Caster, .radius=4, .limit=5, .repeat_triggers=true});
+    b.area({"剑入"}, {AreaCenter::Target, 6, 5});
+    b.area({"剑入·引爆"}, {AreaCenter::Ground, 6, 5, b.buff("灵剑")});
+    b.area({"云中剑·碎星辰"}, {.center=AreaCenter::Caster, .radius=5, .limit=5, .repeat_triggers=true});
+    b.area({"云中剑·吞日月"}, {.center=AreaCenter::Caster, .radius=4, .limit=5, .repeat_triggers=true});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

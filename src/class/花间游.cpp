@@ -197,6 +197,8 @@ Book 花间游()
     b.legendary_damage({ "阳明指", "快雪时晴" });
     // 春寒令乱洒青荷提前 20 秒转好，渲青的额外层数仍在施放时结算。
     b.timing_adjustment("春寒", "乱洒青荷", -320);
+    b.area({"快雪时晴"}, {.center=AreaCenter::Target, .radius=6, .limit=5, .extra_damage=205, .primary_pve=614,
+                          .extra_choice="雪弃", .primary_choice="丹鼎"});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

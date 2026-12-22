@@ -4,6 +4,7 @@
 
 #include "book.hpp"
 #include "damage.hpp"
+#include "encounter.hpp"
 #include "permanents.hpp"
 
 namespace JX3DPS::runtime::season50 {
@@ -42,12 +43,67 @@ const Book *Find(std::string_view code)
     return nullptr;
 }
 
+void ValidateEncounter(const Encounter &plan)
+{
+    if (plan.targets.size() > MaxEncounterTargets || plan.switches.size() > MaximumTargetEvents || plan.windows.size() > MaximumTargetEvents)
+        throw std::invalid_argument("战斗时间轴超出容量");
+    std::set<std::string> names;
+    for (const auto &track : plan.targets) {
+        const auto &t = track.initial;
+        if (track.name.empty() || track.name.size() > 120 || !names.insert(track.name).second ||
+            track.max_life < 1 || track.max_life > 9999999999999LL || track.enter < 0 ||
+            track.leave <= track.enter || track.leave > MaximumFlowFrame || t.level < 50 || t.level > 54 ||
+            t.shield < 0 || t.shield > 100000 || t.vulnerable < 0 || t.vulnerable > 10000 ||
+            !std::isfinite(t.life) || t.life <= 0 || t.life > 1 ||
+            !std::isfinite(t.distance) || t.distance < 0 || t.distance > 1000)
+            throw std::invalid_argument("请检查目标名称、属性和入离场时间");
+        ValidateTargetEvents(track.events);
+        for (const auto &event : track.events)
+            if (event.incoming_damage_basis_points || event.player_life_basis_points)
+                throw std::invalid_argument("角色事件应写入流程宏");
+    }
+    int previous = -1;
+    for (const auto &change : plan.switches) {
+        if (change.frame <= previous || change.index < 0 || std::cmp_greater_equal(change.index, plan.targets.size()))
+            throw std::invalid_argument("请检查切换目标和时间，不能在同一帧切换两次");
+        const auto &dest = plan.targets[change.index];
+        if (change.frame < dest.enter || change.frame >= dest.leave)
+            throw std::invalid_argument("切换时目标不在场");
+        previous = change.frame;
+    }
+    if (!plan.targets.empty() && (plan.switches.empty() || plan.switches.front().frame != 0))
+        throw std::invalid_argument("请选择开场主目标");
+    for (const auto &effect : plan.windows)
+        if (int(effect.effect) < 0 || effect.effect >= TeamEffect::Count || effect.start < 0 ||
+            effect.start >= MaximumFlowFrame || effect.length <= 0 || effect.length > MaximumFlowFrame ||
+            effect.period < 0 || effect.period > MaximumFlowFrame)
+            throw std::invalid_argument("请检查团队增益和生效时间");
+}
+
 Preparation Prepare(const Config &input)
 {
     if (!input.book) {
         throw std::invalid_argument("missing specialization");
     }
     Config config = input;
+    ValidateTargetEvents(input.target_events);
+    auto &encounter = config.encounter;
+    if (!encounter.targets.empty()) {
+        // The original macro remains authoritative for the first target.
+        auto &first = encounter.targets.front();
+        first.initial = config.target;
+        first.events.clear();
+        for (const auto &event : config.target_events) {
+            if (event.life_basis_points || event.distance_hundredths)
+                first.events.push_back({event.frame, event.life_basis_points, event.distance_hundredths});
+        }
+        std::erase_if(config.target_events, [](const auto &e) { return !e.player_life_basis_points && !e.incoming_damage_basis_points; });
+        for (auto &event : config.target_events) {
+            event.life_basis_points.reset();
+            event.distance_hundredths.reset();
+        }
+    }
+    ValidateEncounter(encounter);
     for (auto &recipe : config.recipes) {
         for (const auto &[old_name, new_name] : config.book->recipe_aliases)
             if (recipe == old_name) { recipe = new_name; break; }
@@ -86,7 +142,6 @@ Preparation Prepare(const Config &input)
             throw std::invalid_argument("invalid attribute bonus");
         }
     }
-    ValidateTargetEvents(config.target_events);
     const auto &b        = *config.book;
     const auto  validate = [](const auto &known, const auto &selected) {
         for (const auto &name : selected) {
@@ -151,12 +206,10 @@ Preparation Prepare(const Config &input)
     if (enabled("晚山青")) p->bracer_hit = hit_slot("巽·晚山青");
     if (enabled("护腕·巽4档")) p->bracer_hit = hit_slot("巽·4档");
     if (enabled("护腕·巽7档")) p->bracer_hit = hit_slot("巽·7档");
-    if (config.raid_full) {
-        const auto &formation = config.permanents.at("阵法");
-        if (formation == "凌雪阵（常驻）") p->raid_formation = Prepared::RaidFormation::LingXue;
-        if (formation == "蓬莱阵" && formation == b.raid.own_formation) p->raid_formation = Prepared::RaidFormation::PengLai;
-        if (formation == "易筋阵（常驻）") p->raid_formation = Prepared::RaidFormation::YiJin;
+    p->team_windows = RaidWindows(config);
+    if (!p->team_windows.empty()) {
         p->raid_pollen = hit_slot("逐云寒蕊");
+        if (p->raid_pollen >= b.skills.size()) p->raid_pollen = INVALID_SLOT;
         p->raid_pollen_damage = static_cast<int>(100 * std::max(18., config.gear_score.value_or(b.raid.gear_score) * .0020416667 - 22.9166667));
         p->raid_hanxiao_stacks = b.raid.hanxiao_stacks;
     }
@@ -246,6 +299,13 @@ Preparation Prepare(const Config &input)
     for (const auto &h : b.hits) {
         select(p->pre_damage, h.pre_damage);
         select(p->post_damage, h.post_damage);
+        if (encounter.targets.size() > 1) {
+            auto shape = enabled(h.area.choice) ? h.area : Area{};
+            if (!enabled(shape.extra_choice)) shape.extra_damage = 0;
+            if (!enabled(shape.primary_choice)) shape.primary_pve = 0;
+            p->areas.push_back(shape);
+            select(p->secondary, h.secondary);
+        }
         auto &mods    = p->modifiers.emplace_back();
         auto &passive = p->passive.emplace_back(h.passive);
         Add(passive,
@@ -284,7 +344,7 @@ Preparation Prepare(const Config &input)
     // Passive gear is already folded into the prepared stats. Raid windows
     // and activated equipment can still change a hit with no skill modifiers.
     p->has_gear_or_raid_effects =
-        config.raid_full || p->legendary_strain_per_stack ||
+        config.raid_full || !encounter.targets.empty() || !encounter.windows.empty() || p->legendary_strain_per_stack ||
         p->bracer_hit != INVALID_SLOT || p->ring_crit != INVALID_SLOT || p->ring_overcome != INVALID_SLOT ||
         p->adaptive_crit != INVALID_SLOT || p->attack_trinket != INVALID_SLOT || p->trinket_hit != INVALID_SLOT ||
         p->shoe_crit != INVALID_SLOT || p->shoe_overcome != INVALID_SLOT || p->speed_dot != INVALID_SLOT ||

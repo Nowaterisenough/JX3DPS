@@ -59,6 +59,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
     light_weapon_gap)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Target, level, shield, life, distance, vulnerable)
 
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(TargetTrack, name, max_life, enter, leave, initial, events)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(TargetSwitch, frame, index)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(TeamWindow, effect, start, length, period, enabled)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Encounter, targets, switches, windows)
+
 inline void to_json(nlohmann::json &j, const Config &c)
 {
     j = {
@@ -74,6 +79,8 @@ inline void to_json(nlohmann::json &j, const Config &c)
         { "permanents",    c.permanents    },
         { "delay",         c.delay         }
     };
+    if (!c.encounter.targets.empty() || !c.encounter.windows.empty() || !c.encounter.switches.empty())
+        j["encounter"] = c.encounter;
     if (c.base_major) j["base_major"] = *c.base_major;
     if (c.gear_score) j["gear_score"] = *c.gear_score;
     if (c.initial_qidian) {
@@ -88,7 +95,7 @@ inline void from_json(const nlohmann::json &j, Config &c)
     }
     for (const auto &[key, unused] : j.items()) {
         if (key != "attributes" && key != "target" && key != "player_life" && key != "target_events" && key != "talents" && key != "recipes" &&
-            key != "equipment" && key != "delay" && key != "initial_qidian" && key != "permanents" && key != "base_major" && key != "precombat" && key != "raid_full" && key != "gear_score")
+            key != "equipment" && key != "delay" && key != "initial_qidian" && key != "permanents" && key != "base_major" && key != "precombat" && key != "raid_full" && key != "gear_score" && key != "encounter")
         {
             throw std::invalid_argument("unsupported level-50 config field: " + key);
         }
@@ -96,6 +103,7 @@ inline void from_json(const nlohmann::json &j, Config &c)
     if (j.contains("delay")) {
         j.at("delay").get_to(c.delay);
     }
+    if (j.contains("encounter")) j.at("encounter").get_to(c.encounter);
     if (j.contains("precombat")) j.at("precombat").get_to(c.precombat);
     if (j.contains("raid_full")) j.at("raid_full").get_to(c.raid_full);
     if (j.contains("gear_score")) {

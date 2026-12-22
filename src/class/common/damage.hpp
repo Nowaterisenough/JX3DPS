@@ -66,12 +66,13 @@ struct DamageFactors
     int     mitigation, critical_power, strain;
     int     channel_override, damage, pve, fragile, final_damage;
     int     critical_chance;
+    int     target_level;
 };
 
 inline DamageFactors PrepareDamageFactors(const Config &cfg, const Stats &stats)
 {
     const auto &a = cfg.attributes;
-    const auto &t = cfg.target;
+    const auto &t = stats.target_index ? cfg.encounter.targets[stats.target_index].initial : cfg.target;
     const auto attack = (a.attack_base + stats.attack_flat) * (1024 + stats.attack) / 1024 + a.attack_by_class + stats.class_attack_flat;
     const auto flat_shield = std::max(0, t.shield + stats.shield_flat);
     const auto base_shield = flat_shield * (1024 + stats.target_shield_percent) / 1024;
@@ -81,8 +82,8 @@ inline DamageFactors PrepareDamageFactors(const Config &cfg, const Stats &stats)
     const int power = std::min(1280, Rating(a.crit_power, 3.54) + stats.power) + stats.uncapped_power;
     const int strain = 1024 + Rating((a.strain + stats.strain_flat) * (1024 + stats.strain_rating) / 1024, 7.117) + stats.strain;
     return { attack, overcome - overcome * reduction / 1024, power, strain,
-             stats.channel_override, stats.damage, stats.pve, stats.fragile, stats.final_damage,
-             std::clamp(CriticalBasisPoints(a) + stats.critical, 0, 10000) };
+             stats.channel_override, stats.damage, stats.pve, stats.fragile + t.vulnerable - cfg.target.vulnerable, stats.final_damage,
+             std::clamp(CriticalBasisPoints(a) + stats.critical, 0, 10000), t.level };
 }
 
 // Preserve every per-hit integer division, including both separate critical terms.
@@ -90,9 +91,8 @@ inline value_t Damage(const Config &cfg, const DamageGrouping::Key &hit, const D
 {
     const auto &skill = cfg.book->hits[hit.skill];
     const auto &a     = cfg.attributes;
-    const auto &t     = cfg.target;
     if (skill.fixed_equipment_damage) {
-        const auto level_adjusted = hit.base * (100 - 5 * (t.level - Level)) / 100;
+        const auto level_adjusted = hit.base * (100 - 5 * (live.target_level - Level)) / 100;
         return level_adjusted * (1024 + live.fragile) / 1024;
     }
     const double divisor = skill.physical ? 89.92 : 97.04;
@@ -110,7 +110,7 @@ inline value_t Damage(const Config &cfg, const DamageGrouping::Key &hit, const D
     } else if (hit.critical) {
         raw = raw * 7 / 4 + raw * buffs.critical_power / 1024;
     }
-    raw = raw * (100 - 5 * (t.level - Level)) / 100;
+    raw = raw * (100 - 5 * (live.target_level - Level)) / 100;
     raw = raw * buffs.strain / 1024;
     raw = raw * (1024 + buffs.pve) / 1024;
     return raw * (1024 + live.fragile) / 1024 * (1024 + buffs.final_damage) / 1024;

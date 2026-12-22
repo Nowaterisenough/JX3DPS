@@ -159,6 +159,9 @@ Book 惊羽诀()
     b.timing_recipe("穿心弩", "穿心弩·调息减1秒", "穿心弩", -16, 0);
     b.recipe("穿心弩", "穿心弩·持续时间增加3秒", {}, {});
     b.extra_tick("穿心", "穿心弩·持续时间增加3秒");
+    b.area({"孔雀翎"}, {AreaCenter::Target, 6, 3});
+    b.area({"裂石弩"}, {AreaCenter::Target, 4, 10});
+    b.area({"百里追魂", "百里追魂·四段"}, {AreaCenter::Target, 6, 5});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

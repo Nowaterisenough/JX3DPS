@@ -311,6 +311,9 @@ Book 孤锋诀()
     b.legendary_damage({ "沧浪三叠·一", "沧浪三叠·二", "沧浪三叠·三", "孤锋破浪" });
     // 驭耀在行云势收招额外回复 6 点锐意。化劲只影响侠士目标。
     b.post_cast("行云势", {b.selected("驭耀", b.gain(0, 6))});
+    b.area({"孤锋破浪"}, {AreaCenter::Caster, 6, 4});
+    b.area({"界破"}, {AreaCenter::Ground, 6, 5});
+    b.area({"沧浪三叠·一", "沧浪三叠·二", "沧浪三叠·三"}, {AreaCenter::Caster, 6, 5});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

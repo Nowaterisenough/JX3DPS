@@ -426,6 +426,9 @@ Book 毒经()
         b.recipe("蝎心", name, {}, {"蝎心(DOT)"}, scale);
     b.legendary_damage({ "蝎心", "百足", "百足(DOT)" });
     b.legendary_proc("蛇影", 25773, "蛇影·神兵", 307, { 0, 2, 60, 0, 0, 0, false, { .pve = 266 } });
+    b.area({"百足"}, {AreaCenter::Target, 6, 5}, {b.apply("百足DOT")});
+    b.area({"不鸣"}, {AreaCenter::Target, 12, 5}, {b.apply("蛇影DOT"), b.apply("百足DOT"), b.apply("蟾啸DOT")});
+    b.area({"千丝"}, {AreaCenter::Ground, 7, 5});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

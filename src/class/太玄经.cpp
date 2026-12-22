@@ -234,6 +234,10 @@ Book 太玄经()
     b.no_cooldown_during("兵主逆", "葛天八阕", false, true);
     for (auto name : {"兵主逆", "天斗旋"}) b.pre_cast(name, {b.remove("葛天八阕")});
     b.legendary_damage({ "三星临", "兵主逆", "三星临·镇星环", "兵主逆·镇星环" });
+    b.area({"三星临", "三星临·镇星环"}, {AreaCenter::Target, 6, 3});
+    b.area({"卦象·火离", "焚如·火离"}, {AreaCenter::Target, 4, 4});
+    b.area({"太白蚀昴"}, {AreaCenter::Target, 6, 4});
+    b.area({"鬼星开穴"}, {AreaCenter::Target, 6, 4});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

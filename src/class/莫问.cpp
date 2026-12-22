@@ -238,6 +238,8 @@ Book 莫问()
         }
     }
     b.legendary_damage({ "徵", "徵·凌冬" });
+    b.area({"徵", "徵·凌冬"}, {.center=AreaCenter::Target, .radius=8, .limit=5, .choice="豪情"});
+    b.area({"神兵·羽"}, {AreaCenter::Target, 6, 5});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

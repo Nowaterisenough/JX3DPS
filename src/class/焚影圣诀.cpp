@@ -306,6 +306,11 @@ Book 焚影圣诀()
         b.post_damage(slash, {b.selected("净身明礼", b.hit(hit))});
     }
     b.legendary_proc("驱夜断愁", 25777, "驱夜断愁·神兵", 307, { 0, 2, 50, 0, 0, 0, false, { .pve = 317 } });
+    b.area({"赤日轮二段"}, {AreaCenter::Target, 5, 4}, {b.hit("武器伤害·1")});
+    b.area({"赤日轮三段"}, {AreaCenter::Target, 6, 7}, {b.hit("武器伤害·1")});
+    b.area({"净世破魔击·日", "武器伤害·5"}, {.center=AreaCenter::Caster, .radius=15, .limit=5, .secondary_scale=512});
+    b.area({"净身明礼·日"}, {AreaCenter::Target, 6, 5}, {b.apply("烈日")});
+    b.area({"净身明礼·月"}, {AreaCenter::Target, 6, 5}, {b.apply("银月斩DOT")});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

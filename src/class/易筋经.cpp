@@ -103,7 +103,7 @@ Book 易筋经()
     b.dot("横扫六合DOT", "横扫六合(DOT)");
     b.independent_dot_hits("横扫六合DOT");
     b.cast("罗汉金身", 320, 0, 0, { .resource = 0, .cost = 1 }, { b.resource_aura("罗汉金身", 0), b.gain(0, -3) });
-    b.cast("横扫六合", 144, 24, 0, {}, { b.hit("横扫六合", 1), b.hit("横扫六合·武伤", 1), b.apply("横扫六合DOT", 1) });
+    b.cast("横扫六合", 144, 24, 0, {}, { b.hit("横扫六合", 1), b.hit("横扫六合·武伤", 1) });
     b.cast("守缺式", 112, 24, 0, { .charges = 3 }, { b.hit("守缺式", 1) });
     b.cast("普渡四方", 0, 24, 0, {}, { b.hit("普渡四方", 1), b.hit("普渡四方·武伤", 1), b.gain(0, 1) });
     b.cast("韦陀献杵",
@@ -302,6 +302,9 @@ Book 易筋经()
     b.charge_variant("擒龙诀", "系珠", 400, 2);
     b.school_modifier({b.buff("擒龙"), 0, {.critical = 1000}, "系珠"});
     b.legendary_proc("守缺式", 25766, "守缺式·神兵", 307, { 0, 2, 50, 0, 0, 0, false, { .pve = 174 } });
+    b.area({"横扫六合"}, {AreaCenter::Caster, 6, 5});
+    b.post_damage("横扫六合·武伤", {b.apply("横扫六合DOT")});
+    b.area({"横扫六合·武伤"}, {.center=AreaCenter::Caster, .radius=6, .limit=5, .repeat_triggers=true});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

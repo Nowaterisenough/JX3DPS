@@ -111,6 +111,89 @@ void CheckAllBooks()
     }
 }
 
+void CheckAreaHits()
+{
+    const auto targets = [](Fight &fight, int count) {
+        auto &plan = fight.cfg.encounter;
+        plan.switches = {{0, 0}};
+        for (int i = 0; i < count; ++i)
+            plan.targets.push_back({std::to_string(i)});
+    };
+
+    // A selected target retains priority even if it is farther from the caster.
+    // Enter and leave are evaluated on the exact frame of each follow-up.
+    Fight sweep("axzy", "/scast 战八方");
+    targets(sweep, 8);
+    auto &plan = sweep.cfg.encounter;
+    plan.switches = {{0, 6}};
+    plan.targets[6].initial.distance = 6;
+    plan.targets[0].leave = 4;
+    plan.targets[1].enter = 4;
+    plan.targets[2].initial.distance = 6.01;
+    plan.targets[3].events = {{8, {}, 701}};
+    sweep.prepare();
+    sweep.run(12);
+    auto first = sweep.hits("战八方·一");
+    auto rest = sweep.hits("战八方·二三");
+    CHECK(first.size() == 5 && first.front().target == 6);
+    CHECK(rest.size() == 10);
+    for (const auto &h : first) CHECK(h.target != 1 && h.target != 2);
+    for (const auto &h : rest) CHECK(h.target != 0 && h.target != 2 && (h.frame < 8 || h.target != 3));
+
+    Fight poison("dj", "/scast 百足");
+    targets(poison, 3);
+    poison.cfg.target.distance = 12;
+    poison.cfg.encounter.targets[1].initial.distance = 18;
+    poison.cfg.encounter.targets[1].initial.shield = 90000;
+    poison.cfg.encounter.targets[2].initial.distance = 5;
+    poison.prepare();
+    poison.run(90);
+    auto bites = poison.hits("百足");
+    CHECK(bites.size() == 2 && bites[1].target == 1);
+    CHECK(poison.sim->GetRules().Reduce(bites[1]) < poison.sim->GetRules().Reduce(bites[0]));
+    auto ticks = poison.hits("百足(DOT)");
+    CHECK(!ticks.empty());
+    CHECK(std::ranges::count(ticks, 0, &rt::DamageIntent::target) == std::ranges::count(ticks, 1, &rt::DamageIntent::target));
+    CHECK(std::ranges::none_of(ticks, [](auto &hit) {return hit.target == 2;}));
+    auto before = poison.sim->Log().Intents();
+    poison.run(90);
+    CHECK(before == poison.sim->Log().Intents());
+
+    Fight blades("wsj", "/scast 九溪弥烟");
+    targets(blades, 4);
+    blades.prepare();
+    blades.run(4);
+    CHECK(blades.hits("九溪弥烟").size() == 4);
+    CHECK(blades.hits("三柴剑法").size() == 1);
+    CHECK(blades.sim->GetState().qidian == 25); // Four recipients plus one automatic swing.
+
+    Fight bounce("ztg", "/scast 劈风令");
+    targets(bounce, 5);
+    bounce.prepare();
+    bounce.run(10);
+    const auto chain = bounce.hits("劈风令");
+    CHECK(chain.size() == 5 && chain.front().target == 0 && chain.back().target == 0);
+    for (size_t i = 1; i < chain.size(); ++i)
+        CHECK(bounce.sim->GetRules().Reduce(chain[i]) < bounce.sim->GetRules().Reduce(chain[i - 1]));
+
+    // Moving the anchor cannot move a trap already on the ground.
+    Fight trap("tlgd", "/scast 天女散花");
+    targets(trap, 3);
+    trap.cfg.target_events.push_back({10, {}, 2500});
+    trap.cfg.encounter.targets[2].initial.distance = 24;
+    trap.prepare();
+    trap.run(32);
+    const auto explosions = trap.hits("天女散花");
+    CHECK(explosions.size() == 1 && explosions.front().target == 1);
+
+    Fight single("tx", "/scast 三环套月");
+    targets(single, 3);
+    single.prepare();
+    single.run(20);
+    CHECK(single.hits("三环套月").size() == 3);
+    for (const auto &hit : single.sim->Log().Intents()) CHECK(hit.target == 0);
+}
+
 void CheckItemMacros()
 {
     for (const auto &book : s50::Books()) {
@@ -2583,6 +2666,7 @@ int main(int argc, char **argv)
     CheckPublishedInputs();
     CheckYouLuoPuppet();
     CheckAllBooks();
+    CheckAreaHits();
     CheckItemMacros();
     CheckNamedRotation();
     CheckSummaryParity();

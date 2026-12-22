@@ -20,6 +20,8 @@ struct BatchResult : runtime::AttributeGainBatch
 {
     std::vector<SkillTotal>       skills;
     std::optional<ProfileSummary> profile;
+    std::vector<double> dps_series;
+    std::vector<uint64_t> histogram;
 };
 
 using Handle = std::unique_ptr<jx3dps_engine, decltype(&jx3dps_destroy)>;
@@ -33,11 +35,15 @@ inline Handle Create()
     return handle;
 }
 
+std::string EncodeEncounter(const runtime::season50::Encounter &plan);
+runtime::season50::Encounter DecodeEncounter(std::string_view json);
+
 BatchResult Batch(jx3dps_engine                          *handle,
                   const ScenarioConfig                   &config,
                   std::string_view                        macro,
                   const runtime::BatchOptions            &options,
                   bool                                    collect_skills = false,
                   const runtime::AttributeGainIncrements *increments     = nullptr,
-                  bool                                    hotspots       = false);
+                  bool                                    hotspots       = false,
+                  bool                                    charts         = false);
 } // namespace JX3DPS::engine

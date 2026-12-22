@@ -7,6 +7,20 @@
 namespace JX3DPS::engine {
 using Json = nlohmann::json;
 
+std::string EncodeEncounter(const runtime::season50::Encounter &plan)
+{
+    return Json(plan).dump();
+}
+
+runtime::season50::Encounter DecodeEncounter(std::string_view text)
+{
+    const auto input = Json::parse(text);
+    auto plan = input.get<runtime::season50::Encounter>();
+    if (Json(plan) != input) throw std::invalid_argument("时间轴数据格式无效");
+    ValidateEncounter(plan);
+    return plan;
+}
+
 static runtime::BatchStats ReadStats(const Json &j)
 {
     runtime::BatchStats s;
@@ -25,7 +39,8 @@ BatchResult Batch(jx3dps_engine                          *handle,
                   const runtime::BatchOptions            &o,
                   bool                                    collect,
                   const runtime::AttributeGainIncrements *increments,
-                  bool                                    hotspots)
+                  bool                                    hotspots,
+                  bool                                    charts)
 {
     Json request = {
         { "op",               "batch"                },
@@ -39,7 +54,8 @@ BatchResult Batch(jx3dps_engine                          *handle,
         { "damageCapacity",   o.damage_capacity      },
         { "mutationCapacity", o.mutation_capacity    },
         { "collectSkills",    collect                },
-        { "hotspots",         hotspots               }
+        { "hotspots",         hotspots               },
+        { "charts",           charts                 }
     };
     if (!config.book) throw std::invalid_argument("missing specialization");
     request["scenario"] = config.book->code;
@@ -52,6 +68,8 @@ BatchResult Batch(jx3dps_engine                          *handle,
         throw std::runtime_error(RESPONSE.at("error").get<std::string>());
     }
     BatchResult result;
+    if (RESPONSE.contains("series")) RESPONSE.at("series").get_to(result.dps_series);
+    if (RESPONSE.contains("histogram")) RESPONSE.at("histogram").get_to(result.histogram);
     result.primary = ReadStats(RESPONSE.at("stats"));
     if (increments != nullptr) {
         for (size_t i = 0; i < result.gains.size(); ++i) {

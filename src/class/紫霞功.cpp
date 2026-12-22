@@ -272,6 +272,10 @@ Book 紫霞功()
     b.pre_damage("万世不竭·一", {b.buff("赤瞳照业"), 0, {.damage = 512}});
     b.post_cast("万世不竭二段", {b.when("赤瞳照业", b.apply("飞剑")), b.remove("赤瞳照业")});
     b.legendary_damage({ "四象轮回", "太极无极" });
+    b.area({"六合独尊"}, {AreaCenter::Ground, 8, 6});
+    b.area({"颠越苍穹击"}, {AreaCenter::Ground, 8, 5, b.buff("颠越苍穹")});
+    b.area({"破势"}, {AreaCenter::Target, 6, 5});
+    for (auto name : tiers) b.area({name}, {AreaCenter::Ground, 8, 6});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

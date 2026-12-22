@@ -272,6 +272,10 @@ Book 凌海诀()
     b.legendary_damage({ "木落雁归", "翼绝云天" });
     // 苍梧把木落雁归的攻击距离从 6 尺延至 12 尺，单目标命中增加 30% 伤害。
     b.passive("木落雁归", "苍梧", {.damage = 307});
+    b.area({"击水三千·一", "击水三千·二", "浮游天地"}, {AreaCenter::Caster, 6, 6});
+    b.area({"击水三千·三"}, {AreaCenter::Caster, 8, 6});
+    b.area({"风驰", "海运南冥·近"}, {AreaCenter::Caster, 8, 5});
+    b.area({"振翅图南"}, {AreaCenter::Ground, 6, 5});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

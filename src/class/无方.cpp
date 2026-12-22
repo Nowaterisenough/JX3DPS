@@ -263,6 +263,11 @@ Book 无方()
             if (f.Stacks(s.slot) < 4 || f.Roll() % 2 == 0) f.SetAura(s.slot, 1);
         }}});
     b.legendary_proc("商陆缀寒", 29698, "商陆缀寒·神兵", 205, { 20, 2, 65, 0, 0, 0, false, { .pve = 379 } });
+    b.area({"紫伏"}, {AreaCenter::Target, 8, 3});
+    b.area({"苍棘缚地"}, {AreaCenter::Caster, 20, 5});
+    b.area({"沾衣未妨"}, {.center=AreaCenter::Ground, .radius=10, .limit=5, .field=b.buff("沾衣未妨"),
+                           .shrink_interval=12, .repeat_triggers=true});
+    b.area({"且待时休"}, {.center=AreaCenter::Caster, .radius=15, .limit=5, .required=b.buff("逆乱"), .layers=4});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

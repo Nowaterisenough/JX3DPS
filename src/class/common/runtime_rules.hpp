@@ -8,6 +8,7 @@
 #include "src/core/runtime/simulation.hpp"
 
 #include "damage.hpp"
+#include "encounter.hpp"
 
 namespace JX3DPS::runtime::season50 {
 
@@ -23,6 +24,7 @@ class Rules
         int      newest     = -1;
         tick_t   last_pulse = 0;
         int      interval_remainder = 0;
+        tick_t   placed_frame = 0;
         double   placed_at = 0.; // Target position along the encounter's distance axis at application.
         std::vector<tick_t> pending_pulses{};
     };
@@ -44,6 +46,9 @@ class Rules
         unsigned sequence;
         Slot     effect;
         int      rank = 1;
+        Slot     target = 0;
+        double   placement = 0.;
+        bool     locked = false;
 
         bool operator>(const Deferred &r) const { return frame != r.frame ? frame > r.frame : sequence > r.sequence; }
     };
@@ -76,6 +81,130 @@ class Rules
     int pollen_window_ = -1, pollen_hits_ = 0;
 
     const Book &book() const { return *data_->config.book; }
+
+    // Keep player resources, cooldowns and self auras on the actor. Only the
+    // target arrays and their timers follow a target change.
+    struct TargetState
+    {
+        std::vector<tick_t> expires, ticks;
+        std::vector<int> stacks;
+        std::vector<AuraTimers> timers;
+        double life{}, distance{};
+    };
+    std::vector<TargetState> targets_;
+    Slot active_ = 0;
+    double pulse_origin_ = -1.;
+    double cast_origin_ = 0.;
+    Timer switchTimer_{};
+    size_t nextSwitch_ = 0;
+    std::vector<std::pair<Timer, tick_t>> changes_;
+
+    void Select(State &s, Slot index)
+    {
+        if (active_ == index) return;
+        auto swap = [&](TargetState &target) {
+            s.target_buff_stacks.swap(target.stacks);
+            s.target_buff_expires_at.swap(target.expires);
+            s.target_buff_tick_at.swap(target.ticks);
+            std::swap(s.target_life, target.life);
+            std::swap(s.target_distance, target.distance);
+            for (Slot i = 0; i < timers_.size(); ++i)
+                if (book().auras[i].target) std::swap(timers_[i], target.timers[i]);
+        };
+        swap(targets_[active_]);
+        swap(targets_[index]);
+        s.target_index = active_ = index;
+    }
+
+    bool Present(tick_t now) const
+    {
+        if (targets_.empty()) return true;
+        const auto &track = data_->config.encounter.targets[active_];
+        return now >= track.enter && now < track.leave;
+    }
+
+    template<class E>
+    void SetupTargets(E &e)
+    {
+        const auto &tracks = data_->config.encounter.targets;
+        if (tracks.empty()) return;
+        targets_.resize(tracks.size());
+        for (Slot i = 0; i < tracks.size(); ++i) {
+            auto &target = targets_[i];
+            target.stacks.resize(timers_.size());
+            target.expires.resize(timers_.size());
+            target.ticks.resize(timers_.size());
+            target.timers.resize(timers_.size());
+            if (i) {
+                for (Slot slot = 0; slot < timers_.size(); ++slot) {
+                    if (!book().auras[slot].target) continue;
+                    target.timers[slot] = {e.Timers().Create({TimerKind::BUFF_DURATION, slot, true, i}, 20),
+                                           e.Timers().Create({TimerKind::BUFF_INTERVAL, slot, true, i}, 10)};
+                }
+            }
+            for (Slot j = 0; j < tracks[i].events.size(); ++j)
+                changes_.emplace_back(e.Timers().Create({TimerKind::TARGET_CHANGE, j, true, i}), tracks[i].events[j].frame);
+        }
+        switchTimer_ = e.Timers().Create({TimerKind::TARGET_CHANGE, INVALID_SLOT, true}, 1);
+    }
+
+    template<class E>
+    void ResetTargets(E &e)
+    {
+        auto &s = e.MutableState();
+        const auto &plan = data_->config.encounter;
+        // State::Reset already emptied the active arrays. Restore ownership
+        // of all registered timer IDs before reusing a simulation.
+        Select(s, 0);
+        for (size_t i = 0; i < targets_.size(); ++i) {
+            auto &target = targets_[i];
+            std::ranges::fill(target.stacks, 0);
+            std::ranges::fill(target.expires, 0);
+            std::ranges::fill(target.ticks, 0);
+            for (auto &timer : target.timers) timer = {timer.expiry, timer.tick};
+            target.life = plan.targets[i].initial.life;
+            target.distance = plan.targets[i].initial.distance;
+        }
+        std::ranges::fill(s.target_buff_stacks, 0);
+        std::ranges::fill(s.target_buff_tick_at, 0);
+        std::ranges::fill(s.target_buff_expires_at, 0);
+        s.target_life = plan.targets.front().initial.life;
+        s.target_distance = plan.targets.front().initial.distance;
+        Select(s, static_cast<Slot>(plan.switches.front().index));
+        s.target_index = active_;
+        nextSwitch_ = 1;
+        if (nextSwitch_ < plan.switches.size()) e.Timers().ArmAt(switchTimer_, plan.switches[nextSwitch_].frame);
+        for (auto [timer, frame] : changes_) e.Timers().ArmAt(timer, frame);
+        e.Log().background_target = false;
+    }
+
+    template<class E>
+    void ChangeTarget(E &e, TimerHandle h)
+    {
+        auto &s = e.MutableState();
+        const auto &plan = data_->config.encounter;
+        if (h.slot != INVALID_SLOT) {
+            const auto &event = plan.targets[h.owner].events[h.slot];
+            if (h.owner != active_) {
+                auto &target = targets_[h.owner];
+                if (event.life_basis_points) target.life = *event.life_basis_points / 10000.;
+                if (event.distance_hundredths) target.distance = *event.distance_hundredths / 100.;
+                return;
+            }
+            if (event.life_basis_points) s.target_life = *event.life_basis_points / 10000.;
+            if (event.distance_hundredths) s.target_distance = *event.distance_hundredths / 100.;
+        } else {
+            Select(s, static_cast<Slot>(plan.switches[nextSwitch_++].index));
+            if (nextSwitch_ < plan.switches.size()) e.Timers().ArmAt(switchTimer_, plan.switches[nextSwitch_].frame);
+            e.Log().RecordTarget(s.now, MutationKind::TARGET_INDEX, active_);
+            for (Slot i = 0; i < timers_.size(); ++i)
+                if (book().auras[i].target)
+                    e.Log().RecordBuff(s.now, true, i, s.target_buff_expires_at[i], s.target_buff_tick_at[i], s.target_buff_stacks[i]);
+        }
+        e.Log().RecordTarget(s.now, MutationKind::TARGET_LIFE, int(std::lround(s.target_life * 10000)));
+        e.Log().RecordTarget(s.now, MutationKind::TARGET_DISTANCE, int(std::lround(s.target_distance * 100)));
+    }
+
 
     tick_t Hasted(tick_t frames) const { return frames ? std::max(1, static_cast<int>(frames / data_->haste)) : 0; }
 
@@ -185,32 +314,17 @@ class Rules
 
     void ApplyGearAndRaidStats(const State &s, Slot effect, Stats &stats) const
     {
+        const bool physical = book().hits[effect].physical;
         if (data_->config.raid_full) {
-            const auto now = s.now;
-            // Windows are half-open and evaluated at the actual impact or application frame.
-            if (now % 1920 < 480) stats.strain_flat += 2600; // 仙王蛊鼎
-            if (now % 480 < 240) stats.strain_flat += 3 * data_->raid_hanxiao_stacks;
-            if (now % 2880 < 128) stats.strain_flat += 4100; // 圣浴明心
-            if (now < 960) stats.strain_flat += now < 480 ? 3400 : 1700;
-            if (now % 800 < 480) stats.strain_flat += 1000; // 飘黄
-            if (now % 1120 < 160) stats.power += 51; // 皎素
-            stats.fragile += 21; // 戒火
-            if (book().hits[effect].physical) {
-                stats.shield_flat -= 372; // 劲风
-                stats.target_shield_percent -= 51 + (now % 480 < 160 ? 102 : 0); // 虚弱、破甲
-            } else {
-                stats.target_shield_percent -= 154; // 立地成佛
-            }
-            switch (data_->raid_formation) {
-                case Prepared::RaidFormation::LingXue: if (now % 400 < 224) stats.attack += 102; break;
-                case Prepared::RaidFormation::PengLai: if (now % 160 < 64) stats.attack += 72; break;
-                case Prepared::RaidFormation::YiJin:
-                    // Model the published 97% uptime: rebuild one layer per GCD after a lapse every 100 s.
-                    stats.attack += 21 * std::min(5, 1 + (now % 1600) / 24);
-                    break;
-                default: break;
-            }
+            const auto &custom = data_->config.encounter.windows;
+            if (std::ranges::find(custom, TeamEffect::JieHuo, &TeamWindow::effect) == custom.end()) stats.fragile += 21;
+            if (physical) {
+                if (std::ranges::find(custom, TeamEffect::JingFeng, &TeamWindow::effect) == custom.end()) stats.shield_flat -= 372;
+                stats.target_shield_percent -= 51;
+            } else stats.target_shield_percent -= 154;
         }
+        if (!data_->team_windows.empty())
+            ApplyTeamWindows(data_->team_windows, s.now, physical, data_->raid_hanxiao_stacks, stats);
         if (data_->legendary_strain_per_stack) stats.strain_flat += data_->legendary_strain_per_stack * Stacks(s, book().legendary_strain);
         const auto active = [&](Slot aura) { return aura != INVALID_SLOT && Stacks(s, aura); };
         stats.critical += EquipmentCritBonus(s);
@@ -231,6 +345,7 @@ class Rules
             return last;
         }
         auto stats = data_->passive[effect];
+        stats.target_index = active_;
         if (data_->has_gear_or_raid_effects) ApplyGearAndRaidStats(s, effect, stats);
         for (const auto &m : data_->modifiers[effect]) {
             if (m.max_distance && s.target_distance > m.max_distance) continue;
@@ -256,10 +371,11 @@ class Rules
     template <class E>
     void EquipmentHit(E &e, Slot slot, int base_override = -1)
     {
+        if (!Present(e.GetState().now)) return;
         if (!data_->pre_damage[slot].empty()) Apply(e, slot, data_->pre_damage[slot]);
         const auto version = Snapshot(e.GetState(), slot);
         const auto base = base_override >= 0 ? base_override : book().hits[slot].fixed;
-        e.Log().Record(e.GetState().now, slot, 0, 1, 0, base, 0, RollResult::HIT, slot, 0, 1, version, version);
+        e.Log().Record(e.GetState().now, slot, active_, 1, 0, base, 0, RollResult::HIT, slot, 0, 1, version, version);
         if (!data_->post_damage[slot].empty()) {
             const bool prior = last_critical_;
             last_critical_ = false;
@@ -273,9 +389,10 @@ class Rules
     {
         const auto now = e.GetState().now;
         const auto &s = e.GetState();
-        if (data_->raid_pollen != INVALID_SLOT && now % 800 < 480 && now >= pollen_ready_) {
-            if (pollen_window_ != now / 800) {
-                pollen_window_ = now / 800;
+        const int pollen = data_->raid_pollen == INVALID_SLOT ? -1 : TeamAge(data_->team_windows, TeamEffect::Pollen, now);
+        if (pollen >= 0 && now >= pollen_ready_) {
+            if (pollen_window_ != now - pollen) {
+                pollen_window_ = now - pollen;
                 pollen_hits_ = 0;
             }
             if (pollen_hits_ < 12) {
@@ -335,15 +452,107 @@ class Rules
         }
     }
 
-    template <class E>
-    void Strike(E &e, Slot effect, int rank = 1, std::optional<unsigned> dot_snapshot = {}, int multiplier = 1, int final_bonus = 0)
+    // Distances in the encounter editor are measured along the same ray.
+    // Select before rolling: a proc or a knockback on one hit must not change
+    // the recipient set of an already released pulse.
+    struct Recipients
     {
+        std::array<Slot, MaxEncounterTargets> ids;
+        int size = 0;
+    };
+
+    Recipients InRange(const State &s, const Area &area, double placement) const
+    {
+        Recipients result;
+        double center = area.center == AreaCenter::Caster ? 0. : s.target_distance;
+        int radius = area.radius;
+        if (area.center == AreaCenter::Caster && area.field != INVALID_SLOT && Stacks(s, area.field))
+            center = timers_[area.field].placed_at;
+        if (area.center == AreaCenter::Ground) {
+            if (placement >= 0) {
+                center = placement;
+            } else if (area.field != INVALID_SLOT) {
+                const auto &field = timers_[area.field];
+                center = field.placed_at;
+                if (area.shrink_interval)
+                    radius -= std::clamp((s.now - field.placed_frame) / area.shrink_interval - 1, 0, 4);
+            } else if (pulse_origin_ >= 0) {
+                center = pulse_origin_;
+            }
+        }
+        const auto &tracks = data_->config.encounter.targets;
+        std::array<double, MaxEncounterTargets> distances;
+        for (Slot i = 0; i < tracks.size(); ++i) {
+            if (s.now < tracks[i].enter || s.now >= tracks[i].leave) continue;
+            const bool primary = i == active_;
+            const double d = std::abs((primary ? s.target_distance : targets_[i].distance) - center);
+            if (d > radius + 1e-8) continue;
+            if (!primary && area.bounce_exclusion != INVALID_SLOT && targets_[i].stacks[area.bounce_exclusion]) continue;
+            if (area.required != INVALID_SLOT) {
+                const auto &stacks = primary ? s.target_buff_stacks : targets_[i].stacks;
+                if (stacks[area.required] < area.layers) continue;
+            }
+            const double priority = primary ? -1. : d;
+            int pos = result.size;
+            while (pos && distances[result.ids[pos - 1]] > priority) {
+                result.ids[pos] = result.ids[pos - 1];
+                --pos;
+            }
+            result.ids[pos] = i;
+            distances[i] = priority;
+            ++result.size;
+        }
+        result.size = std::min(result.size, area.limit);
+        return result;
+    }
+
+    template <class E>
+    void Strike(E &e, Slot effect, int rank = 1, std::optional<unsigned> dot_snapshot = {}, int multiplier = 1,
+                int final_bonus = 0, double placement = -1.)
+    {
+        if (data_->areas.empty() || dot_snapshot || data_->areas[effect].limit <= 1) {
+            StrikeOne(e, effect, rank, dot_snapshot, multiplier, final_bonus);
+            return;
+        }
+        auto area = data_->areas[effect];
+        const auto victims = InRange(e.GetState(), area, placement);
+        const auto original = active_;
+        bool primary_crit = false;
+        for (int i = 0; i < victims.size; ++i) {
+            const auto target = victims.ids[i];
+            if (area.bounce_exclusion != INVALID_SLOT && i > 1)
+                area.secondary_scale = area.secondary_scale * data_->areas[effect].secondary_scale / 1024;
+            OnTarget(e, target, [&] {
+                StrikeOne(e, effect, rank, {}, multiplier, final_bonus, &area, target != original, victims.size);
+                if (target == original) primary_crit = last_critical_;
+            });
+        }
+        if (area.bounce_exclusion != INVALID_SLOT && victims.size > 1) {
+            area.secondary_scale = area.secondary_scale * data_->areas[effect].secondary_scale / 1024;
+            StrikeOne(e, effect, rank, {}, multiplier, final_bonus, &area, true, victims.size);
+        }
+        last_critical_ = primary_crit;
+    }
+
+
+    template <class E>
+    void StrikeOne(E &e, Slot effect, int rank, std::optional<unsigned> dot_snapshot, int multiplier, int final_bonus,
+                   const Area *area = nullptr, bool secondary = false, int recipients = 1)
+    {
+        if (!Present(e.GetState().now)) return;
         if (!data_->pre_damage[effect].empty()) Apply(e, effect, data_->pre_damage[effect]);
         const bool periodic = dot_snapshot.has_value();
         unsigned snapshot = periodic ? *dot_snapshot : Snapshot(e.GetState(), effect, rank);
-        if (final_bonus) {
+        if (final_bonus || (area && (area->extra_damage || secondary))) {
             auto stats = versions_[snapshot];
             stats.final_damage += final_bonus;
+            if (area) {
+                stats.damage += std::min(3, recipients - 1) * area->extra_damage;
+                if (secondary) {
+                    stats.pve -= area->primary_pve;
+                    stats.final_damage = (stats.final_damage + 1024) * area->secondary_scale / 1024 - 1024;
+                }
+            }
             snapshot = Version(stats);
         }
         const auto &hit    = book().hits[effect];
@@ -356,7 +565,7 @@ class Rules
         const auto live    = periodic ? Snapshot(e.GetState(), effect, rank) : snapshot;
         e.Log().Record(e.GetState().now,
                        effect,
-                       0,
+                       active_,
                        static_cast<std::uint16_t>(rank),
                        roll,
                        base,
@@ -370,9 +579,10 @@ class Rules
         if (data_->has_gear_or_raid_effects && hit.triggers_equipment) {
             TriggerEquipment(e, periodic, last_critical_, versions_[live].overcome);
         }
-        if (!data_->post_damage[effect].empty()) {
+        const auto &after = secondary && !area->repeat_triggers ? data_->secondary[effect] : data_->post_damage[effect];
+        if (!after.empty()) {
             const bool critical = last_critical_;
-            Apply(e, effect, data_->post_damage[effect]);
+            Apply(e, effect, after);
             last_critical_ = critical;
         }
     }
@@ -474,6 +684,7 @@ class Rules
             e.Timers().Cancel(timer.tick);
         } else if (refresh) {
             timer.placed_at = s.target_distance;
+            timer.placed_frame = s.now;
             timer.interval_remainder = 0;
             const int interval = PulseInterval(s, slot);
             tick_t    duration = duration_override ? duration_override : def.duration;
@@ -570,7 +781,9 @@ class Rules
     {
         auto &s = e.MutableState();
         for (const auto &step : steps) {
-            if (step.range) {
+            // An area pulse can still hit bystanders after its anchor moves.
+            const bool areaPulse = step.op == Op::Hit && !data_->areas.empty() && data_->areas[step.slot].limit > 1;
+            if (step.range && !areaPulse) {
                 const double distance = TargetDistance(s, step.range_origin);
                 if ((step.range > 0 && distance > step.range) || (step.range < 0 && distance <= -step.range)) continue;
             }
@@ -650,9 +863,23 @@ class Rules
                 }
                 case Op::DelayedHit:
                 {
+                    if (step.extra != INVALID_SLOT && !data_->areas.empty() && data_->areas[slot].limit > 1) {
+                        // A stack-based volley snapshots the rank on each target at release.
+                        const auto victims = InRange(s, data_->areas[slot], -1.);
+                        for (int i = 0; i < victims.size; ++i) {
+                            OnTarget(e, victims.ids[i], [&] {
+                                const int stacks = Stacks(s, step.extra);
+                                const int rank = stacks + step.rank_offset;
+                                if (rank) delayed_.push({s.now+n, delay_sequence_++, slot, rank, active_, s.target_distance, true});
+                                if (step.consume_rank && stacks) SetAura(e, step.extra, -stacks);
+                            });
+                        }
+                        if (!delayed_.empty()) e.Timers().ArmAt(delayed_timer_, delayed_.top().frame);
+                        break;
+                    }
                     const int rank = step.extra == INVALID_SLOT ? 1 : Stacks(s, step.extra) + step.rank_offset;
                     if (!rank) break;
-                    delayed_.push({ s.now + n, delay_sequence_++, slot, rank });
+                    delayed_.push({ s.now + n, delay_sequence_++, slot, rank, active_, s.target_distance });
                     e.Timers().ArmAt(delayed_timer_, delayed_.top().frame);
                     break;
                 }
@@ -1068,6 +1295,7 @@ public:
         recharge_at_.resize(b.skills.size());
         queued_charge_times_.resize(b.skills.size());
         timeline_.Setup(e, data_->config.target_events);
+        SetupTargets(e);
     }
 
     template <class E>
@@ -1078,6 +1306,7 @@ public:
         s.qidian = s.energy = s.rage = 0;
         s.target_life                = data_->config.target.life;
         s.target_distance            = data_->config.target.distance;
+        if (!targets_.empty()) ResetTargets(e);
         for (Slot i : book().castable) {
             s.skill_gcd_group[i] = data_->skills[i].gcd ? data_->actions[i]->gcd_group : INVALID_SLOT;
             s.skill_energy[i]    = data_->actions[i]->charges;
@@ -1174,13 +1403,24 @@ public:
             }
             return false;
         };
+        if (!Present(s.now)) return reject(ActionBlockReason::DISTANCE);
         if (!data_->enabled_actions[slot]) {
             return reject(ActionBlockReason::MISSING_TALENT);
         }
         const int range = a.range_aura != INVALID_SLOT && Stacks(s, a.range_aura) ? a.aura_range : data_->ranges[slot];
         if (range) {
             const double distance = TargetDistance(s, a.range_origin);
-            if (distance > range) return reject(ActionBlockReason::DISTANCE, distance, range);
+            if (distance > range) {
+                // Caster-centered attacks need a recipient in reach, not necessarily
+                // the currently selected enemy. Targeted casts keep the normal gate.
+                const auto reachable = [&](const Step &step) {
+                    if (step.op != Op::Hit && step.op != Op::CycleHit) return false;
+                    const auto &area = data_->areas[step.slot];
+                    return area.limit > 1 && area.center == AreaCenter::Caster && InRange(s, area, -1.).size > 0;
+                };
+                if (data_->areas.empty() || !std::ranges::any_of(data_->impacts[slot], reachable))
+                    return reject(ActionBlockReason::DISTANCE, distance, range);
+            }
         }
         const bool bypass_cooldown_aura = a.bypass_cooldown_aura != INVALID_SLOT && Stacks(s, a.bypass_cooldown_aura);
         const bool weapon_free_cost = a.weapon_free_cost != INVALID_SLOT && Stacks(s, a.weapon_free_cost);
@@ -1281,6 +1521,7 @@ public:
         channel_pulses_         = pulses;
         const bool distributed  = a.channel_buff != INVALID_SLOT || a.distribute_pulses;
         channel_duration_       = distributed ? StanceTime(s, spacing * pulses) : Hasted(a.channel_duration);
+        cast_origin_ = s.target_distance;
         channel_start_          = s.now;
         const auto delay =
             instant             ? 0
@@ -1333,8 +1574,32 @@ public:
         return true;
     }
 
+    template<class E, class Callback>
+    void OnTarget(E &e, Slot owner, Callback callback)
+    {
+        if (owner == active_) {
+            callback();
+            return;
+        }
+        const auto saved = active_;
+        Select(e.MutableState(), owner);
+        const bool prior = std::exchange(e.Log().background_target, true);
+        callback();
+        e.Log().background_target = prior;
+        Select(e.MutableState(), saved);
+    }
+
     template <class E>
     void OnTimer(E &e, TimerHandle h, Timer)
+    {
+        const bool aura = h.kind == TimerKind::BUFF_INTERVAL || h.kind == TimerKind::BUFF_DURATION;
+        if (!targets_.empty() && aura && book().auras[h.slot].target)
+            OnTarget(e, h.owner, [&]{ DispatchTimer(e, h); });
+        else DispatchTimer(e,h);
+    }
+
+    template<class E>
+    void DispatchTimer(E &e, TimerHandle h)
     {
         auto      &s    = e.MutableState();
         const auto slot = h.slot;
@@ -1348,7 +1613,10 @@ public:
                 while (!delayed_.empty() && delayed_.top().frame == s.now) {
                     const auto event = delayed_.top();
                     delayed_.pop();
-                    Strike(e, event.effect, event.rank);
+                    OnTarget(e, event.target, [&] {
+                        if (event.locked) StrikeOne(e,event.effect,event.rank,{},1,0);
+                        else Strike(e,event.effect,event.rank,{},1,0,event.placement);
+                    });
                 }
                 if (!delayed_.empty()) {
                     e.Timers().ArmAt(delayed_timer_, delayed_.top().frame);
@@ -1357,7 +1625,8 @@ public:
             case TimerKind::TARGET_CHANGE:
             {
                 const bool was_distant = s.target_distance > data_->distant_threshold;
-                timeline_.Dispatch(e, data_->config.target_events, [&](int damage) {
+                if (h.target) ChangeTarget(e, h);
+                else timeline_.Dispatch(e, data_->config.target_events, [&](int damage) {
                     if (damage <= 3000) return;
                     if (data_->shoe_crit != INVALID_SLOT) SetAura(e, data_->shoe_crit, -1);
                     if (data_->shoe_overcome != INVALID_SLOT) SetAura(e, data_->shoe_overcome, -1);
@@ -1400,7 +1669,9 @@ public:
                 }
                 if (!t.pending_pulses.empty()) t.pending_pulses.erase(t.pending_pulses.begin());
                 t.last_pulse = s.now;
+                pulse_origin_ = t.placed_at;
                 Apply(e, INVALID_SLOT, data_->pulses[slot]);
+                pulse_origin_ = -1.;
                 if (!Stacks(s, slot)) {
                     break;
                 }
@@ -1433,7 +1704,9 @@ public:
                 }
                 const auto &a  = *data_->actions[casting];
                 last_critical_ = false;
+                pulse_origin_ = cast_origin_;
                 Apply(e, casting, data_->impacts[casting]);
+                pulse_origin_ = -1.;
                 ++completed_pulses_;
                 if (--pulses_left_ > 0) {
                     if (channel_duration_) {

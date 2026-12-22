@@ -256,6 +256,8 @@ Book 山海心诀()
     b.no_cooldown_during("饮羽簇", "橙武");
     b.legendary_damage({ "标鹄", "饮羽簇" });
     b.legendary_proc("劲风簇", 36579, "劲风簇·神兵", 256, { 20, 2, 60, 0, 0, 0, true, { .pve = 133 } });
+    b.area({"饮羽簇"}, {AreaCenter::Target, 7, 5});
+    b.area({"践踏"}, {AreaCenter::Target, 6, 5});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

@@ -109,6 +109,17 @@ public:
         b_.hits[slot]      = std::move(h);
     }
 
+    void area(std::initializer_list<std::string_view> effects, Area shape, std::initializer_list<Step> secondary = {})
+    {
+        for (auto name : effects) {
+            const auto it = std::ranges::find(b_.skills, name, &SkillDescriptor::name);
+            if (it == b_.skills.end()) throw std::logic_error("unknown area effect: " + std::string(name));
+            auto &hit = b_.hits[it - b_.skills.begin()];
+            hit.area = shape;
+            hit.secondary = secondary;
+        }
+    }
+
     void initial(std::string_view state) { b_.initial_auras.push_back(buff(state)); }
 
     void cast(std::string_view name, int cd, int gcd, int prepare, Action a, std::vector<Step> steps)

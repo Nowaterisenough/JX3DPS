@@ -379,6 +379,13 @@ Book 天罗诡道()
     instant.alternate_instant = b.buff("扬威");
     b.variant("蚀肌弹", "击搏挽裂", 0, 28, instant, instant.impact);
     b.legendary_proc("蚀肌弹", 25774, "蚀肌弹·神兵", 205, { 0, 2, 40, 0, 0, 0, false, { .pve = 20 } });
+    b.area({"孔雀翎"}, {AreaCenter::Target, 6, 3});
+    b.area({"天绝地灭"}, {AreaCenter::Ground, 6, 4, b.buff("天绝布设")});
+    b.area({"暗藏杀机"}, {.center=AreaCenter::Ground, .radius=6, .limit=4, .repeat_triggers=true});
+    b.area({"天女散花"}, {.center=AreaCenter::Ground, .radius=12, .limit=10, .repeat_triggers=true});
+    b.area({"封喉"}, {AreaCenter::Target, 6, 4});
+    b.area({"星离雨散"}, {AreaCenter::Ground, 8, 3});
+    b.area({"千秋万劫"}, {.center=AreaCenter::Target, .radius=10, .limit=5, .repeat_triggers=true});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

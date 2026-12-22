@@ -218,6 +218,7 @@ Book 傲血战意()
     b.secondary_damage(32909, "青阳", {7, 1, 156, 0, 0, 0, true, {.pve = 451}});
     b.passive("流血(DOT)", "青阳", {.damage = 102});
     for (auto hit : {"灭", "灭·斩杀"}) b.post_damage(hit, {b.selected("青阳", b.hits_per_stack("青阳", "流血"))});
+    b.area({"战八方·一", "战八方·二三"}, {AreaCenter::Caster, 6, 5});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

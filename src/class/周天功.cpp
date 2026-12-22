@@ -225,6 +225,13 @@ Book 周天功()
         b.post_cast(name, {b.when("龙影蔷微", b.gain(0, 30)), b.when("龙影蔷微", b.gain(1, 30)), b.remove("龙影蔷微")});
     }
     b.legendary_damage({ "断脉", "引窍" });
+    b.area({"劈风令"}, {.center=AreaCenter::Target, .radius=12, .limit=4, .secondary_scale=256,
+                         .choice="风萦", .bounce_exclusion=b.buff("风萦")});
+    b.area({"骤风"}, {AreaCenter::Target, 6, 5});
+    b.area({"横驱风靡"}, {AreaCenter::Ground, 12, 10, b.buff("横驱风靡")});
+    b.area({"风籁"}, {AreaCenter::Target, 4, 10});
+    b.area({"抟风令"}, {AreaCenter::Ground, 15, 6});
+    b.area({"抟风令·爆", "风徊絮转·抟"}, {AreaCenter::Ground, 6, 6});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

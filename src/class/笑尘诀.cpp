@@ -370,6 +370,10 @@ Book 笑尘诀()
     b.legendary_damage({ "拨狗朝天·真实", "亢龙有悔·一", "亢龙有悔·二", "亢龙有悔·三", "亢龙有悔·四", "亢龙有悔·五", "亢龙有悔·六" });
     // 御龙使龙跃两层充能的每次恢复缩短 8 秒。
     b.timing_adjustment("御龙", "龙跃于渊", -128);
+    b.area({"狂龙乱舞·一", "狂龙乱舞·二", "狂龙乱舞·三", "狂龙乱舞·四"}, {AreaCenter::Caster, 5, 5});
+    b.area({"灵隼击", "龙啸九天", "天下无狗·起手", "天下无狗·收招"}, {AreaCenter::Caster, 6, 5});
+    b.area({"恶狗拦路"}, {AreaCenter::Caster, 8, 5});
+    b.area({"苍龙戾天"}, {AreaCenter::Ground, 10, 3});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

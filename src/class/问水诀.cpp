@@ -130,7 +130,7 @@ Book 问水诀()
     b.cast("玉虹贯日", 240, 0, 0, {.required = light, .range = 20}, {b.gain(0, 20)});
     b.cast("平湖断月", 128, 24, 0, {.required = light, .range = 8}, {b.hit("平湖断月"), b.gain(0, 20)});
     b.cast("黄龙吐翠", 128, 24, 0, {.required = light, .range = 8}, {b.hit("黄龙吐翠"), b.gain(0, 20)});
-    b.cast("九溪弥烟", 0, 24, 0, {.required = light, .range = 6}, {b.hit("九溪弥烟"), b.gain(0, 5)});
+    b.cast("九溪弥烟", 0, 24, 0, {.required = light, .range = 6}, {b.hit("九溪弥烟")});
     b.cast("梦泉虎跑", 480, 24, 0, {.required = light, .pulses = 6, .spacing = 8, .range = 15},
            {b.hit("梦泉虎跑"), b.gain(0, 5)});
     b.cast("听雷", 48, 24, 0, {.range = 6},
@@ -282,6 +282,10 @@ Book 问水诀()
             b.pre_damage(hit, {ying, n, {.critical = 1000 * n - 2000, .uncapped_power = 256 * n}, "叠锋意"});
         }
     }
+    b.post_damage("九溪弥烟", {b.gain(0, 5)});
+    b.area({"九溪弥烟"}, {AreaCenter::Caster, 6, 10}, {b.gain(0, 5)});
+    b.area({"鹤归孤山", "鹤归孤山·山倾"}, {AreaCenter::Target, 6, 10});
+    b.area({"风来吴山", "风来吴山·旋转"}, {.center=AreaCenter::Caster, .radius=10, .limit=10, .repeat_triggers=true});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

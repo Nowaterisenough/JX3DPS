@@ -1,3 +1,5 @@
+import { loadSkillIcons } from "./skill-icons.js";
+
 const $ = (id) => document.getElementById(id);
 const fmt = (n, digits = 0) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: digits }).format(n);
 const names = {};
@@ -27,7 +29,7 @@ let worker,
     auto = true,
     request,
     selected,
-    iconMap = {};
+    skillIcon = () => null;
 const el = (tag, text, klass) => {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -211,14 +213,8 @@ function display(rec) {
             const tr = el("tr"),
                 cell = el("td"),
                 name = el("div", undefined, "skill");
-            const icon = ["tx","mw"].includes(cls) && iconMap[cls === "tx" ? "0" : "1"]?.[s.name]?.Icon;
-            if (icon) {
-                const img = el("img");
-                img.src = "./icons/" + Number(icon) + ".png";
-                img.alt = "";
-                img.onerror = () => img.remove();
-                name.append(img);
-            }
+            const icon = skillIcon(cls, s.name);
+            if (icon) name.append(icon);
             name.append(el("span", s.name));
             cell.append(name);
             tr.append(cell);
@@ -385,12 +381,11 @@ document.querySelectorAll("[data-step]").forEach(
         }),
 );
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
-fetch("./icons.json")
-    .then((r) => r.json())
-    .then((v) => {
-        iconMap = v;
+loadSkillIcons()
+    .then((render) => {
+        skillIcon = render;
         if (selected) display(selected);
     })
-    .catch(() => {});
+    .catch((error) => console.warn("技能图标加载失败", error));
 new ResizeObserver(draw).observe($("dist"));
 boot();

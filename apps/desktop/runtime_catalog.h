@@ -83,7 +83,13 @@ inline QString SkillName(Specialization value, rt::Slot skill)
 
 inline QString DefaultMacro(Specialization value)
 {
-    return Text(School(value).default_macro);
+    // Attribution stays in the help panel. Never transform an opened file or a saved draft.
+    auto source = Text(School(value).default_macro);
+    const auto firstLine = source.section(u'\n', 0, 0);
+    if (firstLine.startsWith('#') && firstLine.contains("https://www.jx3box.com/")) {
+        source.remove(0, firstLine.size() + 1);
+    }
+    return source.trimmed();
 }
 
 inline QString FieldName(const QString &key)

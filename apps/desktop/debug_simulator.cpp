@@ -316,7 +316,7 @@ DebugSimulator::PlayerState DebugSimulator::GetPlayerState() const
     result.qidian            = state.qidian;
     result.rage              = state.rage;
     result.energy            = state.energy;
-    result.targetId          = 1;
+    result.targetId          = state.target_index + 1;
     result.targetLifePercent = state.target_life;
     result.currentFrame      = state.now;
     result.currentSeconds    = JX3DPS::FramesToSeconds(state.now);
@@ -422,7 +422,8 @@ CombatEvents DebugSimulator::TakeEvents()
     for (; d->eventCursor < intents.size(); ++d->eventCursor) {
         const auto &hit  = intents[d->eventCursor];
         const auto  NAME = desktop::SkillName(d->Class(), hit.skill);
-        events.push_back({ hit.frame, hit.skill, NAME, simulation->GetRules().Reduce(hit), static_cast<int>(hit.outcome), hit.sequence });
+        events.push_back({ hit.frame, hit.skill, NAME, simulation->GetRules().Reduce(hit), static_cast<int>(hit.outcome), hit.sequence,
+                           d->config.encounter.targets.empty() ? QString{} : QString::fromStdString(d->config.encounter.targets.at(hit.target).name) });
     }
     return events;
 }

@@ -520,7 +520,7 @@ void CodeEditor::HighlightCurrentLine()
     }
 
     // 3. 绘制当前行高亮（深灰色背景）
-    if (!isReadOnly()) {
+    if (!isReadOnly() && (GetSyntaxType() != J_X3_MACRO || hasFocus())) {
         QTextEdit::ExtraSelection selection;
         selection.format.setBackground(d->currentLineColor);
         selection.format.setProperty(QTextFormat::FullWidthSelection, true);
@@ -669,6 +669,12 @@ void CodeEditor::LineNumberAreaPaintEvent(QPaintEvent *event)
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     painter.fillRect(event->rect(), palette().color(QPalette::Base));
+    if (GetSyntaxType() == J_X3_MACRO) {
+        auto numbers = font();
+        numbers.setPixelSize(std::max(11, font().pixelSize() - 1));
+        numbers.setWeight(QFont::Normal);
+        painter.setFont(numbers);
+    }
 
     QTextBlock block        = firstVisibleBlock();
     int        block_number = block.blockNumber();
@@ -699,10 +705,10 @@ void CodeEditor::LineNumberAreaPaintEvent(QPaintEvent *event)
             }
 
             // VSCode 风格：当前行行号高亮，其他行号灰色
-            if (block_number == CURRENT_BLOCK_NUMBER) {
+            if (block_number == CURRENT_BLOCK_NUMBER && hasFocus()) {
                 painter.setPen(QColor(212, 212, 212)); // 当前行 #d4d4d4
             } else {
-                painter.setPen(QColor(129, 143, 164));
+                painter.setPen(QColor("#758399"));
             }
 
             // 绘制调试行高亮（如果是当前调试行）- VSCode 风格：黄色背景
@@ -805,6 +811,10 @@ bool CodeEditor::event(QEvent *event)
 {
     Q_D(CodeEditor);
 
+    if ((event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut) && GetSyntaxType() == J_X3_MACRO) {
+        HighlightCurrentLine();
+        d->lineNumberArea->update();
+    }
     // 处理工具提示事件（鼠标悬停）
     if (event->type() == QEvent::ToolTip) {
         const auto       *help_event = static_cast<QHelpEvent *>(event);
@@ -1328,9 +1338,7 @@ JX3MacroSyntaxHighlighter::JX3MacroSyntaxHighlighter(QTextDocument *parent) : QS
 {
     HighlightingRule rule;
 
-    // VSCode 风格配色
-
-    commandFormat.setForeground(QColor(112, 185, 255));
+    commandFormat.setForeground(QColor("#c995ff"));
     rule.pattern = QRegularExpression(QStringLiteral(
         R"(/(?:cast|fcast|scast|sfcast|use|switch|add_target|set_target|set_player|change_target|add_buff|clear_buff|stop|continue|end)\b)"));
     rule.format = commandFormat;
@@ -1351,7 +1359,7 @@ JX3MacroSyntaxHighlighter::JX3MacroSyntaxHighlighter(QTextDocument *parent) : QS
     rule.format  = numberFormat;
     highlightingRules.append(rule);
 
-    conditionFormat.setForeground(QColor(95, 216, 223));
+    conditionFormat.setForeground(QColor("#b0c9ec"));
 
     // 带冒号的关键字
     const QStringList COLON_KEYWORDS = {
@@ -1387,7 +1395,7 @@ JX3MacroSyntaxHighlighter::JX3MacroSyntaxHighlighter(QTextDocument *parent) : QS
     rule.format  = operatorFormat;
     highlightingRules.append(rule);
 
-    skillNameFormat.setForeground(QColor(244, 245, 247));
+    skillNameFormat.setForeground(QColor("#e1e6ee"));
     rule.pattern = QRegularExpression("[\\x{4e00}-\\x{9fa5}]+"); // 匹配中文字符
     rule.format  = skillNameFormat;
     highlightingRules.append(rule);
@@ -1395,12 +1403,17 @@ JX3MacroSyntaxHighlighter::JX3MacroSyntaxHighlighter(QTextDocument *parent) : QS
     // Leave the command and the skill prominent while making the condition
     // boundaries and short-circuit operators stand out on a long macro line.
     rule.pattern = QRegularExpression(QStringLiteral(R"([&|\[\]])"));
-    rule.format.setForeground(QColor("#e6bc74"));
-    rule.format.setFontWeight(QFont::DemiBold);
+    rule.format.setForeground(QColor("#9cb6d7"));
+    rule.format.setFontWeight(QFont::Normal);
     highlightingRules.append(rule);
     rule.pattern = QRegularExpression(QStringLiteral(R"((?<=:)[^<>=!\]&|\s]+)"));
-    rule.format.setForeground(QColor("#b5d7fd"));
+    rule.format.setForeground(QColor("#76b8f5"));
     rule.format.setFontWeight(QFont::Normal);
+    highlightingRules.append(rule);
+    rule.pattern = QRegularExpression(QStringLiteral(R"((?<=\[|&|\|)[\x{4e00}-\x{9fa5}]+(?=[<>=]))"));
+    highlightingRules.append(rule);
+    rule.pattern = QRegularExpression(QStringLiteral(R"((?<=[<>=])\d+(?:\.\d+)?)"));
+    rule.format = numberFormat;
     highlightingRules.append(rule);
 
     commentFormat.setForeground(QColor(132, 146, 166));

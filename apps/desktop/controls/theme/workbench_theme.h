@@ -8,13 +8,13 @@
 
 namespace desktop::theme {
 // Sampled from the supplied Magpie screenshots; dimensions use Qt logical pixels.
-inline constexpr const char *Canvas           = "#1a1a1e";
-inline constexpr const char *Surface          = "#232327";
-inline constexpr const char *Field            = "#232327";
-inline constexpr const char *Raised           = "#2d2d33";
-inline constexpr const char *Border           = "#333339";
+inline constexpr const char *Canvas           = "#0d1015";
+inline constexpr const char *Surface          = "#15191e";
+inline constexpr const char *Field            = "#1e232a";
+inline constexpr const char *Raised           = "#222932";
+inline constexpr const char *Border           = "#2a3039";
 inline constexpr const char *Text             = "#ededf1";
-inline constexpr const char *Muted            = "#92929d";
+inline constexpr const char *Muted            = "#96a2b1";
 inline constexpr const char *Selection        = "#27272c";
 inline constexpr const char *Cyan             = "#6fd99b";
 inline constexpr const char *Amber            = "#e6bc74";
@@ -45,9 +45,31 @@ inline QString WorkbenchStyleSheet()
         QLabel, QCheckBox { color: $text; font-weight: 400; background: transparent; }
         QLabel[muted="true"] { color: $muted; }
         QLabel[sectionTitle="true"] { color: $muted; font-size: 12px; }
-        QLabel[cardTitle="true"] { color: $text; font-weight: 600; }
-        QWidget[statSection="true"] { background: $canvas; border: 0; }
-        QWidget[statModule="true"] { background: $surface; border: 1px solid $border; border-radius: 12px; }
+        QFrame#attributeComparison QLabel, QFrame#outputPanel QLabel, QFrame#skillCard QLabel,
+        QGroupBox#macroPanel QLabel[cardTitle="true"], QGroupBox#macroPanel QFrame#macroFooter QLabel {
+            font-family:"Inter", "Arial", "PingFang SC", "Microsoft YaHei"; font-size:13px; color:#edf1f6;
+        }
+        QFrame#outputPanel QLabel[cardHint="true"], QGroupBox#macroPanel QFrame#macroFooter QLabel[cardHint="true"] {
+            color:#8c97a5; font-size:12px;
+        }
+        QFrame#attributeComparison QLabel[cardTitle="true"], QFrame#skillCard QLabel[cardTitle="true"],
+        QFrame#outputPanel QLabel[cardTitle="true"], QGroupBox#macroPanel QLabel[cardTitle="true"] { color: #edf1f6; font-size:15px; font-weight:600; }
+        QWidget[statSection="true"] { background: $surface; border: 0; }
+        QWidget[statModule="true"] { background: $surface; border: 0; }
+        QFrame#attributeComparison QScrollArea { background: $surface; border:0; }
+        QLabel[cardHint="true"] { color:#8c97a5; font-size:12px; }
+        QGroupBox#macroPanel QToolButton[cardAction="true"], QFrame#skillCard QToolButton[cardAction="true"] {
+            font-family:"Inter", "Arial", "PingFang SC", "Microsoft YaHei"; font-weight:400; color:#a2abb7;
+        }
+        QFrame#attributeComparison QLabel[cardHint="true"] { font-size:12px; color:#8c97a5; }
+        QFrame#attributeComparison QLabel[percentage="true"] { font-size:12px; }
+
+        QToolButton[cardAction="true"], QPushButton[cardAction="true"] {
+            padding:0; border:0; min-height:0; background:transparent; color:#a2abb7; font-size:12px;
+        }
+        QToolButton[cardAction="true"]:hover, QPushButton[cardAction="true"]:hover { background:$raised; color:$text; }
+        QToolButton[cardAction="true"]:pressed, QPushButton[cardAction="true"]:pressed { background:#303944; }
+        QToolButton[cardAction="true"]::menu-indicator { image:none; width:0; }
         QDialog#equipmentDialog { background: $canvas; }
         QWidget#equipmentPanel QPushButton:checked { background: #35485a; color: #9ad9ff; border-color: #4d819d; }
         QWidget#equipmentPanel QPushButton { padding: 2px 6px; }
@@ -64,7 +86,11 @@ inline QString WorkbenchStyleSheet()
         }
         QPushButton[navChild="true"] { border: 0; border-radius: 6px; padding: 0 10px; min-height: 27px; max-height: 27px; }
         QPushButton[navChild="true"]:checked { background: $surface; border: 0; }
-        QFrame#runBar, QFrame#outputPanel {
+        QFrame#runBar { background: transparent; border: 0; }
+        QFrame#skillCard, QFrame#attributeComparison, QGroupBox#macroPanel, QFrame#outputPanel {
+            background: #15191e; border:1px solid #2a2f36; border-radius:15px; margin:0; padding:0;
+        }
+        QFrame#encounter {
             background: $surface; border: 1px solid $border; border-radius: 10px;
         }
         QWidget#configurationSchemes { background: transparent; font-size: 13px; }
@@ -73,7 +99,6 @@ inline QString WorkbenchStyleSheet()
             color: $text; background: $raised; padding: 6px 12px; border: 1px solid #414149; border-radius: 7px;
         }
         QToolButton#singleTraceButton:disabled { color: $muted; }
-        QLabel#dpsRange { font-size: 12px; }
         QGroupBox {
             background: $surface; border: 1px solid $border; border-radius: 12px;
             margin-top: 28px; padding-top: 0; font-weight: 600;
@@ -107,12 +132,11 @@ inline QString WorkbenchStyleSheet()
         QPushButton:pressed { background: $selection; }
         QPushButton#toggleResultDetails:checked { background: $raised; color: $text; }
         QPushButton[moduleAction="true"], QToolButton[moduleAction="true"] {
-            min-height: 24px; max-height: 24px; padding: 0 9px; border: 1px solid $border;
+            min-height: 24px; max-height: 24px; padding: 0 4px; border: 1px solid $border;
             border-radius: 7px; background: $surface; color: $text; font-weight: 400;
         }
         QPushButton[moduleAction="true"]:hover, QToolButton[moduleAction="true"]:hover { background: $raised; border-color: #47474f; }
         QPushButton[moduleAction="true"]:pressed, QToolButton[moduleAction="true"]:pressed { background: $selection; }
-        QLabel[gainStatus="true"] { background: $raised; color: $muted; border: 0; border-radius: 4px; padding: 0 6px; }
         QPushButton:disabled, QToolButton:disabled { color: #56565f; border-color: #2c2c32; }
         QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {
             min-height: 24px; padding: 2px 9px; background: $field; color: $text;

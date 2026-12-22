@@ -291,7 +291,7 @@ inline CompiledFlow CompileFlowMacro(const QString &source)
         node.command       = COMMAND;
         node.commandColumn = tokens[command_index].capturedStart();
         if (COMMAND != "/set_target" && COMMAND != "/set_player") {
-            FAIL(command_index, QStringLiteral("仅支持 /set_target 和 /set_player；循环技能请写入循环宏，多目标等指令尚未支持。"));
+            FAIL(command_index, QStringLiteral("流程宏支持 /set_target 和 /set_player。请在战斗时间轴配置多个目标。"));
             continue;
         }
         if (command_index + 1 == tokens.size()) {
@@ -319,7 +319,7 @@ inline CompiledFlow CompileFlowMacro(const QString &source)
             assigned.insert(PARAMETER);
             if (COMMAND == "/set_target" && PARAMETER == "id") {
                 if (literal != "1") {
-                    FAIL(index, QStringLiteral("当前引擎仅支持单目标 id=1。"));
+                    FAIL(index, QStringLiteral("流程宏只编辑 id=1。请在战斗时间轴选择其他目标。"));
                 }
                 node.explicitId = true;
                 continue;

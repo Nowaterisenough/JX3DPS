@@ -61,7 +61,7 @@ protected:
         const int    TEXT_WIDTH = QFontMetrics(f).horizontalAdvance(text());
         const int    ICON_WIDTH = icon().isNull() ? 0 : 24;
         const int    X          = (width() - TEXT_WIDTH - ICON_WIDTH) / 2;
-        const QColor INK        = isEnabled() ? color_ : QColor(theme::Muted);
+        const QColor INK        = isEnabled() ? (isChecked() ? theme::AccentColor(this) : color_) : QColor(theme::Muted);
         if (ICON_WIDTH != 0) {
             auto     image = icon().pixmap(QSize(18, 18), devicePixelRatioF());
             QPainter tint(&image);
@@ -206,7 +206,11 @@ protected:
             p.drawRoundedRect(QRectF(rect()), 7, 7);
         }
         if (!IndicatorRect().isEmpty()) {
-            motion::Thumb(p, IndicatorRect(), header_);
+            if (header_) {
+                auto line = IndicatorRect();
+                line.setTop(line.bottom()-2);
+                p.fillRect(line.adjusted(7,0,-7,0), theme::AccentColor(this));
+            } else motion::Thumb(p, IndicatorRect(), false);
         }
     }
 

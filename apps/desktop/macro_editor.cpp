@@ -1,6 +1,7 @@
 #include "macro_editor.h"
 #include "game_icons.h"
 
+#include <algorithm>
 #include <string_view>
 
 #include <QAbstractItemView>
@@ -8,6 +9,7 @@
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLayout>
+#include <QPlainTextDocumentLayout>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QStandardItemModel>
@@ -15,6 +17,28 @@
 
 
 namespace {
+// Add leading to each visible source line without changing the document,
+// undo stack, breakpoints or the mapping from cursor positions to line numbers.
+class MacroLayout final : public QPlainTextDocumentLayout
+{
+public:
+    explicit MacroLayout(MacroEditor *editor) : QPlainTextDocumentLayout(editor->document()), editor_(editor) {}
+
+    QRectF blockBoundingRect(const QTextBlock &block) const override
+    {
+        auto bounds = QPlainTextDocumentLayout::blockBoundingRect(block);
+        // The final paragraph already includes the document's bottom margin.
+        if (block.isVisible() && block.next().isValid() && bounds.height() > 0) {
+            const int pitch = std::clamp((editor_->viewport()->height() - 3) / 9, 19, 26);
+            bounds.setHeight(std::max(bounds.height(), double(pitch)));
+        }
+        return bounds;
+    }
+
+private:
+    MacroEditor *editor_;
+};
+
 enum class Scope
 {
     NONE,
@@ -135,7 +159,8 @@ MacroEditor::MacroEditor(QWidget *parent) : CodeEditor(parent)
 {
     // One source line is always one visual line, including restored drafts and long URLs.
     setLineWrapMode(QPlainTextEdit::NoWrap);
-    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    document()->setDocumentLayout(new MacroLayout(this));
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     horizontalScrollBar()->setObjectName(QStringLiteral("macroHorizontalScroll"));
     horizontalScrollBar()->setAccessibleName(tr("横向滚动循环宏"));
     m_completer  = new QCompleter(this);

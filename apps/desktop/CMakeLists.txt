@@ -93,7 +93,7 @@ set(SOURCE_FILES
 )
 
 add_library(DesktopWorkbench STATIC ${HEADER_FILES} ${SOURCE_FILES})
-target_sources(DesktopWorkbench PRIVATE application_log.cpp application_log.h combat_event_model.h)
+target_sources(DesktopWorkbench PRIVATE encounter_panel.cpp encounter_panel.h overview.cpp overview.h application_log.cpp application_log.h combat_event_model.h)
 target_link_libraries(DesktopWorkbench PRIVATE BqLog PUBLIC ReleaseWidgets)
 target_sources(DesktopWorkbench PRIVATE release_updater.cpp portable_update.cpp)
 set(_desktop_version "$ENV{JX3DPS_RELEASE_TAG}")

@@ -29,6 +29,7 @@ public:
     bool           HasSelection() const;
     void           ClearSelection();
     void           SetColumns(int columns);
+    void           SetSlotIconSize(int side);
     QWidget       *HeaderWidget() const;
     QWidget       *TakeHeader();
 

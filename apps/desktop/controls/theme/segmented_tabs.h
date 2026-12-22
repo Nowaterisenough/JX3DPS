@@ -51,6 +51,14 @@ public:
 
     bool KeyboardFocusVisible() const { return keyboardFocus_ && hasFocus(); }
 
+    void SetCardStyle(int height = 32, int padding = 22, int textSize = 12)
+    {
+        cardPadding_ = padding;
+        setUsesScrollButtons(false);
+        setStyleSheet(QStringLiteral("QTabBar { font-family: 'Inter', 'Arial', 'PingFang SC', 'Microsoft YaHei'; font-size:%1px; }").arg(textSize));
+        SetSegmentHeight(height);
+    }
+
     void SetSegmentHeight(int height)
     {
         segmentHeight_ = height;
@@ -64,7 +72,8 @@ protected:
         const int ICON = tabIcon(index).isNull() ? 0 : 22;
         auto      f    = font();
         f.setWeight(QFont::Normal);
-        return { qMax(46, QFontMetrics(f).horizontalAdvance(tabText(index)) + 22 + ICON), segmentHeight_ };
+        const auto width = QFontMetrics(f).horizontalAdvance(tabText(index)) + ICON;
+        return { cardPadding_ ? width + cardPadding_ : qMax(46, width + 22), segmentHeight_ };
     }
 
     QSize minimumTabSizeHint(int index) const override { return tabSizeHint(index); }
@@ -73,11 +82,18 @@ protected:
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(theme::Raised));
-        p.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 7, 7);
-        if (!IndicatorRect().isEmpty()) {
-            motion::Thumb(p, IndicatorRect());
+        if (cardPadding_) {
+            p.setPen(QColor("#292f36"));
+            p.setBrush(QColor("#0f1217"));
+            p.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 9, 9);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor("#2a3038"));
+            p.drawRoundedRect(IndicatorRect(), 6, 6);
+        } else {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(theme::Raised));
+            p.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 7, 7);
+            if (!IndicatorRect().isEmpty()) motion::Thumb(p, IndicatorRect());
         }
         for (int index = 0; index < count(); ++index) {
             if (!isTabVisible(index)) {
@@ -94,8 +110,8 @@ protected:
             auto f = font();
             f.setWeight(QFont::Normal);
             p.setFont(f);
-            p.setPen(colors_[index]);
-            auto label = segment.adjusted(7, 0, -7, 0);
+            p.setPen(cardPadding_ && currentIndex() == index && isEnabled() ? theme::AccentColor(this) : colors_[index]);
+            auto label = cardPadding_ ? segment : segment.adjusted(7, 0, -7, 0);
             if (!tabIcon(index).isNull()) {
                 const QRect ICON_RECT(qRound(label.left()), qRound(label.center().y() - 8), 16, 16);
                 tabIcon(index).paint(&p, ICON_RECT, Qt::AlignCenter, isTabEnabled(index) ? QIcon::Normal : QIcon::Disabled);
@@ -287,7 +303,8 @@ private:
 
     QRectF segmentRect(int index) const
     {
-        return index >= 0 && index < count() && isTabVisible(index) ? QRectF(tabRect(index)).adjusted(2, 2, -2, -2) : QRectF{};
+        const int pad = cardPadding_ ? 4 : 2;
+        return index >= 0 && index < count() && isTabVisible(index) ? QRectF(tabRect(index)).adjusted(pad, pad, -pad, -pad) : QRectF{};
     }
 
     QRectF target() const { return segmentRect(currentIndex()); }
@@ -307,7 +324,7 @@ private:
     QHash<int, QVariantAnimation *> colorAnimations_, pressAnimations_;
     int                             hovered_ = -1, selected_ = -1, pressed_ = -1;
     bool                            keyboardFocus_ = false;
-    int                             segmentHeight_ = 30;
+    int                             segmentHeight_ = 30, cardPadding_ = 0;
 };
 
 class SegmentedTabs final : public QTabWidget

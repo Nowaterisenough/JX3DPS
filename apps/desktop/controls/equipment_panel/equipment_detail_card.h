@@ -15,6 +15,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 
+#include "../icon_atlas.h"
 #include "equipment_enhancement.h"
 
 namespace desktop {
@@ -354,7 +355,7 @@ protected:
             return icon ? icon(url.path().toInt()) : QVariant();
         }
         if (type == QTextDocument::ImageResource && url.toString().startsWith(":/desktop/equipment/stone_")) {
-            return QPixmap(url.toString());
+            return IconArtwork(QPixmap(url.toString()));
         }
         return {};
     }
@@ -427,7 +428,7 @@ private:
 
     void AddStoneAction(int index, int level, int current, const QString &text)
     {
-        auto *action = stoneMenu_.addAction(QIcon(equipment::StoneIcon(level)), text);
+        auto *action = stoneMenu_.addAction(QIcon(IconArtwork(QPixmap(equipment::StoneIcon(level)))), text);
         action->setData(level);
         action->setCheckable(true);
         action->setChecked(level == current);

@@ -1,4 +1,5 @@
 #include "simulation_options.h"
+#include "src/engine/client.hpp"
 
 #include <algorithm>
 #include <array>
@@ -156,63 +157,6 @@ std::optional<quint64> ParseSeed(const QString &text)
     return value;
 }
 
-class ConfigurationRows final : public QFormLayout
-{
-public:
-    explicit ConfigurationRows(QWidget *parent) : QFormLayout(parent) { }
-
-    void SetCompactFieldWidth(int width)
-    {
-        compactFieldWidth_ = width;
-        invalidate();
-    }
-
-    void setGeometry(const QRect &rect) override
-    {
-        if (compactFieldWidth_ > 0) {
-            int label_width = 0;
-            int field_width = compactFieldWidth_;
-            for (int row = 0; row < rowCount(); ++row) {
-                if (!isRowVisible(row)) {
-                    continue;
-                }
-                const auto *label = itemAt(row, LabelRole);
-                const auto *field = itemAt(row, FieldRole);
-                if ((label == nullptr) || (field == nullptr)) {
-                    continue;
-                }
-                label_width = qMax(label_width, label->sizeHint().width());
-                field_width = qMax(field_width, field->minimumSize().width());
-            }
-            const auto MARGINS = contentsMargins();
-            const int  WIDTH =
-                qMin(rect.width(), MARGINS.left() + label_width + horizontalSpacing() + field_width + MARGINS.right());
-            // Center the label/input pairs together, rather than separating them across the card.
-            QFormLayout::setGeometry(QRect(rect.x() + ((rect.width() - WIDTH) / 2), rect.y(), WIDTH, rect.height()));
-            return;
-        }
-        QFormLayout::setGeometry(rect);
-    }
-
-private:
-    int compactFieldWidth_ = 0;
-};
-
-class ConfigurationForm final : public QWidget
-{
-public:
-    explicit ConfigurationForm(bool compact = false) : form(new ConfigurationRows(this))
-    {
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        form->setHorizontalSpacing(6);
-        form->setContentsMargins(compact ? 4 : 10, compact ? 2 : 4, compact ? 4 : 10, compact ? 2 : 4);
-        form->setVerticalSpacing(compact ? 2 : 3);
-    }
-
-    ConfigurationRows *form;
-};
-
 QSpinBox *Integer(QFormLayout *form, const char *key, const QString &label, int value, int minimum, int maximum)
 {
     auto *input = new QSpinBox;
@@ -257,8 +201,8 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     m_profileBar->setObjectName("configurationSchemes");
     auto *profile_layout = new QVBoxLayout(m_profileBar);
     profile_layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_profileBar, 0, 0, 1, 3);
-    auto *settings_layout = GROUP(QStringLiteral("模拟设置"), "runSettings");
+    m_profileBar->hide();
+    auto *settings_layout = GROUP(QStringLiteral("战斗设置"), "runSettings");
     auto *permanent_layout = GROUP(QStringLiteral("常驻增益"), "permanentPanel");
     for (auto *box : { settings_layout->parentWidget(), permanent_layout->parentWidget() }) {
         box->setStyleSheet(QStringLiteral("QGroupBox#%1 { margin-top: %2px; } QGroupBox#%1::title { top: 5px; }")
@@ -267,23 +211,6 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     }
     auto *permanent_header =
         static_cast<desktop::HeaderGroupBox *>(permanent_layout->parentWidget())->HeaderActions(desktop::AttributeHeaderHeight);
-    auto *panel_mode = new desktop::SegmentedTabBar;
-    panel_mode->SetSegmentHeight(desktop::AttributeHeaderHeight);
-    panel_mode->setUsesScrollButtons(false);
-    m_permanentsInPanel = panel_mode;
-    m_permanentsInPanel->setObjectName(QStringLiteral("permanentsInPanel"));
-    m_permanentsInPanel->setAccessibleName(QStringLiteral("常驻增益面板显示方式"));
-    m_permanentsInPanel->addTab(QStringLiteral("计入面板"));
-    m_permanentsInPanel->addTab(QStringLiteral("基础面板"));
-    m_permanentsInPanel->setCurrentIndex(QSettings().value(QStringLiteral("interface/permanentsInPanel"), true).toBool() ? 0 : 1);
-    const auto PANEL_HINT =
-        QStringLiteral("计入面板：显示包含常驻增益的总属性，数值前的括号标出净变化（绿色增加、红色减少）。\n"
-                       "基础面板：仅显示未计入常驻增益的属性。\n此切换只影响面板展示，所选常驻增益始终参与模拟；收益也"
-                       "仍按实际模拟配置计算。");
-    m_permanentsInPanel->setToolTip(PANEL_HINT);
-    m_permanentsInPanel->setTabToolTip(0, PANEL_HINT);
-    m_permanentsInPanel->setTabToolTip(1, PANEL_HINT);
-    permanent_header->addWidget(m_permanentsInPanel);
     auto *raid = new QCheckBox(QStringLiteral("开荒拉满"));
     // Exclude the native checkbox's extra layout margins from the 28 px header.
     raid->setAttribute(Qt::WA_LayoutUsesWidgetRect);
@@ -291,17 +218,18 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     raid->setToolTip(QStringLiteral("套用本心法的副本阵眼、小药和团队增益。手选同类项目可覆盖预设。"));
     permanent_header->addWidget(raid);
     auto *settings_row = new QWidget(this);
-    settings_row->setObjectName(QStringLiteral("simulationSettingsRow"));
-    auto *settings_row_layout = new QHBoxLayout(settings_row);
+    settings_row->setObjectName("simulationSettingsRow");
+    auto *settings_row_layout = new QVBoxLayout(settings_row);
     settings_row_layout->setContentsMargins(0, 0, 0, 0);
-    settings_row_layout->setSpacing(4);
+    settings_row_layout->setSpacing(6);
     layout->addWidget(settings_row, 1, 0, 1, 3);
-    auto *run_panel = settings_layout->parentWidget();
-    auto *permanent_panel = permanent_layout->parentWidget();
-    run_panel->setFixedWidth(224);
-    settings_row->setMaximumHeight(236);
-    settings_row_layout->addWidget(run_panel);
-    settings_row_layout->addWidget(permanent_panel);
+    settings_row_layout->addWidget(settings_layout->parentWidget());
+    // Share vertical space per row, including when switching to the recipe tab.
+    settings_row_layout->addWidget(permanent_layout->parentWidget(), 5);
+    m_runMenu = new QToolButton;
+    m_runMenu->setText(tr("运行选项"));
+    m_runMenu->setPopupMode(QToolButton::InstantPopup);
+    static_cast<desktop::HeaderGroupBox *>(settings_layout->parentWidget())->HeaderActions(desktop::AttributeHeaderHeight)->addWidget(m_runMenu);
     m_inputPanels = { m_profileBar };
     SetupProfiles(profile_layout);
     m_specialization = new desktop::IconComboBox(QStringLiteral("心法"), this, false);
@@ -323,12 +251,22 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     specialization_name->setObjectName(QStringLiteral("selectedSpecializationName"));
     specialization_row->addWidget(specialization_name, 1);
     connect(m_specialization, &QComboBox::currentTextChanged, specialization_name, &QLabel::setText);
-    settings_layout->addLayout(specialization_row);
+    auto *profiles = new QToolButton;
+    profiles->setObjectName("profileMenu");
+    profiles->setText(tr("方案"));
+    connect(profiles, &QToolButton::clicked, this, &SimulationOptions::ShowProfiles);
+    specialization_row->addWidget(profiles);
+    layout->addLayout(specialization_row, 0, 0, 1, 3);
+    m_inputPanels.push_back(profiles);
+    specialization_name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_inputPanels.push_back(m_specialization);
-    auto *run_content = new ConfigurationForm(true);
+    auto *run_content = new QWidget;
     run_content->setObjectName(QStringLiteral("runParameters"));
-    auto *run = run_content->form;
-    run->SetCompactFieldWidth(136);
+    auto *run = new QGridLayout(run_content);
+    run->setContentsMargins(0, 0, 0, 0);
+    run->setSpacing(5);
+    run->setColumnStretch(0, 1);
+    run->setColumnStretch(1, 1);
     settings_layout->addWidget(run_content, 1);
     m_inputPanels.push_back(run_content);
     auto *flow_layout = GROUP(QStringLiteral("流程宏"), "flowMacroPanel");
@@ -377,7 +315,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
             "life 和 vulnerable 建议带百分号；不带百分号时按比例解释，例如 life=0.5 等于 life=50%。</p>"
             "<p><b>/set_player</b> 可用 life 设置自身气血，hit 按最大气血百分比扣除一次伤害。qidian 设置太虚、紫霞的初始气点，范围 0 至 10。</p><p>一行可写多个 "
             "参数=值；等号两侧不要留空格。"
-            "可使用 00:00 或 00:00.00 前缀表示开场。当前只有一个目标，id 仅接受 1。</p>"
+            "可使用 00:00 或 00:00.00 前缀表示开场。流程宏编辑第一个目标。请在战斗时间轴添加目标、选择主目标并设置切换时间。</p>"
             "<p>战中可设置目标气血和距离、自身气血和单次受击。同一行先设置气血再扣除伤害。</p><pre>00:30 /set_target life=50%\n00:45.0625 /set_target "
             "distance=3\n00:50 /set_player hit=31%</pre>"
             "<p>时间格式为 分:秒，最多四位小数，精度 1/16 秒。节点按时间执行，相同时间按源码顺序执行。"
@@ -411,8 +349,11 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     tabs->setStyleSheet(QStringLiteral("QTabWidget#configurationTabs::pane { top: %1px; }").arg(desktop::AttributeHeaderSpacing));
     m_inputPanels.push_back(tabs);
     const auto PAGE = [&](QTabWidget *owner, const QString &title) {
-        auto *content = new ConfigurationForm;
-        auto *form    = content->form;
+        auto *content = new QWidget;
+        auto *form = new QFormLayout(content);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setContentsMargins(10,4,10,4);
+        form->setVerticalSpacing(3);
         auto *scroll  = new QScrollArea;
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
@@ -468,7 +409,15 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     auto *equipment_dialog_layout = new QVBoxLayout(m_equipmentDialog);
     equipment_dialog_layout->setContentsMargins(16, 12, 16, 12);
     equipment_dialog_layout->setSpacing(10);
-    connect(m_gameAttributes->equipment, &QToolButton::clicked, this, &SimulationOptions::ShowEquipment);
+    auto *equipment = new QToolButton(m_attributeEditor);
+    equipment->setObjectName("openEquipment");
+    equipment->setProperty("moduleAction", true);
+    equipment->setText(tr("配装"));
+    attribute_buttons->addButton(equipment, QDialogButtonBox::ActionRole);
+    connect(equipment, &QToolButton::clicked, this, [this] {
+        m_attributeEditor->hide();
+        ShowEquipment();
+    });
     auto *columns = new QHBoxLayout;
     columns->setSpacing(16);
     equipment_dialog_layout->addLayout(columns, 1);
@@ -565,13 +514,15 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     auto *footerHeader = new QStackedWidget;
     footerHeader->setFixedHeight(desktop::AttributeHeaderHeight);
     footerHeader->addWidget(talent_headers);
-    auto *recipeHint = new QLabel(tr("每个招式最多选四本"));
+    auto *recipeHint = new QLabel(tr("限选四本"));
     recipeHint->setProperty("muted", true);
     recipeHint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     footerHeader->addWidget(recipeHint);
     tabs->setCornerWidget(footerHeader, Qt::TopRightCorner);
     connect(tabs, &QTabWidget::currentChanged, footerHeader, &QStackedWidget::setCurrentIndex);
-    tabs->setFixedHeight(100);
+    tabs->setMinimumHeight(150);
+    tabs->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    settings_row_layout->addWidget(tabs, 3);
     auto *recipe_stack = new QStackedWidget;
     tabs->addTab(talent_stack, QStringLiteral("奇穴"));
     tabs->addTab(recipe_stack, QStringLiteral("秘籍"));
@@ -581,7 +532,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         const auto  code  = desktop::Text(book.code);
         auto       *panel = new desktop::TalentPanel(spec);
         m_talentPanels.push_back(panel);
-        panel->SetColumns(9);
+        panel->SetColumns(3);
         panel->RestoreSelection(panel->DefaultSelection());
         panel->setObjectName(QStringLiteral("talents%1").arg(index));
         panel->setProperty("schoolCode", code);
@@ -594,12 +545,12 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         talent_stack->addWidget(scroll);
         auto *recipes = new QWidget;
         recipes->setObjectName("recipes/" + code);
-        auto *recipeRow = new QHBoxLayout(recipes);
+        auto *recipeRow = new QVBoxLayout(recipes);
         recipeRow->setContentsMargins(9, 3, 9, 3);
-        recipeRow->setSpacing(14);
+        recipeRow->setSpacing(3);
         auto *selector = new desktop::TextComboBox;
         selector->setObjectName("recipeSkill/" + code);
-        selector->setFixedWidth(168);
+        selector->setMinimumWidth(155);
         selector->setAccessibleName(tr("选择秘籍对应的技能"));
         selector->setToolTip(tr("选择招式查看秘籍，每个招式最多选四本。"));
         recipeRow->addWidget(selector);
@@ -678,9 +629,38 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
             });
         }
     }
-    m_iterations = Integer(run, "iterations", QStringLiteral("模拟次数"), 100000, 1, 1000000000);
-    m_workers = Integer(run, "workers", QStringLiteral("工作线程"), std::max(1, QThread::idealThreadCount()), 1, 4096);
-    auto *seconds = Decimal<desktop::FixedUnitDoubleSpinBox>(run, "seconds", QStringLiteral("战斗时长"), 300, 0.0625, 86400, 4);
+    const auto runField = [&](int row, int column, const char *key, const QString &label,
+                              QAbstractSpinBox *input) {
+        input->setObjectName(QString::fromLatin1(key));
+        input->setAccessibleName(label);
+        input->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        input->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        auto *caption = new QLabel(label);
+        caption->setProperty("muted", true);
+        caption->setBuddy(input);
+        run->addWidget(caption, row, column);
+        run->addWidget(input, row+1, column);
+    };
+    const auto integer = [](int value, int min, int max) {
+        auto *input = new QSpinBox;
+        input->setRange(min, max);
+        input->setValue(value);
+        input->setProperty("defaultValue", value);
+        return input;
+    };
+    m_iterations = integer(100000, 1, 1000000000);
+    m_workers = integer(std::max(1, QThread::idealThreadCount()), 1, 4096);
+    auto *seconds = new desktop::FixedUnitDoubleSpinBox;
+    seconds->setDecimals(4);
+    seconds->setRange(.0625, 86400);
+    seconds->setValue(300);
+    seconds->setProperty("defaultValue",300.);
+    auto *delay = integer(0, 0, 160);
+    delay->setSuffix(tr(" 帧"));
+    runField(0, 0, "seconds", tr("战斗时长"), seconds);
+    runField(0, 1, "iterations", tr("模拟场数"), m_iterations);
+    runField(2, 0, "delay", tr("输入延迟"), delay);
+    runField(2, 1, "workers", tr("工作线程"), m_workers);
     seconds->SetUnit(QStringLiteral("秒"));
     seconds->setAccessibleDescription(QStringLiteral("单位：秒"));
     m_seconds = seconds;
@@ -725,12 +705,11 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     connect(m_seed, &QLineEdit::textChanged, this, seed_hint);
     connect(m_seedMode, &QComboBox::currentIndexChanged, this, seed_hint);
     seed_hint();
-    run->addRow(QStringLiteral("随机种子"), seed_controls);
-    Integer(run, "delay", QStringLiteral("输入延迟"), 0, 0, 160)->setSuffix(QStringLiteral(" 帧"));
-    // Native range-based size hints must not widen this small, non-scrolling form.
-    for (int row = 0; row < run->rowCount(); ++row) {
-        run->itemAt(row, QFormLayout::FieldRole)->widget()->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    }
+    auto *seedLabel = new QLabel(tr("随机种子"));
+    seedLabel->setProperty("muted",true);
+    seedLabel->setBuddy(m_seed);
+    run->addWidget(seedLabel, 4, 0, 1, 2);
+    run->addWidget(seed_controls, 5, 0, 1, 2);
 
     const struct
     {
@@ -766,7 +745,11 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     m_inputPanels.push_back(permanent_scroll);
     permanent_scroll->setWidgetResizable(true);
     permanent_scroll->setFrameShape(QFrame::NoFrame);
+    m_permanentViewport = permanent_scroll->viewport();
     auto *permanent_stack = new QStackedWidget;
+    // The viewport sizes the icons. A hidden school's old minimum height
+    // must not keep the stack taller than the viewport after shrinking.
+    permanent_stack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     permanent_scroll->setWidget(permanent_stack);
     permanent_layout->addWidget(permanent_scroll);
     QFile permanent_file(":/desktop/permanents50.json");
@@ -781,8 +764,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         auto *grid = new QGridLayout(content);
         grid->setContentsMargins(0, 0, 0, 0);
         grid->setSpacing(4);
-        grid->setAlignment(Qt::AlignTop);
-        for (int column = 0; column < 3; ++column) grid->setColumnStretch(column, 1);
+        for (int column = 0; column < 2; ++column) grid->setColumnStretch(column, 1);
         permanent_stack->addWidget(content);
         for (const auto &category : categories) {
             auto entries = consumables[family].toObject()[category].toArray();
@@ -794,31 +776,35 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
             row->setContentsMargins(0, 0, 0, 0);
             auto *combo = new desktop::IconComboBox(category);
             combo->setObjectName("permanent/" + family + "/" + category);
-            combo->setFixedSize(38, 38);
+            combo->setFixedSize(desktop::MinimumLoadoutIcon, desktop::MinimumLoadoutIcon);
             combo->setProperty("family", family);
             combo->addItem(QStringLiteral("无"), QJsonObject{});
             for (const auto &v : entries) {
                 auto e = v.toObject();
                 combo->addItem(desktop::GameIcon(e["icon"].toInt()), e["name"].toString(), e["stats"].toObject());
             }
-            row->setSpacing(6);
+            row->setSpacing(4);
             row->addWidget(combo);
             auto *caption = new QLabel(category);
+            caption->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
             caption->setObjectName(combo->objectName() + "Caption");
             caption->setStyleSheet("font-size:11px; color:#92929d");
-            row->addWidget(caption);
+            row->addWidget(caption, 1);
             const auto pos = grid->count();
-            grid->addWidget(cell, pos / 3, pos % 3);
+            grid->addWidget(cell, pos / 2, pos % 2);
             m_permanents.push_back(combo);
         }
     }
-    auto *import_attributes = new QPushButton(QStringLiteral("导入魔盒属性"));
+    m_permanentViewport->installEventFilter(this);
+    auto *import_attributes = new QPushButton(tr("导入"));
+    import_attributes->setAccessibleName(tr("导入魔盒属性"));
+    import_attributes->setToolTip(tr("导入魔盒属性"));
     import_attributes->setObjectName(QStringLiteral("importAttributes"));
     import_attributes->setProperty("moduleAction", true);
-    m_gameAttributes->tools->insertWidget(0, import_attributes, 1);
+    attribute_buttons->addButton(import_attributes, QDialogButtonBox::ActionRole);
     m_inputPanels.push_back(import_attributes);
     connect(import_attributes, &QPushButton::clicked, this, [this] {
-        QDialog dialog(this);
+        QDialog dialog(m_attributeEditor);
         dialog.setWindowTitle(QStringLiteral("导入魔盒属性"));
         dialog.resize(620, 480);
         auto *rows = new QVBoxLayout(&dialog);
@@ -972,30 +958,22 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         for (auto *cb : m_permanents) {
             cb->setCurrentIndex(0);
         }
+        m_encounter = {};
         m_flowEditor->setPlainText(desktop::FlowMacroFromValues(desktop::FlowDefaults()));
         m_seedMode->setCurrentIndex(0);
         m_seed->setText("0");
     });
-    layout->setSpacing(4);
-    layout->setColumnStretch(0, 1);
-    layout->setColumnStretch(1, 1);
-    layout->setRowMinimumHeight(1, 222);
-    layout->setRowMinimumHeight(2, 270);
-    layout->setRowMinimumHeight(3, 100);
-    layout->setRowStretch(2, 4);
-    layout->setRowStretch(3, 1);
-    m_attributePane->setMinimumWidth(208);
-    m_gameGains->setMinimumWidth(208);
-    // Let the aligned attribute rows and flow editor share spare height without stretching indefinitely.
-    flow_layout->parentWidget()->setFixedWidth(224);
-    const std::array<QWidget *, 3> modules{m_attributePane, m_gameGains, flow_layout->parentWidget()};
-    for (int i = 0; std::cmp_less(i, modules.size()); ++i) {
-        modules[i]->setMaximumHeight(368);
-        layout->addWidget(modules[i], 2, i);
-    }
-    layout->addWidget(tabs, 3, 0, 1, 3, Qt::AlignTop);
-    connect(m_permanentsInPanel, &QTabBar::currentChanged, this, [this](int index) {
-        QSettings().setValue(QStringLiteral("interface/permanentsInPanel"), index == 0);
+    layout->setSpacing(8);
+    layout->setRowStretch(1, 1);
+    m_flowDialog = new QDialog(this);
+    m_flowDialog->setWindowTitle(tr("战斗流程"));
+    m_flowDialog->resize(860, 580);
+    auto *dialogLayout = new QVBoxLayout(m_flowDialog);
+    dialogLayout->addWidget(flow_layout->parentWidget());
+    m_attributePane->hide();
+    m_gameGains->hide();
+    connect(m_gameAttributes->panelMode, &QTabBar::currentChanged, this, [this] {
+        QSettings().setValue(QStringLiteral("interface/permanentsInPanel"), m_gameAttributes->IncludesPermanents());
         RefreshGameAttributes();
     });
     connect(m_flowEditor, &QPlainTextEdit::textChanged, this, &SimulationOptions::UpdateFlowMacro);
@@ -1011,6 +989,20 @@ SimulationOptions::~SimulationOptions()
     // Syntax-highlighter teardown can emit textChanged while child widgets are being deleted.
     disconnect(m_flowEditor, nullptr, this, nullptr);
     m_flowTimeline->statusChanged = {};
+}
+
+bool SimulationOptions::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_permanentViewport && event->type() == QEvent::Resize) {
+        // Five two-column rows share one size with the three rows of talents.
+        const int pitch = m_permanentViewport->height() / 5;
+        const int side = std::clamp(pitch - 11, desktop::MinimumLoadoutIcon, desktop::MaximumLoadoutIcon);
+        if (!m_permanents.empty() && m_permanents.front()->width() != side) {
+            for (auto *combo : m_permanents) combo->setFixedSize(side, side);
+            for (auto *panel : m_talentPanels) panel->SetSlotIconSize(side);
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void SimulationOptions::BindConfigurationInputs()
@@ -1094,7 +1086,7 @@ void SimulationOptions::RefreshGameAttributes()
     desktop::AttributeRows<QString> changes{};
     panel.fill(QStringLiteral("--"));
     const auto &VALUES  = Values();
-    const bool INCLUDED = m_permanentsInPanel->currentIndex() == 0;
+    const bool INCLUDED = m_gameAttributes->IncludesPermanents();
     try {
         const auto READ_PANEL = [](const runtime::season50::Attributes &a, double major) -> desktop::AttributeRows<double> {
             return { major,
@@ -1120,7 +1112,22 @@ void SimulationOptions::RefreshGameAttributes()
             if (input->itemText(0) != label) {
                 const QSignalBlocker blocker(input);
                 input->setItemText(0, label);
+                QIcon icon;
+                if (raid) {
+                    for (int i=1; i<input->count(); ++i)
+                        if (input->itemText(i)==label) icon=input->itemIcon(i);
+                }
+                if (raid && icon.isNull()) {
+                    for (const auto &entry : runtime::season50::PermanentOptions(book))
+                        if (entry.name == label.toStdString()) icon = desktop::GameIcon(entry.icon);
+                }
+                input->setItemIcon(0, icon);
             }
+            auto *caption = input->parentWidget()->findChild<QLabel *>(input->objectName() + "Caption");
+            const auto category = input->objectName().section('/', -1);
+            const auto text = input->currentText();
+            caption->setText(!raid && !input->currentIndex() ? category : text.section(u'（',0,0).section(u'(',0,0));
+            caption->setToolTip(category + " · " + text);
         }
         auto attributes = BaseAttributes(VALUES);
         const int major = VALUES["importedMajor"].toInt();
@@ -1147,6 +1154,12 @@ void SimulationOptions::RefreshGameAttributes()
     } catch (const std::exception &error) {
         m_gameAttributes->setToolTip(QString::fromUtf8(error.what()));
     }
+    const auto rating = [&](const char *key) { return QLocale(QLocale::English).toString(VALUES[key].toInt()); };
+    auto attack = rating("attackBase");
+    const int extra = VALUES["attackClass"].toInt();
+    if (extra) attack += (extra < 0 ? " − " : " + ") + QLocale(QLocale::English).toString(std::abs(extra));
+    m_gameAttributes->SetRatings({QString{}, attack, tr("固定"), rating("crit"), rating("critPower"),
+                                  rating("haste"), rating("overcomeBase"), rating("strain"), {}});
     m_gameAttributes->SetValues(Specialization(), panel, changes, INCLUDED);
     if (const int gap = LightWeaponGap(); gap > 0) {
         const int heavy = panel[8].toInt();
@@ -1176,6 +1189,7 @@ bool SimulationOptions::CheckFlowMacro(QString &error) const
 
 void SimulationOptions::FocusFlowMacro()
 {
+    ShowFlow();
     m_flowTimeline->ShowScript();
     QMetaObject::invokeMethod(m_flowEditor, "CheckSyntax", Qt::DirectConnection);
     const auto COMPILED = desktop::CompileFlowMacro(m_flowEditor->toPlainText());
@@ -1301,7 +1315,6 @@ void SimulationOptions::UpdateEquippedItems(const QJsonObject &items)
         const auto it = panel.effects.constFind(key);
         if (it == panel.effects.cend()) continue;
         m_activeEffects.emplace_back(choice);
-        static const desktop::IconAtlas art(":/desktop/equipment50_icons");
         auto *row = new QListWidgetItem(m_equipmentEffects);
         row->setSizeHint({0, 48});
         row->setData(Qt::UserRole, key);
@@ -1312,7 +1325,7 @@ void SimulationOptions::UpdateEquippedItems(const QJsonObject &items)
         layout->setSpacing(9);
         auto *icon = new QLabel;
         icon->setFixedSize(30, 30);
-        icon->setPixmap(art.Lookup(QString::number(it->icon)).scaled(30, 30, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        icon->setPixmap(desktop::EquipmentIconAtlas().Lookup(QString::number(it->icon)).scaled(30, 30, Qt::KeepAspectRatio, Qt::SmoothTransformation));
         layout->addWidget(icon);
         auto *text = new QLabel;
         text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -1357,7 +1370,7 @@ void SimulationOptions::UpdateEquipmentSource()
 {
     const bool active = m_loadout.contains("manual");
     for (auto key : desktop::equipment::BaseKeys) m_integers.value(key)->setReadOnly(active);
-    m_gameAttributes->edit->setText(active ? tr("配装数值") : tr("编辑数值"));
+    m_gameAttributes->edit->setToolTip(tr("编辑属性、导入或配装"));
     m_attributeNote->setText(active ? tr("基础数值由当前配装计算。可在「加成」中调整额外加成，或在配装窗口切回录入面板。")
                                    : tr("这里编辑等级、基础数值和额外加成，主面板显示折算后的结果。修改即时生效。"));
     m_equipmentSource->setVisible(!m_loadout.isEmpty());
@@ -1449,10 +1462,84 @@ void SimulationOptions::CloseAuxiliaryWindows()
     }
 }
 
-QWidget *SimulationOptions::TakeProfileBar()
+int SimulationOptions::DurationFrames() const
 {
-    layout()->removeWidget(m_profileBar);
-    return m_profileBar;
+    return qRound(m_seconds->value() * JX3DPS::FRAMES_PER_SECOND);
+}
+
+void SimulationOptions::SetEncounter(const runtime::season50::Encounter &plan, const QString &source)
+{
+    runtime::season50::ValidateEncounter(plan);
+    m_encounter = plan.targets.empty() && plan.windows.empty() ? QJsonObject{} :
+        QJsonDocument::fromJson(QByteArray::fromStdString(JX3DPS::engine::EncodeEncounter(plan))).object();
+    if (source != m_flowSource) {
+        QTextCursor cursor(m_flowEditor->document());
+        cursor.select(QTextCursor::Document);
+        cursor.insertText(source);
+    }
+    RefreshGameAttributes();
+}
+
+static runtime::season50::Encounter ReadEncounter(const QJsonObject &object)
+{
+    if (object.isEmpty()) return {};
+    return JX3DPS::engine::DecodeEncounter(QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString());
+}
+
+void SimulationOptions::ShowFlow()
+{
+    m_flowDialog->show();
+    m_flowDialog->raise();
+}
+
+QWidget *SimulationOptions::TakeComparison(QWidget *parent)
+{
+    auto *panel = new QFrame(parent);
+    panel->setObjectName("attributeComparison");
+    auto *row = new QHBoxLayout(panel);
+    desktop::card::SetFont(panel);
+    row->setContentsMargins(16, 4, 16, 10);
+    row->setSpacing(0);
+    m_attributePane->setMinimumWidth(196);
+    m_gameGains->setMinimumWidth(178);
+    m_attributePane->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    m_gameGains->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    row->addWidget(m_attributePane, 52);
+    auto *divider = new QWidget;
+    divider->setFixedWidth(1);
+    divider->setStyleSheet("background:#2a3039;");
+    auto *rule = new QVBoxLayout;
+    rule->setContentsMargins(0, 50, 0, 0);
+    rule->addWidget(divider);
+    row->addLayout(rule);
+    row->addWidget(m_gameGains, 48);
+    m_attributePane->show();
+    m_gameGains->show();
+    return panel;
+}
+
+void SimulationOptions::SetRunMenu(QMenu *menu)
+{
+    m_runMenu->setMenu(menu);
+}
+
+void SimulationOptions::ShowProfiles()
+{
+    auto *dialog = qobject_cast<QDialog *>(m_profileBar->parentWidget());
+    if (!dialog) {
+        dialog = new QDialog(this);
+        dialog->setWindowTitle(tr("配置方案"));
+        auto *layout = new QVBoxLayout(dialog);
+        layout->addWidget(m_profileBar);
+        m_profileBar->show();
+    }
+    dialog->show();
+    dialog->raise();
+}
+
+void SimulationOptions::AttachRunBar(QWidget *bar)
+{
+    static_cast<QGridLayout *>(layout())->addWidget(bar, 2, 0, 1, 3);
 }
 
 namespace {
@@ -1481,6 +1568,7 @@ runtime::season50::Config SimulationOptions::Config() const
         throw std::invalid_argument(error.toStdString());
     }
     auto config = ConfigFromValues(Values(), Specialization(), m_talents.value(m_panelSchool).toArray(), m_flowEvents);
+    config.encounter = ReadEncounter(m_encounter);
     config.equipment = m_activeEffects;
     if (m_loadout.contains("manual")) config.gear_score = m_loadout.value("score").toInt();
     config.attributes.light_weapon_gap = LightWeaponGap();
@@ -1561,6 +1649,11 @@ runtime::BatchOptions SimulationOptions::Batch() const
     batch.seed = seed.value_or(0);
     batch.damage_capacity   = (static_cast<std::size_t>(batch.duration) * 16) + 64;
     batch.mutation_capacity = (static_cast<std::size_t>(batch.duration) * 40) + 128 + (m_flowEvents.size() * 2);
+    if (!m_encounter.isEmpty()) {
+        const auto plan = ReadEncounter(m_encounter);
+        batch.mutation_capacity += plan.switches.size() * (desktop::School(Specialization()).buffs.size() + 3);
+        for (const auto &target : plan.targets) batch.mutation_capacity += target.events.size() * 2;
+    }
     return batch;
 }
 
@@ -1584,7 +1677,7 @@ QString SimulationOptions::ProfileName() const
 
 QJsonObject SimulationOptions::Snapshot() const
 {
-    return {
+    QJsonObject snapshot{
         { "format",         "jx3dps.desktop.config"                    },
         { "version",        11                                         },
         { "loadout",        m_loadout                                  },
@@ -1593,6 +1686,8 @@ QJsonObject SimulationOptions::Snapshot() const
         { "flowMacro",      m_flowSource                               },
         { "talents",        m_talents                                  }
     };
+    if (!m_encounter.isEmpty()) snapshot.insert("encounter",m_encounter);
+    return snapshot;
 }
 
 bool SimulationOptions::ValidateSnapshot(const QJsonObject &snapshot, QString &error) const
@@ -1685,6 +1780,9 @@ bool SimulationOptions::ValidateSnapshot(const QJsonObject &snapshot, QString &e
     const auto SEED_TEXT = SEED.toString();
     if ((!RANDOM_SEED || !SEED_TEXT.isEmpty()) && !ParseSeed(SEED_TEXT)) return INVALID(QStringLiteral("seed"));
     try {
+        if (snapshot.contains("encounter") && !snapshot.value("encounter").isObject())
+            throw std::invalid_argument("时间轴格式无效");
+        ReadEncounter(snapshot.value("encounter").toObject());
         // Validate coupled rules (recipes, haste, etc.) before changing any control.
         for (int i = 0; i < m_specialization->count(); ++i) {
             auto spec = static_cast<desktop::Specialization>(i);
@@ -1946,7 +2044,6 @@ bool SimulationOptions::RestoreSnapshot(const QJsonObject &original, QString &er
     const auto VALUES  = snapshot.value("values").toObject();
     const auto TALENTS = snapshot.value("talents").toObject();
     m_specialization->setCurrentIndex(m_specialization->findData(snapshot.value("specialization").toString()));
-    const bool changedGear = m_loadout != snapshot.value("loadout").toObject();
     m_loadout = snapshot.value("loadout").toObject();
     QJsonObject items;
     ResolveItems(m_loadout, Specialization(), items, error);
@@ -1971,10 +2068,11 @@ bool SimulationOptions::RestoreSnapshot(const QJsonObject &original, QString &er
     for (auto *input : m_permanents) {
         input->setCurrentIndex(VALUES.value(input->objectName()).toInt());
     }
+    m_encounter = snapshot.value("encounter").toObject();
     m_flowEditor->setPlainText(snapshot.value("flowMacro").toString());
     // During initial settings restoration the editor signal isn't connected yet.
     UpdateFlowMacro();
-    if (m_refreshQueued || changedGear) RefreshGameAttributes();
+    RefreshGameAttributes();
     return true;
 }
 

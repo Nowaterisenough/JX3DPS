@@ -179,6 +179,34 @@ private slots:
         QVERIFY(!QSettings().value("updates/autoCheck").toBool());
     }
 
+    void skillIconsForAllSchools()
+    {
+        for (const auto &book : rt::season50::Books()) {
+            const auto school = desktop::SchoolFromId(desktop::Text(book.code));
+            const auto emblem = desktop::GameIcon(school, desktop::ClassName(school)).pixmap(32).toImage();
+            QVERIFY(!emblem.isNull());
+            const auto catalog = book.Catalog();
+            for (std::size_t i = 0; i < catalog.skills.size(); ++i) {
+                const auto name = desktop::DisplayName(catalog.ActionName(i));
+                const auto icon = desktop::GameIcon(school, name).pixmap(32).toImage();
+                const auto label = desktop::ClassName(school) + " / " + name;
+                QVERIFY2(!icon.isNull() && icon != emblem, qPrintable(label));
+            }
+        }
+        const auto verify = [](const char *code, const char *name, int id) {
+            const auto school = desktop::SchoolFromId(QString::fromUtf8(code));
+            QCOMPARE(desktop::GameIcon(school, QString::fromUtf8(name)).pixmap(32).toImage(),
+                     desktop::GameIcon(id).pixmap(32).toImage());
+        };
+        verify("axzy", "流血(持续伤害)", 647);
+        verify("fsj", "流血(DOT)", 6323);
+        verify("hjy", "临源·一", 21978);
+        verify("tx", "一彻", 28307);
+        verify("mw", "神兵·羽", 7180);
+        QWidget owner;
+        QVERIFY(desktop::SkillDamageIcon(desktop::Specialization::TAI_XU, "未收录技能", &owner, 28).isNull());
+    }
+
     void season50Fight()
     {
         Workbench window;
@@ -194,9 +222,10 @@ private slots:
             QCOMPARE(cfg.target.level, 54);
             QVERIFY(!school->itemText(i).contains(QStringLiteral("悟")));
             auto *editor = window.findChild<MacroEditor *>("macroEditor");
-            QCOMPARE(editor->toPlainText(), desktop::Text(cfg.book->default_macro));
+            QCOMPARE(editor->toPlainText(), desktop::DefaultMacro(options->Specialization()));
+            QVERIFY(!editor->toPlainText().startsWith("# https://"));
             const auto compiled =
-                rt::MacroCompiler::Compile(cfg.book->default_macro, desktop::MacroOptions(options->Specialization()));
+                rt::MacroCompiler::Compile(editor->toPlainText().toStdString(), desktop::MacroOptions(options->Specialization()));
             QVERIFY(compiled.second.empty());
             auto                            rules = desktop::MakeRules(cfg);
             rt::Simulation<decltype(rules)> sim(compiled.first.program, rules);
@@ -303,7 +332,9 @@ private slots:
             QVERIFY(!window.styleSheet().contains("#a8b3ff"));
             start->setAttribute(Qt::WA_UnderMouse, false);
             QCOMPARE(PIXEL(start, QPoint(10, start->height() / 2)), QColor(accent.name()));
-            QCOMPARE(PIXEL(choice, QPoint(1, choice->height() / 2)), QColor(accent.name()));
+            choice->clearFocus();
+            choice->setAttribute(Qt::WA_UnderMouse, false);
+            QVERIFY(PIXEL(choice, QPoint(1, choice->height() / 2)) != QColor(accent.name()));
             auto *field = window.findChild<QLineEdit *>("seed");
             field->setFocus();
             QCoreApplication::processEvents();
@@ -372,7 +403,7 @@ private slots:
         auto *attribute_panel = window.findChild<QWidget *>("gameAttributePanel");
         auto *gains_panel     = window.findChild<QWidget *>("attributeGainsModule");
         QVERIFY(attribute_panel && gains_panel);
-        QVERIFY(std::abs(attribute_panel->width() - gains_panel->width()) <= 1);
+        QVERIFY(std::abs(attribute_panel->width() * 48 - gains_panel->width() * 52) <= 100);
         for (const auto *panel : { attribute_panel, gains_panel }) {
             const auto *title  = panel->findChild<QLabel *>("attributeModuleTitle");
             const auto *header = panel->findChild<QWidget *>("attributeModuleHeader");
@@ -383,14 +414,14 @@ private slots:
             QVERIFY(header->geometry().bottom() < body->geometry().top());
             QVERIFY(body->property("statModule").toBool());
             QVERIFY(!panel->property("statModule").toBool());
-            QCOMPARE(title->font().pixelSize(), window.findChild<QLabel *>("gameAttributeValue_attack")->font().pixelSize());
+            QVERIFY(title->font().pixelSize() > window.findChild<QLabel *>("gameAttributeValue_attack")->font().pixelSize());
             QVERIFY(title->font().weight() >= QFont::DemiBold);
             const auto *first_row =
                 panel->findChild<QWidget *>(panel == attribute_panel ? "gameAttributeRow_major" : "gameAttributeGainRow_major");
             QVERIFY(body->isAncestorOf(first_row));
             QVERIFY(first_row->mapTo(body, QPoint()).y() >= 6);
         }
-        for (const auto *name : { "runSettings", "permanentPanel", "macroPanel" }) {
+        for (const auto *name : { "runSettings", "permanentPanel" }) {
             const auto *box = window.findChild<QGroupBox *>(QString::fromLatin1(name));
             QVERIFY(box);
             QStyleOptionGroupBox option;
@@ -422,8 +453,8 @@ private slots:
             QVERIFY(row && value && gain_row);
             auto *label = gain_row->findChild<QLabel *>("gameAttributeGainName_" + KEY);
             QVERIFY(label && label->isVisible());
-            QCOMPARE(label->text(), desktop::GameAttributeName(i, desktop::Specialization::TAI_XU));
-            QVERIFY(label->width() >= label->fontMetrics().horizontalAdvance(label->text()));
+            QVERIFY(label->text().isEmpty());
+            QCOMPARE(gain_row->accessibleName(), desktop::GameAttributeName(i, desktop::Specialization::TAI_XU) + "收益");
             QCOMPARE(row->property("attributeKey"), gain_row->property("attributeKey"));
             QCOMPARE(row->mapTo(&window, row->rect().center()).y(), gain_row->mapTo(&window, gain_row->rect().center()).y());
             QCOMPARE(row->height(), gain_row->height());
@@ -431,22 +462,24 @@ private slots:
             previous_y = row->y();
             QCOMPARE(row->findChildren<QLabel *>().first()->text(), desktop::GameAttributeName(i, desktop::Specialization::TAI_XU));
             QVERIFY(value->alignment().testFlag(Qt::AlignRight));
-            QVERIFY(row->findChildren<QLabel *>().first()->width() >= 56);
-            QVERIFY(value->width() >= 88);
+            const auto *base = row->findChild<QLabel *>("gameAttributeBase_" + KEY);
+            QVERIFY(base && base->isVisible());
+            QVERIFY(base->geometry().right() < value->x());
+            QVERIFY(value->width() >= value->fontMetrics().horizontalAdvance(value->text()) + value->contentsMargins().right());
             QCOMPARE(value->geometry().right(), row->rect().right());
         }
         const auto *import           = window.findChild<QPushButton *>("importAttributes");
         const auto *calculate_button = window.findChild<QToolButton *>("calculateInlineGains");
-        QCOMPARE(import->mapTo(attribute_panel, QPoint()).x(), 12);
-        QCOMPARE(import->height(), calculate_button->height());
-        QVERIFY(window.findChild<QWidget *>("runControls")->isAncestorOf(calculate_button));
+        auto *editDialog = window.findChild<QDialog *>("attributeValueEditor");
+        QVERIFY(editDialog->isAncestorOf(import));
+        QVERIFY(editDialog->findChild<QToolButton *>("openEquipment"));
+        QCOMPARE(calculate_button->defaultAction(), options->GainsAction());
         QVERIFY(import->property("moduleAction").toBool());
         QVERIFY(calculate_button->property("magpieCheckable").toBool());
         QVERIFY(calculate_button->isCheckable());
-        QVERIFY(window.findChild<QLabel *>("gameAttributeGainStatus_major")->isVisible());
-        QVERIFY(window.findChild<QLabel *>("gameAttributeGainStatus_hit")->isVisible());
-        QVERIFY(!window.findChild<QLabel *>("gameAttributeGain_major")->isVisible());
-        QCOMPARE(window.findChild<QLabel *>("gameAttributeGainChange_attack")->text(), QStringLiteral("--"));
+        QCOMPARE(window.findChild<QLabel *>("gameAttributeGain_major")->text(), QStringLiteral("—"));
+        QCOMPARE(window.findChild<QLabel *>("gameAttributeGain_hit")->text(), QStringLiteral("—"));
+        QVERIFY(window.findChild<QLabel *>("gameAttributeGainChange_attack")->text().isEmpty());
         auto       *attribute_row = window.findChild<QWidget *>("gameAttributeRow_critical");
         auto       *gain_row      = window.findChild<QWidget *>("gameAttributeGainRow_critical");
         QEnterEvent enter(QPointF(3, 3), QPointF(3, 3), QPointF(attribute_row->mapToGlobal(QPoint(3, 3))));
@@ -467,16 +500,18 @@ private slots:
         window.findChild<QToolButton *>("focusMacro")->click();
         QCoreApplication::processEvents();
         const auto &base = options->Config().attributes;
-        QCOMPARE(window.findChild<QLabel *>("gameAttributeValue_attack")->text(), QString::number(base.attack_base + base.attack_by_class));
+        QCOMPARE(window.findChild<QLabel *>("gameAttributeValue_attack")->text(), QLocale(QLocale::English).toString(base.attack_base + base.attack_by_class));
         QCOMPARE(window.findChild<QLabel *>("gameAttributeValue_hit")->text(), QStringLiteral("100.00%"));
         CAPTURE_PAIR(QStringLiteral("-attribute-layout.png"));
         window.findChild<QPushButton *>("editGameAttributes")->click();
         auto *editor = window.findChild<QDialog *>("attributeValueEditor");
         QTRY_VERIFY(editor->isVisible());
+        QVERIFY(import->isVisible());
+        QVERIFY(editor->findChild<QToolButton *>("openEquipment")->isVisible());
         auto *attack = window.findChild<QSpinBox *>("attackBase");
         QVERIFY(attack->isVisible());
         attack->setValue(20000);
-        QTRY_COMPARE(window.findChild<QLabel *>("gameAttributeValue_attack")->text(), QString::number(20000 + base.attack_by_class));
+        QTRY_COMPARE(window.findChild<QLabel *>("gameAttributeValue_attack")->text(), QLocale(QLocale::English).toString(20000 + base.attack_by_class));
         editor->close();
         for (const QSize SIZE : { QSize(1206, 860), QSize(1120, 820) }) {
             window.resize(SIZE);
@@ -535,12 +570,12 @@ private slots:
         QCOMPARE(gains.item(6, 1)->text(), QStringLiteral("4.00"));
         QCOMPARE(gains.item(8, 1)->text(), QStringLiteral("8.00"));
         options->SetAttributeGainResult(fixture);
-        QCOMPARE(window.findChild<QLabel *>("gameAttributeGainName_major")->text(),
-                 desktop::GameAttributeName(0, desktop::Specialization::MO_WEN));
+        QVERIFY(window.findChild<QLabel *>("gameAttributeGainName_major")->text().isEmpty());
+        QCOMPARE(window.findChild<QLabel *>("gameAttributeGainName_haste")->text(), QStringLiteral("+100"));
         QVERIFY(window.findChild<QLabel *>("gameAttributeGainName_haste")->isVisible());
         QVERIFY(window.findChild<QLabel *>("gameAttributeGain_haste")->isVisible());
         attack->setValue(21000);
-        QTRY_COMPARE(window.findChild<QLabel *>("gameAttributeGain_haste")->text(), QStringLiteral("--"));
+        QTRY_COMPARE(window.findChild<QLabel *>("gameAttributeGain_haste")->text(), QStringLiteral("—"));
         QVERIFY(window.findChild<QLabel *>("gameAttributeGain_haste")->isVisible());
         window.findChild<QSpinBox *>("iterations")->setValue(8);
         window.findChild<QDoubleSpinBox *>("seconds")->setValue(10);
@@ -548,7 +583,7 @@ private slots:
         window.findChild<QToolButton *>("calculateInlineGains")->click();
         window.findChild<QToolButton *>("startButton")->click();
         QTRY_VERIFY_WITH_TIMEOUT(calculate->isEnabled(), 10000);
-        QVERIFY(window.findChild<QLabel *>("gameAttributeGain_haste")->text() != QStringLiteral("--"));
+        QVERIFY(window.findChild<QLabel *>("gameAttributeGain_haste")->text() != QStringLiteral("—"));
         QTest::qWait(320);
         QVERIFY(window.findChild<QLabel *>("gameAttributeGain_haste")->isVisible());
         CAPTURE_PAIR(QStringLiteral("-attribute-gains.png"));
@@ -584,12 +619,16 @@ private slots:
             combo->setCurrentIndex(crit);
             const auto baseCrit = desktop::School(spec).default_attributes.crit;
             QCOMPARE(options->Config().attributes.crit, baseCrit + combo->itemData(crit).toJsonObject()["crit"].toInt());
-            auto *mode = options->findChild<QTabBar *>("permanentsInPanel");
-            mode->setCurrentIndex(1);
+            auto *panel = window.findChild<QWidget *>("gameAttributePanel");
+            auto *mode = panel->findChild<QTabBar *>("permanentsInPanel");
+            QVERIFY(mode && mode->isVisible());
+            QCOMPARE(mode->tabText(0), QStringLiteral("增益前"));
+            QCOMPARE(mode->tabText(1), QStringLiteral("增益后"));
+            mode->setCurrentIndex(0);
             QCoreApplication::processEvents();
             const auto baseText = QString::number(100. * baseCrit / (9.609 * 990), 'f', 2) + "%";
             QCOMPARE(window.findChild<QLabel *>("gameAttributeValue_critical")->text(), baseText);
-            mode->setCurrentIndex(0);
+            mode->setCurrentIndex(1);
             QCoreApplication::processEvents();
             QVERIFY(window.findChild<QLabel *>("gameAttributeValue_critical")->text() != baseText);
         }
@@ -787,7 +826,7 @@ private slots:
         };
         select(1);
         QCOMPARE(options->GainMode(), desktop::GainComparisonMode::SAME_COST);
-        QCOMPARE(gain->text(), QStringLiteral("--"));
+        QCOMPARE(gain->text(), QStringLiteral("—"));
         calculate->click();
         QVERIFY(calculate->isChecked());
         QVERIFY(options->AutoCalculateGains());
@@ -799,9 +838,9 @@ private slots:
         QVERIFY(!calculate->isEnabled());
         select(0); // A finishing job must not replace the newly selected comparison mode.
         QTRY_VERIFY_WITH_TIMEOUT(calculate->isEnabled(), 10000);
-        QCOMPARE(gain->text(), QStringLiteral("--"));
+        QCOMPARE(gain->text(), QStringLiteral("—"));
         select(1);
-        QVERIFY(gain->text() != QStringLiteral("--"));
+        QVERIFY(gain->text() != QStringLiteral("—"));
         QVERIFY(gain->toolTip().contains(QStringLiteral("208")));
         const auto COST_VALUE = gain->text();
         CAPTURE(QStringLiteral("-same-cost.png"));
@@ -819,7 +858,7 @@ private slots:
         QVERIFY(calculate->isChecked());
         window.findChild<QToolButton *>("startButton")->click();
         QTRY_VERIFY_WITH_TIMEOUT(calculate->isEnabled(), 10000);
-        QVERIFY(gain->text() != QStringLiteral("--"));
+        QVERIFY(gain->text() != QStringLiteral("—"));
         QVERIFY(gain->toolTip().contains(QStringLiteral("增加 100 点")));
         const auto value = gain->text();
         CAPTURE(QStringLiteral("-same-value.png"));
@@ -828,9 +867,9 @@ private slots:
         select(0);
         QCOMPARE(gain->text(), value);
         window.findChild<MacroEditor *>("macroEditor")->appendPlainText(QStringLiteral("\n# 清除两种收益缓存"));
-        QCOMPARE(gain->text(), QStringLiteral("--"));
+        QCOMPARE(gain->text(), QStringLiteral("—"));
         select(1);
-        QCOMPARE(gain->text(), QStringLiteral("--"));
+        QCOMPARE(gain->text(), QStringLiteral("—"));
         QCOMPARE(QSettings().value("interface/gainComparisonMode").toInt(), 1);
         const desktop::AttributeGainsPanel RESTORED;
         QCOMPARE(RESTORED.Mode(), desktop::GainComparisonMode::SAME_COST);
@@ -1009,7 +1048,7 @@ private slots:
         window.findChild<QToolButton *>("startButton")->click();
         editor->appendPlainText(QStringLiteral("# 已编辑，不把上次运行的收益标成当前结果"));
         QTRY_VERIFY_WITH_TIMEOUT(calculate->isEnabled(), 10000);
-        QCOMPARE(window.findChild<QLabel *>("gameAttributeGain_attack")->text(), QStringLiteral("--"));
+        QCOMPARE(window.findChild<QLabel *>("gameAttributeGain_attack")->text(), QStringLiteral("—"));
         QCOMPARE(window.findChild<QTableWidget *>("attributeGainsTable")->rowCount(), 9);
         QVERIFY(editor->toPlainText().contains(QStringLiteral("已编辑")));
     }
@@ -1033,21 +1072,21 @@ private slots:
             mode->setCurrentIndex(i);
             start->click();
             QTRY_VERIFY(start->isEnabled());
-            QVERIFY(gain->text() != "--");
+            QVERIFY(gain->text() != "—");
             amounts[i] = gain->text();
         }
         const auto dps = mean->text();
         const auto base = attack->value();
         editor->appendPlainText("# 改动");
-        QCOMPARE(gain->text(), QStringLiteral("--"));
+        QCOMPARE(gain->text(), QStringLiteral("—"));
         mode->setCurrentIndex(0);
-        QCOMPARE(gain->text(), QStringLiteral("--"));
+        QCOMPARE(gain->text(), QStringLiteral("—"));
         editor->undo();
         QCOMPARE(gain->text(), amounts[0]);
         attack->setValue(base + 15);
-        QTRY_COMPARE(gain->text(), QStringLiteral("--"));
+        QTRY_COMPARE(gain->text(), QStringLiteral("—"));
         mode->setCurrentIndex(1);
-        QCOMPARE(gain->text(), QStringLiteral("--"));
+        QCOMPARE(gain->text(), QStringLiteral("—"));
         attack->setValue(base);
         QTRY_COMPARE(gain->text(), amounts[1]);
         QCOMPARE(history->rowCount(), 2);
@@ -1061,7 +1100,7 @@ private slots:
         start->click();
         QTRY_VERIFY(start->isEnabled());
         mode->setCurrentIndex(0);
-        QCOMPARE(gain->text(), QStringLiteral("--"));
+        QCOMPARE(gain->text(), QStringLiteral("—"));
     }
 
     void completeConfigurationAndCenteredNavigation()
@@ -1074,57 +1113,70 @@ private slots:
             const auto *modes       = gains->findChild<QTabBar *>("attributeGainMode");
             const auto *gain_header = gains->findChild<QWidget *>("attributeModuleHeader");
             const auto *calculate   = window.findChild<QToolButton *>("calculateInlineGains");
-            const auto *actions     = gains->findChild<QWidget *>("attributeModuleActions");
             const auto *talents     = window.findChild<QTabWidget *>("configurationTabs");
-            const auto *flow        = window.findChild<QGroupBox *>("flowMacroPanel");
+            const auto *flow        = window.findChild<QFrame *>("encounter");
             const auto *tabs        = talents->tabBar();
-            QCOMPARE(modes->height(), desktop::AttributeActionHeight);
-            QCOMPARE(modes->height(), calculate->height());
-            QVERIFY(actions->isAncestorOf(modes));
-            QVERIFY(!actions->isAncestorOf(calculate));
+            QVERIFY(gain_header->isAncestorOf(modes));
+            QVERIFY(modes->visibleRegion().contains(modes->rect()));
+            QVERIFY(!gain_header->isAncestorOf(calculate));
             const auto *bar = window.findChild<QWidget *>("runBar");
-            QVERIFY(bar->isAncestorOf(calculate));
+            QVERIFY(qobject_cast<QMenu *>(calculate->parentWidget()));
             for (auto *button : bar->findChildren<QAbstractButton *>()) {
                 if (button->isVisible()) {
                     QVERIFY2(bar->rect().contains(QRect(button->mapTo(bar, QPoint()), button->size())),
                              qPrintable(button->objectName()));
                 }
             }
-            QCOMPARE(tabs->height(), gain_header->height());
+            QCOMPARE(tabs->height(), desktop::AttributeHeaderHeight);
             const auto TALENT_BODY_TOP = talents->currentWidget()->mapTo(&window, QPoint()).y();
             const auto GAIN_BODY_TOP = gains->findChild<QWidget *>("attributeModuleBody")->mapTo(&window, QPoint()).y();
             const auto GAIN_GAP = GAIN_BODY_TOP - gain_header->mapTo(&window, QPoint(0, gain_header->height())).y();
             QCOMPARE(GAIN_GAP, desktop::AttributeHeaderSpacing);
             QCOMPARE(TALENT_BODY_TOP - tabs->mapTo(&window, QPoint(0, tabs->height())).y(), desktop::AttributeHeaderSpacing);
-            QCOMPARE(flow->mapTo(&window, QPoint()).y(), gains->mapTo(&window, QPoint()).y());
-            QCOMPARE(flow->height(), gains->height());
-            QCOMPARE(talents->height(), 100);
-            QCOMPARE(talents->mapTo(&window, QPoint()).x(), attributes->mapTo(&window, QPoint()).x());
-            QCOMPARE(talents->mapTo(&window, talents->rect().topRight()).x(),
-                     flow->mapTo(&window, flow->rect().topRight()).x());
-            auto *permanents = window.findChild<QGroupBox *>("permanentPanel");
-            if (permanents->isVisible()) {
-                const auto FRAME_TOP = [&](QGroupBox *box) {
-                    QStyleOptionGroupBox option;
-                    option.initFrom(box);
-                    option.text        = box->title();
-                    option.subControls = QStyle::SC_GroupBoxFrame | QStyle::SC_GroupBoxLabel;
-                    const auto FRAME = box->style()->subControlRect(QStyle::CC_GroupBox, &option, QStyle::SC_GroupBoxFrame, box);
-                    return box->mapTo(&window, FRAME.topLeft()).y();
-                };
-                const auto *permanent_mode = permanents->findChild<QTabBar *>("permanentsInPanel");
-                QCOMPARE(FRAME_TOP(permanents) - permanent_mode->mapTo(&window, QPoint(0, permanent_mode->height())).y(), GAIN_GAP);
-                QCOMPARE(FRAME_TOP(window.findChild<QGroupBox *>("runSettings")), FRAME_TOP(permanents));
+            const auto *output = window.findChild<QWidget *>("outputPanel");
+            QVERIFY(flow->mapTo(&window,flow->rect().bottomLeft()).y() < gains->mapTo(&window,QPoint()).y());
+            const auto *options = window.findChild<SimulationOptions *>();
+            const auto *active = options->findChild<QWidget *>(QStringLiteral("talents%1").arg(int(options->Specialization())));
+            const auto first = active->findChild<QToolButton *>("talentTier1");
+            const auto last = active->findChild<QToolButton *>("talentTier7");
+            QVERIFY(first && last);
+            const int talentPitch = (last->mapTo(&window, last->rect().center()).y() -
+                                     first->mapTo(&window, first->rect().center()).y()) / 2;
+            QSet<int> rows;
+            for (const auto *buff : options->findChildren<QComboBox *>()) {
+                if (buff->isVisible() && buff->objectName().startsWith("permanent/")) {
+                    QCOMPARE(buff->size(), first->iconSize());
+                    QVERIFY(first->height() >= first->iconSize().height());
+                    rows.insert(buff->mapTo(&window, buff->rect().center()).y());
+                }
             }
+            QCOMPARE(rows.size(), 5);
+            const int buffPitch = (std::ranges::max(rows) - std::ranges::min(rows)) / 4;
+            QVERIFY2(qAbs(buffPitch - talentPitch) <= 5,
+                     qPrintable(QStringLiteral("Buff pitch %1, talent pitch %2").arg(buffPitch).arg(talentPitch)));
+            QVERIFY(talents->mapTo(&window,talents->rect().topRight()).x() < attributes->mapTo(&window,QPoint()).x());
+            QVERIFY(gains->mapTo(&window,gains->rect().topRight()).x() < output->mapTo(&window,QPoint()).x());
+            auto *permanents = window.findChild<QGroupBox *>("permanentPanel");
+            QVERIFY(permanents->mapTo(&window,permanents->rect().bottomLeft()).y() < talents->mapTo(&window,QPoint()).y());
             for (const auto *panel : { attributes, gains }) {
                 const auto *body = panel->findChild<QWidget *>("attributeModuleBody");
                 QCOMPARE(body->mapTo(&window, QPoint()).y(), GAIN_BODY_TOP);
                 QCOMPARE(panel->height(), gains->height());
                 QCOMPARE(panel->mapTo(&window, panel->rect().bottomLeft()).y(),
                          gains->mapTo(&window, gains->rect().bottomLeft()).y());
-                QVERIFY(talents->mapTo(&window, QPoint()).y() >= panel->mapTo(&window, panel->rect().bottomLeft()).y() + 4);
+                QVERIFY(panel->mapTo(&window, QPoint()).y() > flow->mapTo(&window, flow->rect().bottomLeft()).y());
             }
         };
+        for (const QSize size : {QSize(1280, 768), QSize(1440, 900)}) {
+            window.resize(size);
+            QTest::qWait(100);
+            check_module_alignment();
+            QCOMPARE(window.findChild<QScrollArea *>("permanentsScroll")->verticalScrollBar()->maximum(), 0);
+            if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
+                QVERIFY(window.findChild<QWidget *>("simulationSettingsRow")->grab().save(
+                    qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + QStringLiteral("-spacing-%1.png").arg(size.height())));
+            }
+        }
         for (const QSize SIZE : { QSize(1206, 860), QSize(1280, 840), QSize(1120, 820) }) {
             window.resize(SIZE);
             window.findChild<QPushButton *>("nav_simulation")->click();
@@ -1169,7 +1221,7 @@ private slots:
                                             .arg(scroll->widget()->width())
                                             .arg(scroll->widget()->height())
                                             .arg(scroll->verticalScrollBar()->maximum())));
-                    QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+                    QVERIFY2(scroll->horizontalScrollBar()->maximum()==0,qPrintable(name+" "+QString::number(scroll->horizontalScrollBar()->maximum())));
                 }
                 for (const auto &row : desktop::GameAttributeRows) {
                     const auto *value =
@@ -1189,10 +1241,12 @@ private slots:
                     QVERIFY2(button->isVisible() && button->visibleRegion().contains(button->rect()),
                              qPrintable(button->objectName()));
                     const auto POSITION = button->mapTo(&window, QPoint());
-                    if (talent_y >= 0) {
+                    if (tier % 3 == 1) {
+                        QVERIFY(POSITION.y() > talent_y);
+                    } else {
                         QCOMPARE(POSITION.y(), talent_y);
+                        QVERIFY(POSITION.x() > previous_x);
                     }
-                    QVERIFY(POSITION.x() > previous_x);
                     talent_y   = POSITION.y();
                     previous_x = POSITION.x();
                 }
@@ -1213,7 +1267,7 @@ private slots:
                     check_module_alignment();
                     const auto *attributes = window.findChild<QWidget *>("gameAttributePanel");
                     const auto *gains      = window.findChild<QWidget *>("attributeGainsModule");
-                    QVERIFY(std::abs(attributes->width() - gains->width()) <= 1);
+                    QVERIFY(std::abs(attributes->width() * 48 - gains->width() * 52) <= 100);
                     QVERIFY(attributes->height() > 270 && attributes->height() <= 368);
                     QCOMPARE(gains->height(), attributes->height());
                     const auto *first = gains->findChild<QWidget *>("gameAttributeGainRow_attack");
@@ -1225,8 +1279,9 @@ private slots:
                         QVERIFY(modes->tabRect(i).width() - 18 >=
                                 QFontMetrics(modes->font()).horizontalAdvance(modes->tabText(i)));
                     }
-                    const auto *import    = window.findChild<QPushButton *>("importAttributes");
-                    QCOMPARE(import->mapTo(&window, QPoint()).y(), modes->mapTo(&window, QPoint()).y());
+                    const auto *edit = window.findChild<QPushButton *>("editGameAttributes");
+                    QCOMPARE(edit->mapTo(&window, edit->rect().center()).y(), modes->mapTo(&window, modes->rect().center()).y());
+                    QCOMPARE(window.findChild<QScrollArea *>("attributesScroll")->horizontalScrollBar()->maximum(), 0);
                     for (const auto &row : desktop::GameAttributeRows) {
                         const auto  KEY   = QString::fromLatin1(row.key);
                         const auto *value = window.findChild<QLabel *>("gameAttributeValue_" + KEY);
@@ -1247,7 +1302,7 @@ private slots:
         auto       *options    = window.findChild<SimulationOptions *>();
         auto       *run        = window.findChild<QWidget *>("runSettings");
         const auto *content    = window.findChild<QWidget *>("runParameters");
-        const auto *form       = qobject_cast<QFormLayout *>(content->layout());
+        const auto *form       = qobject_cast<QGridLayout *>(content->layout());
         const auto *permanents = window.findChild<QWidget *>("permanentPanel");
         auto       *upper      = window.findChild<QWidget *>("simulationSettingsRow");
         auto       *seed       = window.findChild<QLineEdit *>("seed");
@@ -1261,7 +1316,7 @@ private slots:
         seconds->setValue(seconds->maximum());
         QVERIFY(!window.findChild<QTabWidget *>("runTabs"));
         QVERIFY(run->findChildren<QScrollArea *>().isEmpty());
-        QCOMPARE(form->rowCount(), 5);
+        QCOMPARE(form->rowCount(), 6);
         for (const QSize SIZE : { QSize(1206, 860), QSize(1280, 840), QSize(1120, 820) }) {
             window.resize(SIZE);
             for (const int specialization : { 0, 1 }) {
@@ -1269,35 +1324,23 @@ private slots:
                 QTest::qWait(100);
                 const auto snapshot = options->Snapshot();
                 QCOMPARE(window.size(), SIZE);
-                QCOMPARE(run->width(), 224);
+                QCOMPARE(run->width(), upper->width());
                 QCOMPARE(run->parentWidget(), upper);
                 QCOMPARE(permanents->parentWidget(), upper);
                 QCOMPARE(run->x(), 0);
-                QCOMPARE(permanents->x() - run->geometry().right() - 1, 4);
+                QVERIFY(permanents->y() > run->geometry().bottom());
                 QCOMPARE(permanents->geometry().right(), upper->rect().right());
-                QCOMPARE(run->height(), permanents->height());
-                QRect pairs;
-                QRect labels;
-                int   field_left = -1;
-                for (int row = 0; row < form->rowCount(); ++row) {
-                    const auto *label = form->itemAt(row, QFormLayout::LabelRole);
-                    const auto *field = form->itemAt(row, QFormLayout::FieldRole);
-                    QVERIFY(label && field);
-                    QVERIFY(field->geometry().width() >= 128 && field->geometry().width() <= 136);
-                    if (field_left >= 0) {
-                        QCOMPARE(field->geometry().left(), field_left);
+                for (int row : {0, 2, 4}) {
+                    for (int col = 0; col < (row == 4 ? 1 : 2); ++col) {
+                        auto *caption = form->itemAtPosition(row, col)->widget();
+                        auto *field = form->itemAtPosition(row+1, col)->widget();
+                        QVERIFY(caption->width() >= caption->sizeHint().width());
+                        QVERIFY(field->geometry().top() > caption->geometry().bottom());
+                        QCOMPARE(field->x(),caption->x());
+                        QVERIFY(field->visibleRegion().contains(field->rect()));
+                        QVERIFY(run->rect().contains(QRect(field->mapTo(run,QPoint()), field->size())));
                     }
-                    field_left = field->geometry().left();
-                    QVERIFY(label->geometry().width() >= label->sizeHint().width());
-                    QCOMPARE(field->widget()->font().pixelSize(), 13);
-                    labels = labels.united(label->geometry());
-                    pairs  = pairs.united(label->geometry()).united(field->geometry());
-                    QVERIFY(field->widget()->visibleRegion().contains(field->widget()->rect()));
-                    QVERIFY(run->rect().contains(QRect(field->widget()->mapTo(run, QPoint()), field->widget()->size())));
                 }
-                QCOMPARE(field_left - labels.right() - 1, 6);
-                QVERIFY(qAbs(pairs.center().x() - content->rect().center().x()) <= 1);
-                QVERIFY(pairs.left() >= 4 && pairs.left() <= 8);
                 QCOMPARE(options->Snapshot(), snapshot);
                 QSet<int> columns;
                 QSet<int> rows;
@@ -1309,7 +1352,8 @@ private slots:
                         continue;
                     }
                     ++permanent_count;
-                    QCOMPARE(choice->size(), QSize(38, 38));
+                    QVERIFY(choice->width() >= desktop::MinimumLoadoutIcon && choice->width() <= desktop::MaximumLoadoutIcon);
+                    QCOMPARE(choice->height(), choice->width());
                     QVERIFY(choice->visibleRegion().contains(choice->rect()));
                     const auto *caption =
                         options->findChild<QLabel *>(choice->objectName() + QStringLiteral("Caption"));
@@ -1318,13 +1362,13 @@ private slots:
                     QCOMPARE(caption->font().pixelSize(), 11);
                     const auto ICON_POSITION = choice->mapTo(permanents, QPoint());
                     const auto TEXT_POSITION = caption->mapTo(permanents, QPoint());
-                    QCOMPARE(TEXT_POSITION.x() - ICON_POSITION.x() - choice->width(), 6);
+                    QCOMPARE(TEXT_POSITION.x() - ICON_POSITION.x() - choice->width(), 4);
                     columns.insert(ICON_POSITION.x());
                     rows.insert(ICON_POSITION.y());
                 }
                 QCOMPARE(permanent_count, 10);
-                QCOMPARE(columns.size(), 3);
-                QCOMPARE(rows.size(), 4);
+                QCOMPARE(columns.size(), 2);
+                QCOMPARE(rows.size(), 5);
                 const auto *permanent_scroll = options->findChild<QScrollArea *>("permanentsScroll");
                 QCOMPARE(permanent_scroll->horizontalScrollBar()->maximum(), 0);
                 QCOMPARE(permanent_scroll->verticalScrollBar()->maximum(), 0);
@@ -1347,7 +1391,7 @@ private slots:
                 QCoreApplication::processEvents();
                 QVERIFY(permanents->isVisible());
                 QCOMPARE(permanents->parentWidget(), upper);
-                QCOMPARE(run->width(), 224);
+                QCOMPARE(run->width(), upper->width());
                 QCOMPARE(options->Snapshot(), snapshot);
             }
         }
@@ -1512,7 +1556,7 @@ private slots:
         const auto geometry = [&] {
             QList<QRect> areas;
             for (auto name : {"simulationSettingsRow", "gameAttributePanel", "attributeGainsModule",
-                              "flowMacroPanel", "configurationTabs", "macroPanel", "macroEditor", "outputPanel"})
+                              "encounter", "permanentPanel", "configurationTabs", "macroPanel", "macroEditor", "outputPanel"})
                 areas << rect(window.findChild<QWidget *>(name));
             return areas;
         };
@@ -1606,14 +1650,14 @@ private slots:
             school->setCurrentIndex(index);
             const auto code = school->currentData().toString();
             tabs->setCurrentIndex(0);
-            QCOMPARE(tabs->height(), 100);
+            QVERIFY(tabs->height() >= 150);
             auto *active = options->findChild<desktop::TalentPanel *>("talents" + QString::number(school->currentIndex()));
             QVERIFY(active);
             QCOMPARE(active->Selection().size(), 9);
             QVERIFY(active->isVisible());
             QVERIFY(!active->HeaderWidget()->findChild<QToolButton *>("legacyTalentToggle"));
             QCoreApplication::processEvents();
-            const auto *attributes = options->findChild<QWidget *>("gameAttributePanel");
+            const auto *attributes = window.findChild<QWidget *>("gameAttributePanel");
             const auto *flow = options->findChild<QWidget *>("flowMacroPanel");
             const auto panelGeometry = attributes->geometry();
             const auto flowGeometry = flow->geometry();
@@ -1911,6 +1955,85 @@ private slots:
             dialog->close();
         }
         window.close();
+    }
+
+    void encounterTargetSwitches()
+    {
+        Workbench window;
+        window.resize(1410, 900);
+        window.show();
+        auto *options = window.findChild<SimulationOptions *>();
+        auto *school = options->findChild<QComboBox *>("specialization");
+        school->setCurrentIndex(school->findData("hjy"));
+        options->findChild<QSpinBox *>("iterations")->setValue(100);
+        options->findChild<QCheckBox *>("raidFull")->setChecked(true);
+        options->GainsAction()->setChecked(true);
+        QTimer::singleShot(50, &window, [&window] {
+            auto *dialog = window.findChild<QDialog *>("encounterDialog");
+            if (!dialog) return;
+            dialog->findChild<QToolButton *>("addTarget")->click();
+            dialog->findChild<QDoubleSpinBox *>("defense")->setValue(13000);
+            dialog->findChild<QDoubleSpinBox *>("openingLife")->setValue(60);
+            dialog->findChild<QToolButton *>("addHealth")->click();
+            dialog->findChild<QToolButton *>("addSwitch")->click();
+            auto *table = dialog->findChild<QTableWidget *>("targetSwitches");
+            qobject_cast<QDoubleSpinBox *>(table->cellWidget(0, 0))->setValue(5);
+            if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT"))
+                dialog->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-encounter.png");
+            dialog->findChild<QPushButton *>("applyEncounter")->click();
+            if (dialog->isVisible()) dialog->reject();
+        });
+        window.findChild<QToolButton *>("editTargets")->click();
+        const auto snapshot = options->Snapshot();
+        QString error;
+        SimulationOptions restored;
+        QVERIFY2(restored.RestoreSnapshot(snapshot, error), qPrintable(error));
+        auto cfg = restored.Config();
+        QCOMPARE(cfg.encounter.targets.size(), 2u);
+        QCOMPARE(cfg.encounter.switches.at(1).frame, 80);
+        QCOMPARE(cfg.encounter.targets[1].initial.shield, 13000);
+        QCOMPARE(cfg.encounter.targets[1].initial.life, .6);
+        const auto compiled = rt::MacroCompiler::Compile(cfg.book->default_macro, desktop::MacroOptions(restored.Specialization()));
+        QVERIFY(compiled.second.empty());
+        auto rules = desktop::MakeRules(cfg);
+        rt::Simulation<decltype(rules)> sim(compiled.first.program, rules);
+        auto handle = JX3DPS::engine::Create();
+        const auto result = JX3DPS::engine::Batch(handle.get(),cfg,cfg.book->default_macro,{2,42,640,1},true,nullptr,false,true);
+        double total = 0;
+        for (int i=0;i<2;++i) {
+            sim.Start(640,rt::IterationSeed(42,i));
+            sim.Run();
+            QCOMPARE(sim.GetState().target_index,1);
+            bool second=false, lingering=false;
+            total += sim.TotalDamage([&](const rt::DamageIntent &hit,JX3DPS::value_t){
+                if(hit.frame>=80) {
+                    if(hit.target==1) second=true;
+                    else lingering=true;
+                } else QCOMPARE(hit.target,0);
+            });
+            QVERIFY(second);
+            QVERIFY(lingering);
+        }
+        QCOMPARE(result.primary.mean_damage,total/2.);
+        QCOMPARE(result.histogram.size(),24u);
+        QCOMPARE(result.dps_series.size(),40u);
+        cfg.encounter.switches = {{0,1},{80,0},{200,1}};
+        DebugSimulator debugger;
+        debugger.SetOptions(cfg, 320, 42);
+        QVERIFY(debugger.Initialize(desktop::Text(cfg.book->default_macro),error));
+        QCOMPARE(debugger.GetPlayerState().targetId,2);
+        while (!debugger.IsFinished()) debugger.Continue();
+        QCOMPARE(debugger.GetPlayerState().targetId,2);
+        const auto hits = debugger.TakeEvents();
+        QVERIFY(std::ranges::any_of(hits,[](const auto &hit){return hit.frame>=80 && hit.frame<200 && hit.target=="目标 1";}));
+        cfg.encounter.targets[1].enter=5;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,rt::season50::Prepare(cfg));
+        if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
+            window.findChild<QToolButton *>("startButton")->click();
+            QTRY_VERIFY(window.findChild<QLabel *>("meanDps")->text()!="--");
+            QTest::qWait(180);
+            QVERIFY(window.grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-dashboard.png"));
+        }
     }
 
     void flowMacroDrivesSimulation()
@@ -2268,7 +2391,7 @@ private slots:
         window.findChild<QDoubleSpinBox *>("seconds")->setValue(10);
         window.findChild<QToolButton *>("startButton")->click();
         QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QToolButton *>("startButton")->isEnabled(), 10000);
-        QVERIFY(window.findChild<QLabel *>("meanDps")->text().toDouble() > 0);
+        QVERIFY(QLocale(QLocale::English).toDouble(window.findChild<QLabel *>("meanDps")->text()) > 0);
         for (const int ATTACK : { 11000, 10500, 12500, 14000 }) {
             window.findChild<QSpinBox *>("attackBase")->setValue(ATTACK);
             window.findChild<QToolButton *>("startButton")->click();
@@ -2351,7 +2474,7 @@ private slots:
         auto *sample = window.findChild<QToolButton *>("samplePerformance");
         auto *empty = window.findChild<QLabel *>("emptyReport");
         CLICK_PAGE("replay");
-        QVERIFY(empty->isVisible() && empty->text().contains("记录单场"));
+        QVERIFY(empty->isVisible() && empty->text().contains("单场运行"));
         QVERIFY(!window.findChild<QWidget *>("replayTools")->isVisible());
         CLICK_PAGE("analysis");
         QVERIFY(empty->isVisible() && !history->isVisible());
@@ -2525,7 +2648,7 @@ private slots:
         QVERIFY(button && dialog && browser && panel);
         QVERIFY(!window.findChild<QPushButton *>("nav_help"));
         QVERIFY(!window.findChild<QWidget *>("macroHelpPage"));
-        QVERIFY(panel->findChild<QWidget *>("groupHeaderActions")->isAncestorOf(button));
+        QVERIFY(panel->findChild<QWidget *>("macroFooter")->isAncestorOf(button));
         const auto ORIGINAL = editor->toPlainText();
         editor->appendPlainText(QStringLiteral("\n# 帮助窗口不修改宏"));
         editor->SetBreakpoint(2, true);
@@ -2540,13 +2663,11 @@ private slots:
                 focus->setChecked(QByteArray(page) == "macro");
                 QTest::qWait(desktop::motion::SlideMs + 40);
                 QVERIFY(button->isVisible() && button->visibleRegion().contains(button->rect()));
-                QStyleOptionGroupBox style;
-                style.initFrom(panel);
-                style.text        = panel->title();
-                style.subControls = QStyle::SC_GroupBoxFrame | QStyle::SC_GroupBoxLabel;
-                const auto FRAME = panel->style()->subControlRect(QStyle::CC_GroupBox, &style, QStyle::SC_GroupBoxFrame, panel);
-                QVERIFY(button->mapTo(panel, button->rect().bottomLeft()).y() < FRAME.top());
-                QVERIFY(button->mapTo(panel, button->rect().topRight()).x() < focus->mapTo(panel, QPoint()).x());
+                const auto *heading = panel->findChild<QWidget *>("groupHeaderActions");
+                QVERIFY(heading->isAncestorOf(focus));
+                QVERIFY(heading->isAncestorOf(panel->findChild<QToolButton *>("copyMacro")));
+                QVERIFY(heading->isAncestorOf(panel->findChild<QToolButton *>("restoreMacro")));
+                QVERIFY(button->mapTo(panel, QPoint()).y() > heading->geometry().bottom());
                 QVERIFY(focus->visibleRegion().contains(focus->rect()));
                 auto *current_page = pages->currentWidget();
                 if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
@@ -2884,7 +3005,7 @@ private slots:
         QCOMPARE(gemmed.attributes.crit, 4);
         QCOMPARE(gemmed.attributes.attack_by_class, 13);
         QCOMPARE(gemmed.base_major.value(), 18);
-        QCOMPARE(options->findChild<QLabel *>("gameAttributeValue_attack")->property("displayValue").toString(), QStringLiteral("559"));
+        QCOMPARE(window.findChild<QLabel *>("gameAttributeValue_attack")->property("displayValue").toString(), QStringLiteral("559"));
         const auto fullyEquipped = options->Snapshot();
         // The desktop worker enters the engine through its serialized batch API. Compare
         // it against a separately imported panel and a direct runtime fight with the same seed.
@@ -3472,7 +3593,9 @@ private slots:
         QVERIFY(!analysis->isVisible());
         QVERIFY(!analysis->isModal());
         QVERIFY(!window.findChild<QTabWidget *>("workspaceTabs"));
-        QVERIFY(window.findChild<QWidget *>("outputPanel")->findChildren<QAbstractButton *>().isEmpty());
+        auto *output = window.findChild<QWidget *>("outputPanel");
+        QVERIFY(output->findChild<QWidget *>("dpsPlot"));
+        QCOMPARE(output->findChildren<QToolButton *>().size(),2);
         QVERIFY(!window.findChild<QWidget *>("debugPage"));
         QVERIFY(window.findChild<QWidget *>("macroPanel")->isAncestorOf(debug));
         auto       *editor   = window.findChild<MacroEditor *>("macroEditor");
@@ -3531,7 +3654,7 @@ private slots:
         start->click();
         QTRY_VERIFY_WITH_TIMEOUT(start->isEnabled(), 10000);
         QVERIFY(!analysis->isVisible());
-        QVERIFY(window.findChild<QLabel *>("meanDps")->text().toDouble() > 0);
+        QVERIFY(QLocale(QLocale::English).toDouble(window.findChild<QLabel *>("meanDps")->text()) > 0);
         QCOMPARE(show_analysis->text(), QStringLiteral("技能统计"));
         open_skills();
         QTRY_VERIFY(analysis->isVisible());
@@ -3542,7 +3665,7 @@ private slots:
         for (int row = 0; row < skills->rowCount(); ++row) {
             skill_dps += skills->item(row, 4)->text().toDouble();
         }
-        QVERIFY(std::abs(skill_dps - window.findChild<QLabel *>("meanDps")->text().toDouble()) < skills->rowCount() * .1);
+        QVERIFY(std::abs(skill_dps - QLocale(QLocale::English).toDouble(window.findChild<QLabel *>("meanDps")->text())) <= .5 + skills->rowCount() * .05);
         QVERIFY(window.findChild<QLabel *>("skillDamageSummary")->text().contains(QStringLiteral("20 场已完成战斗")));
         if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
             QTest::qWait(250);
@@ -3554,8 +3677,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(gains->isEnabled(), 10000);
         QVERIFY(!analysis->isVisible());
         const auto *detail_gains = window.findChild<QTableWidget *>("attributeGainsTable");
-        QVERIFY(std::abs(window.findChild<QLabel *>("gameAttributeGain_attack")->text().toDouble() -
-                         detail_gains->item(1, 4)->text().toDouble()) <= .051);
+        const auto delta = window.findChild<QLabel *>("gameAttributeGain_attack")->text();
+        QVERIFY(std::abs(QLocale(QLocale::English).toDouble(delta) - detail_gains->item(1, 4)->text().toDouble()) <= .55);
         open_skills();
         QTRY_VERIFY(analysis->isVisible());
         auto *history = window.findChild<QTableWidget *>("resultHistory");
@@ -3648,7 +3771,7 @@ private slots:
         QCOMPARE(configuration->horizontalScrollBar()->maximum(), 0);
         QCOMPARE(window.findChild<QWidget *>("topNavigation")->height(), desktop::theme::NavigationHeight);
         auto *bar = window.findChild<QWidget *>("runBar");
-        QVERIFY(bar->isAncestorOf(start) && bar->isAncestorOf(profiles));
+        QVERIFY(bar->isAncestorOf(start) && !profiles->isVisible());
         QVERIFY(!profiles->isAncestorOf(start));
         for (const auto *name : { "iterations", "workers", "seconds", "seed", "delay" }) {
             const auto *input = window.findChild<QWidget *>(QString::fromLatin1(name));
@@ -5849,22 +5972,22 @@ private slots:
         QVERIFY(!window.findChild<QLabel *>("meanDps")->text().isEmpty());
         QVERIFY(summary->toolTip().contains("随机"));
         QVERIFY(!summary->toolTip().contains("123456789"));
-        QCOMPARE(start->text(), QStringLiteral("开始模拟"));
+        QCOMPARE(start->text(), QStringLiteral("全量运行"));
         const auto original = editor->toPlainText();
         QCOMPARE(editor->lineWrapMode(), QPlainTextEdit::NoWrap);
         QCOMPARE(editor->toPlainText(), original);
-        QCOMPARE(start->text(), QStringLiteral("开始模拟"));
+        QCOMPARE(start->text(), QStringLiteral("全量运行"));
         editor->appendPlainText("# 修改测试");
         QTRY_COMPARE(start->text(), QStringLiteral("重新模拟"));
-        QVERIFY(summary->text().contains("上次结果"));
+        QVERIFY(summary->text().contains("输入已修改"));
         editor->undo();
-        QTRY_COMPARE(start->text(), QStringLiteral("开始模拟"));
+        QTRY_COMPARE(start->text(), QStringLiteral("全量运行"));
         seconds->setValue(120);
         QTRY_COMPARE(start->text(), QStringLiteral("重新模拟"));
         start->click();
         QTRY_COMPARE_WITH_TIMEOUT(history->rowCount(), 2, 10000);
         QTRY_VERIFY(start->isEnabled());
-        QCOMPARE(start->text(), QStringLiteral("开始模拟"));
+        QCOMPARE(start->text(), QStringLiteral("全量运行"));
         mode->setCurrentIndex(mode->findData("fixed"));
         QVERIFY(seed->isEnabled());
         QCOMPARE(seed->text(), QStringLiteral("123456789"));
@@ -6228,7 +6351,7 @@ private slots:
             QCOMPARE(options->Snapshot(), BEFORE);
             if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
                 QVERIFY(popup->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") +
-                                           QStringLiteral("-vertical-%1.png").arg(combo->objectName())));
+                                           QStringLiteral("-vertical-%1.png").arg(combo->objectName().replace('/', '-'))));
             }
         };
         check_list(team);

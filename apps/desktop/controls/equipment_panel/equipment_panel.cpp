@@ -110,7 +110,7 @@ QPixmap EmptySlotIcon(const QString &slot)
         { "下装", "bottoms" }, { "鞋子", "shoes" }, { "项链", "necklace" }, { "腰坠", "pendant" },
         { "戒指1", "ring" }, { "戒指2", "ring" }, { "武器", "weapon" }, { "特殊", "ranged" }
     };
-    return QPixmap(QStringLiteral(":/desktop/equipment/slot_%1.png").arg(icons.value(slot)));
+    return desktop::IconArtwork(QPixmap(QStringLiteral(":/desktop/equipment/slot_%1.png").arg(icons.value(slot))));
 }
 
 QStringList SocketLabels(const QJsonValue &value)
@@ -169,9 +169,6 @@ void DrawItem(QPainter &p, const QRect &rect, const QWidget *owner, const QIcon 
                         : QColor(hovered ? "#33333a" : "#232327"));
     p.drawRoundedRect(row, 6, 6);
     const QRect art(row.x() + 7, row.center().y() - 16, 34, 34);
-    p.setPen(QPen(quality ? QColor(QualityColor(quality)) : QColor("#525765"), 1));
-    p.setBrush(QColor("#1b202a"));
-    p.drawRoundedRect(art, 4, 4);
     icon.paint(&p, art.adjusted(1, 1, -1, -1));
     const int left = art.right() + 10;
     const int width = row.right() - left - 5;
@@ -954,10 +951,10 @@ QIcon EquipmentPanel::RequestIcon(int icon_id, const QString &slot)
     if (d->iconCache.contains(KEY)) {
         return QIcon(d->iconCache.value(KEY));
     }
-    static const desktop::IconAtlas equipmentAtlas(":/desktop/equipment50_icons");
-    auto local = equipmentAtlas.Lookup(KEY);
+    auto local = desktop::EquipmentIconAtlas().Lookup(KEY);
     if (local.isNull()) local.load(QStringLiteral(":/resources/images/JX3/Icons/%1.png").arg(icon_id));
     if (!local.isNull()) {
+        local = desktop::IconArtwork(local);
         d->iconCache.insert(KEY, local);
         return QIcon(local);
     }
@@ -973,7 +970,7 @@ QIcon EquipmentPanel::RequestIcon(int icon_id, const QString &slot)
 void EquipmentPanel::IconDownloaded(QNetworkReply *reply)
 {
     const QString KEY    = d->replies.take(reply);
-    const QPixmap PIXMAP = QPixmap::fromImage(QImage::fromData(reply->readAll()));
+    const auto PIXMAP = desktop::IconArtwork(QPixmap::fromImage(QImage::fromData(reply->readAll())));
     reply->deleteLater();
     if (PIXMAP.isNull()) {
         return;

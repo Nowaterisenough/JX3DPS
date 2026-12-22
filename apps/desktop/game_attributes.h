@@ -14,12 +14,12 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSettings>
-#include <QStackedLayout>
 #include <QTableWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include "controls/theme/segmented_tabs.h"
+#include "controls/theme/workbench_card.h"
 
 #include "runtime_catalog.h"
 #include "simulation_result.h"
@@ -119,8 +119,6 @@ inline void FillGameGainTable(QTableWidget *table, const SimulationResult &resul
 inline constexpr int AttributeRowHeight     = 19;
 inline constexpr int AttributeHeaderHeight  = 28;
 inline constexpr int AttributeHeaderSpacing = 4;
-inline constexpr int AttributeFooterHeight  = 34;
-inline constexpr int AttributeActionHeight  = 26;
 
 class AttributeComparisonRow final : public QWidget
 {
@@ -151,20 +149,25 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
-        if (!highlighted_ && impact_ == 0) return;
         QPainter painter(this);
+        painter.fillRect(0, 0, width(), 1, QColor(255, 255, 255, 11));
+        if (highlighted_) {
+            auto tint = theme::AccentColor(this);
+            tint.setAlpha(27);
+            painter.fillRect(rect(), tint);
+        }
+        if (impact_ == 0) return;
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
-        if (highlighted_) {
-            painter.setBrush(QColor(theme::Raised));
-            painter.drawRoundedRect(QRectF(rect()), 4, 4);
-        }
-        if (impact_ != 0) {
-            auto fill = impact_ < 0 ? QColor(theme::Error) : theme::AccentColor(this);
-            fill.setAlpha(50);
-            painter.setBrush(fill);
-            painter.drawRoundedRect(QRectF(0, 1, width() * std::abs(impact_), height() - 2), 3, 3);
-        }
+        const double extent = width() * (33. / 48) * std::abs(impact_);
+        auto fill = impact_ < 0 ? QColor(theme::Error) : theme::AccentColor(this);
+        QLinearGradient bar(0, 0, extent, 0);
+        fill.setAlpha(0);
+        bar.setColorAt(0, fill);
+        fill.setAlpha(33);
+        bar.setColorAt(1, fill);
+        painter.setBrush(bar);
+        painter.drawRoundedRect(QRectF(0, 3, extent, height() - 6), 4, 4);
     }
 
     void enterEvent(QEnterEvent *event) override
@@ -197,85 +200,102 @@ private:
     double impact_ = 0;
 };
 
-class AttributeActionRow final : public QWidget
-{
-public:
-    using QWidget::QWidget;
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter painter(this);
-        painter.setPen(QColor("#333339"));
-        painter.drawLine(0, 0, width(), 0);
-    }
-};
-
-inline QHBoxLayout *AttributeModuleHeader(QWidget *owner, QVBoxLayout *layout, const QString &title)
+// The two panes share a baseline and a single six-column grid. Weights are
+// relative to the entire card, including the center rule after the panel value.
+inline QHBoxLayout *AttributeModuleHeader(QWidget *owner, QVBoxLayout *layout)
 {
     auto *header = new QWidget(owner);
-    header->setObjectName(QStringLiteral("attributeModuleHeader"));
-    header->setFixedHeight(AttributeHeaderHeight);
+    header->setObjectName("attributeModuleHeader");
+    header->setFixedHeight(46);
     auto *row = new QHBoxLayout(header);
-    row->setContentsMargins(2, 0, 2, 0);
-    row->setSpacing(6);
-    auto *label = new QLabel(title, header);
-    label->setObjectName(QStringLiteral("attributeModuleTitle"));
-    label->setStyleSheet(QStringLiteral("font-weight: 600; color: #92929d;"));
-    row->addWidget(label);
-    row->addStretch();
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
     layout->addWidget(header);
     return row;
 }
 
-inline QVBoxLayout *AttributeModuleBody(QWidget *owner, QVBoxLayout *layout)
+inline QLabel *AttributeCell(QHBoxLayout *row, int weight, bool muted = false, bool left = false, int inset = 0)
+{
+    auto *cell = new QLabel;
+    cell->setProperty("cardHint", muted);
+    cell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    cell->setAlignment(Qt::AlignVCenter | (left ? Qt::AlignLeft : Qt::AlignRight));
+    cell->setContentsMargins(0, 0, inset, 0);
+    row->addWidget(cell, weight);
+    return cell;
+}
+
+inline QVBoxLayout *AttributeModuleBody(QWidget *owner, QVBoxLayout *layout, bool gains)
 {
     auto *body = new QWidget(owner);
-    body->setObjectName(QStringLiteral("attributeModuleBody"));
+    body->setObjectName("attributeModuleBody");
     body->setProperty("statModule", true);
     body->setAttribute(Qt::WA_StyledBackground);
     auto *content = new QVBoxLayout(body);
-    content->setContentsMargins(12, 6, 12, 6);
+    content->setContentsMargins(0, 0, 0, 0);
     content->setSpacing(0);
+    auto *columns = new QWidget;
+    columns->setFixedHeight(25);
+    auto *labels = new QHBoxLayout(columns);
+    labels->setContentsMargins(0, 0, 0, 0);
+    labels->setSpacing(0);
+    if (gains) {
+        AttributeCell(labels, 13, true)->setText(QStringLiteral("增量"));
+        AttributeCell(labels, 20, true)->setText(QStringLiteral("秒伤变化"));
+        AttributeCell(labels, 15, true)->setText(QStringLiteral("提升"));
+    } else {
+        AttributeCell(labels, 15, true, true)->setText(QStringLiteral("属性"));
+        AttributeCell(labels, 19, true)->setText(QStringLiteral("基础数值"));
+        AttributeCell(labels, 18, true, false, 11)->setText(QStringLiteral("面板"));
+    }
+    content->addWidget(columns);
     layout->addWidget(body, 1);
     return content;
-}
-
-inline QHBoxLayout *AttributeModuleFooter(QWidget *owner, QVBoxLayout *layout)
-{
-    auto *footer = new AttributeActionRow(owner);
-    footer->setObjectName(QStringLiteral("attributeModuleActions"));
-    footer->setFixedHeight(AttributeFooterHeight);
-    auto *row = new QHBoxLayout(footer);
-    row->setContentsMargins(0, 5, 0, 0);
-    row->setSpacing(6);
-    layout->addWidget(footer);
-    return row;
 }
 
 class GameAttributePanel final : public QWidget
 {
 public:
     QPushButton             *edit;
-    QToolButton             *equipment;
-    QHBoxLayout             *tools;
+    SegmentedTabBar         *panelMode;
     std::function<void(int)> hoverChanged;
 
     explicit GameAttributePanel(QWidget *parent = nullptr) : QWidget(parent)
     {
         setObjectName(QStringLiteral("gameAttributePanel"));
+        card::SetFont(this);
         setProperty("statSection", true);
         setAttribute(Qt::WA_StyledBackground);
         auto *section = new QVBoxLayout(this);
         section->setContentsMargins(0, 0, 0, 0);
         section->setSpacing(AttributeHeaderSpacing);
-        auto *header = AttributeModuleHeader(this, section, QStringLiteral("属性"));
-        equipment    = new QToolButton(this);
-        equipment->setObjectName(QStringLiteral("openEquipment"));
-        equipment->setText(QStringLiteral("配装…"));
-        equipment->setToolTip(QStringLiteral("打开独立配装窗口，不切走属性与收益"));
-        header->addWidget(equipment);
-        auto *layout = AttributeModuleBody(this, section);
+        setMinimumWidth(1);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+        section->setSizeConstraint(QLayout::SetNoConstraint);
+        auto *header = AttributeModuleHeader(this, section);
+        title_ = card::Title(header, card::Symbol::Character, tr("角色属性"));
+        title_->setObjectName("attributeModuleTitle");
+        panelMode = new SegmentedTabBar(this);
+        panelMode->setObjectName(QStringLiteral("permanentsInPanel"));
+        panelMode->setAccessibleName(tr("角色属性显示方式"));
+        panelMode->SetCardStyle(29, 13, 11);
+        panelMode->addTab(tr("增益前"));
+        panelMode->addTab(tr("增益后"));
+        panelMode->setCurrentIndex(QSettings().value(QStringLiteral("interface/permanentsInPanel"), true).toBool() ? 1 : 0);
+        const auto hint = tr("仅切换属性显示。模拟和收益计算始终使用已选增益。");
+        panelMode->setTabToolTip(0, tr("显示叠加常驻增益前的属性。\n") + hint);
+        panelMode->setTabToolTip(1, tr("显示叠加常驻增益后的属性，悬停查看变化量。\n") + hint);
+        header->addWidget(panelMode);
+        header->addSpacing(3);
+        edit = new QPushButton(card::Icon(card::Symbol::Edit), tr("编辑"), this);
+        edit->setObjectName("editGameAttributes");
+        edit->setAccessibleName(tr("编辑角色属性"));
+        edit->setProperty("cardAction", true);
+        edit->setIconSize({14, 14});
+        edit->setFixedSize(44, 26);
+        header->addWidget(edit);
+        header->addSpacing(4);
+        auto *layout = AttributeModuleBody(this, section, false);
         for (int i = 0; std::cmp_less(i, GameAttributeRows.size()); ++i) {
             auto *row = rows_[i] = new AttributeComparisonRow(i, this);
             row->hovered         = [this](int index) {
@@ -287,25 +307,31 @@ public:
             row->setProperty("attributeKey", QString::fromLatin1(GameAttributeRows[i].key));
             auto *cells = new QHBoxLayout(row);
             cells->setContentsMargins(0, 0, 0, 0);
-            cells->setSpacing(6);
-            names_[i] = new QLabel(row);
-            names_[i]->setMinimumWidth(56);
-            values_[i] = new QLabel(QStringLiteral("--"), row);
-            values_[i]->setMinimumWidth(88);
-            values_[i]->setTextFormat(Qt::RichText);
-            values_[i]->setObjectName(
-                QStringLiteral("gameAttributeValue_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
-            values_[i]->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            cells->setSpacing(0);
+            names_[i] = AttributeCell(cells, 15, false, true);
+            base_[i] = AttributeCell(cells, 19, true);
+            base_[i]->setObjectName(QStringLiteral("gameAttributeBase_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
+            values_[i] = AttributeCell(cells, 18, false, false, 11);
+            values_[i]->setText("--");
+            values_[i]->setObjectName(QStringLiteral("gameAttributeValue_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
             values_[i]->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            cells->addWidget(names_[i]);
-            cells->addWidget(values_[i], 1);
             layout->addWidget(row, 1);
         }
-        tools = AttributeModuleFooter(this, layout);
-        edit  = new QPushButton(QStringLiteral("编辑数值"), this);
-        edit->setObjectName(QStringLiteral("editGameAttributes"));
-        edit->setProperty("moduleAction", true);
-        tools->addWidget(edit, 1);
+    }
+
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        const bool compact = width() < 233;
+        edit->setText(compact ? QString{} : tr("编辑"));
+        edit->setFixedWidth(compact ? 22 : 44);
+        const bool small = width() < 224;
+        if (small != small_) {
+            small_ = small;
+            title_->setStyleSheet(small ? "font-size:14px;font-weight:600;" : "");
+            panelMode->SetCardStyle(29, small ? 9 : 13, small ? 10 : 11);
+            base_[1]->setStyleSheet(small ? "font-size:10px;" : "");
+        }
     }
 
     void HighlightRow(int index)
@@ -315,43 +341,48 @@ public:
         }
     }
 
+    bool IncludesPermanents() const { return panelMode->currentIndex() == 1; }
+
+    void SetRatings(const AttributeRows<QString> &ratings)
+    {
+        for (size_t i = 0; i < ratings.size(); ++i) {
+            base_[i]->setText(ratings[i]);
+            base_[i]->setToolTip(ratings[i]);
+            if (i == 1) base_[i]->setAccessibleName(tr("基础攻击与心法攻击"));
+        }
+    }
+
     void SetValues(Specialization                 specialization,
                    const AttributeRows<QString> &values,
                    const AttributeRows<QString> &changes  = {},
                    bool                           included = true)
     {
-        const auto MODE_TIP =
-            included ? QStringLiteral("已计入所选常驻增益。括号为相对未计入时的净变化：绿色增加，红色减少；百分比属性显"
-                                      "示百分点变化，按面板精度取整。")
-                     : QStringLiteral("未计入常驻增益的基础面板；已选增益仍参与模拟，右侧收益也仍按实际模拟配置计算。");
+        const auto mode = included ? tr("增益后") : tr("增益前");
         for (int i = 0; std::cmp_less(i, GameAttributeRows.size()); ++i) {
-            names_[i]->setText(GameAttributeName(i, specialization));
-            const auto DELTA = included ? changes[i] : QString{};
-            values_[i]->setProperty("displayValue", values[i]);
-            values_[i]->setProperty("permanentDelta", DELTA);
-            values_[i]->setText(DELTA.isEmpty()
-                                    ? values[i]
-                                    : QStringLiteral("<span style=\"color:%2\">(%3)</span> %1")
-                                          .arg(values[i].toHtmlEscaped(),
-                                               QString::fromLatin1(DELTA.startsWith('-') ? theme::Error : theme::Success),
-                                               DELTA.toHtmlEscaped()));
-            values_[i]->setAccessibleName(names_[i]->text());
-            values_[i]->setAccessibleDescription((DELTA.isEmpty() ? QString{} : '(' + DELTA + ") ") + values[i] + '\n' + MODE_TIP);
-            values_[i]->setToolTip(MODE_TIP);
-        }
-        values_[0]->setToolTip(MODE_TIP +
-                               QStringLiteral("\n导入属性中已经计入攻击和会心的主属性。未记录时总值显示 "
-                                              "--，括号仅为已知的常驻主属性增量，不从攻击反推；请通过导入属性补充。"));
-        values_[2]->setToolTip(QStringLiteral("当前模拟仅判定命中和会心，按固定命中处理，不提供可调整的命中等级。"));
-        for (int i = 3; i <= 7; ++i) {
-            values_[i]->setToolTip(MODE_TIP +
-                                   QStringLiteral("\n按 50 级规则折算的静态面板百分比，不含战斗中的临时增益。"));
+            const QString name = GameAttributeName(i, specialization);
+            names_[i]->setText(name);
+            const auto delta = included ? changes[i] : QString{};
+            auto *label = values_[i];
+            label->setProperty("displayValue", values[i]);
+            label->setProperty("permanentDelta", delta);
+            bool numeric = false;
+            const int amount = values[i].toInt(&numeric);
+            label->setText(numeric ? QLocale(QLocale::English).toString(amount) : values[i]);
+            auto tip = mode + " · " + name + " " + label->text();
+            if (!delta.isEmpty()) tip += tr("\n常驻增益变化 %1").arg(delta);
+            if (i == 0 && !numeric) tip += tr("\n未录入主属性");
+            if (i == 2) tip += tr("\n当前模拟固定命中");
+            label->setAccessibleName(name);
+            label->setAccessibleDescription(tip);
+            label->setToolTip(tip);
         }
     }
 
 private:
     AttributeRows<AttributeComparisonRow *> rows_{};
-    AttributeRows<QLabel *>                 names_{}, values_{};
+    AttributeRows<QLabel *>                 names_{}, values_{}, base_{};
+    QLabel *title_;
+    bool small_ = false;
 };
 
 class AttributeGainsPanel final : public QWidget
@@ -365,28 +396,30 @@ public:
         setObjectName(QStringLiteral("attributeGainsModule"));
         setProperty("statSection", true);
         setAttribute(Qt::WA_StyledBackground);
-        setMinimumWidth(208);
         auto *section = new QVBoxLayout(this);
         section->setContentsMargins(0, 0, 0, 0);
         section->setSpacing(AttributeHeaderSpacing);
-        auto *header = AttributeModuleHeader(this, section, QStringLiteral("收益"));
-        auto *units = units_ = new QLabel(QStringLiteral("秒伤 / 提升"), this);
-        units->setProperty("muted", true);
-        units->setToolTip(QStringLiteral("左列为所选比较增量带来的秒伤增量，右列为总提升比例。"));
-        header->addWidget(units);
+        auto *header = AttributeModuleHeader(this, section);
+        header->addSpacing(11);
+        title_ = new QLabel(tr("属性收益"));
+        title_->setObjectName("attributeModuleTitle");
+        title_->setStyleSheet("font-size:14px;font-weight:600");
+        header->addWidget(title_);
+        header->addStretch();
         mode_ = new SegmentedTabBar(this);
         mode_->setObjectName(QStringLiteral("attributeGainMode"));
-        mode_->SetSegmentHeight(AttributeActionHeight);
-        mode_->setUsesScrollButtons(false);
+        mode_->SetCardStyle(32, 20, 12);
+        // Keep the persisted mode indices (same value = 0) while showing same cost first.
+        mode_->setLayoutDirection(Qt::RightToLeft);
+        header->addWidget(mode_);
         mode_->addTab(GainComparisonName(GainComparisonMode::SAME_VALUE));
         mode_->addTab(QStringLiteral("同费用"));
         mode_->setAccessibleName(QStringLiteral("收益比较方式"));
         for (int i = 0; i < 2; ++i) {
-            mode_->setTabToolTip(i, GainComparisonDescription(static_cast<GainComparisonMode>(i)) + QStringLiteral("按秒伤增量排名，右列为提升比例。在顶部开启“自动收益”后，下次模拟会一并计算收益。"));
+            mode_->setTabToolTip(i, GainComparisonDescription(static_cast<GainComparisonMode>(i)) + QStringLiteral("条形长度表示秒伤变化的绝对值。在运行选项开启“自动收益”后，下次模拟会一并计算收益。"));
         }
         mode_->setCurrentIndex(QSettings().value(QStringLiteral("interface/gainComparisonMode"), 0).toInt() == 1 ? 1 : 0);
-        auto *layout = AttributeModuleBody(this, section);
-        layout->setContentsMargins(7, 6, 9, 6);
+        auto *layout = AttributeModuleBody(this, section, true);
         for (int i = 0; std::cmp_less(i, GameAttributeRows.size()); ++i) {
             auto *row = rows_[i] = new AttributeComparisonRow(i, this);
             row->hovered         = [this](int index) {
@@ -398,51 +431,17 @@ public:
             row->setProperty("attributeKey", QString::fromLatin1(GameAttributeRows[i].key));
             auto *line = new QHBoxLayout(row);
             line->setContentsMargins(0, 0, 0, 0);
-            line->setSpacing(3);
-            ranks_[i] = new QLabel(row);
-            ranks_[i]->setProperty("muted", true);
-            ranks_[i]->setAlignment(Qt::AlignCenter);
-            ranks_[i]->setFixedWidth(13);
-            names_[i] = new QLabel(row);
-            names_[i]->setObjectName(QStringLiteral("gameAttributeGainName_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
-            names_[i]->setFixedWidth(54);
-            line->addWidget(ranks_[i]);
-            line->addWidget(names_[i]);
-            auto *stack = stacks_[i] = new QStackedLayout;
-            stack->setContentsMargins(0, 0, 0, 0);
-            line->addLayout(stack, 1);
-            auto *numbers = new QWidget(row);
-            auto *cells   = new QHBoxLayout(numbers);
-            cells->setContentsMargins(0, 0, 0, 0);
-            cells->setSpacing(4);
-            gains_[i] = new QLabel(QStringLiteral("--"), row);
-            gains_[i]->setObjectName(QStringLiteral("gameAttributeGain_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
-            gains_[i]->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            changes_[i] = new QLabel(row);
-            changes_[i]->setObjectName(
-                QStringLiteral("gameAttributeGainChange_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
-            changes_[i]->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            changes_[i]->setProperty("muted", true);
-            cells->addWidget(gains_[i], 1);
-            cells->addWidget(changes_[i]);
-            changes_[i]->setMinimumWidth(50);
-            stack->addWidget(numbers);
-            auto *state        = new QWidget(row);
-            auto *state_layout = new QHBoxLayout(state);
-            state_layout->setContentsMargins(0, 0, 0, 0);
-            status_[i] = new QLabel(state);
-            status_[i]->setObjectName(
-                QStringLiteral("gameAttributeGainStatus_%1").arg(QString::fromLatin1(GameAttributeRows[i].key)));
-            status_[i]->setProperty("gainStatus", true);
-            status_[i]->setAlignment(Qt::AlignCenter);
-            state_layout->addWidget(status_[i], 0, Qt::AlignRight | Qt::AlignVCenter);
-            stack->addWidget(state);
+            line->setSpacing(0);
+            const auto key = QString::fromLatin1(GameAttributeRows[i].key);
+            increments_[i] = AttributeCell(line, 13, true);
+            increments_[i]->setObjectName("gameAttributeGainName_" + key);
+            gains_[i] = AttributeCell(line, 20);
+            gains_[i]->setObjectName("gameAttributeGain_" + key);
+            changes_[i] = AttributeCell(line, 15);
+            changes_[i]->setObjectName("gameAttributeGainChange_" + key);
+            changes_[i]->setProperty("percentage", true);
             layout->addWidget(row, 1);
         }
-        auto *footer = AttributeModuleFooter(this, layout);
-        footer->addStretch();
-        footer->addWidget(mode_);
-        footer->addStretch();
         calculate = new QAction(tr("自动收益"), this);
         calculate->setObjectName("attributeGains");
         calculate->setCheckable(true);
@@ -504,10 +503,12 @@ private:
         empty.gainMode          = Mode();
         const auto &result      = cached ? *selected : empty;
         const auto  DESCRIPTION = GainComparisonDescription(Mode());
-        units_->setText(!current_ ? tr("输入已修改")
-                               : cached ? tr("排名 · 秒伤 / 提升")
-                               : calculate->isChecked() ? tr("下次模拟时计算") : tr("开启自动收益后模拟"));
-        // Rank displayed attributes only. The legacy API still returns a zero-gain surplus slot.
+        title_->setText(cached ? tr("上次收益") : tr("属性收益"));
+        title_->setStyleSheet(cached ? "font-size:14px;font-weight:600;color:#e6bc74"
+                                     : "font-size:14px;font-weight:600;color:#edf1f6");
+        title_->setToolTip(!current_ ? tr("输入已修改，请重新运行")
+                          : cached ? DESCRIPTION
+                          : calculate->isChecked() ? tr("下次全量运行时计算收益") : tr("可在运行选项中开启自动收益"));
         AttributeRows<const AttributeGain *> active{};
         AttributeRows<double> deltas{};
         double maximum = 0;
@@ -522,53 +523,48 @@ private:
         }
         calculate->setToolTip(
             QStringLiteral(
-                "选中后，点击开始模拟时一并计算%1收益；不选中则只模拟基准战斗。\n"
+                "选中后，点击「全量运行」时一并计算%1收益；不选中则只模拟基准战斗。\n"
                 "切换此开关不会启动任务；不作用于断点调试和单次记录。收益共需三组战斗，结果按比较模式分别保留。\n%2")
                 .arg(GainComparisonName(Mode()), DESCRIPTION));
         for (int i = 0; std::cmp_less(i, GameAttributeRows.size()); ++i) {
             const auto *gain = active[i];
             const double delta = deltas[i];
-            int rank = 1;
-            for (std::size_t j = 0; j < active.size(); ++j) rank += active[j] && deltas[j] > delta;
-            ranks_[i]->setText(gain ? QString::number(rank) : QString{});
             rows_[i]->SetImpact(maximum > 0 ? delta / maximum : 0);
-            gains_[i]->setText(gain ? QString::number(delta, 'f', 2) : QStringLiteral("--"));
-            changes_[i]->setText(
-                (gain != nullptr) && result.MeanDps() > 0
-                    ? QString::number(((gain->stats.mean_damage / result.FightSeconds() / result.MeanDps()) - 1) * 100, 'f', 2) + '%'
-                    : QStringLiteral("--"));
-            const bool STATE = (gain == nullptr) && (i == 0 || i == 2 || (result.gainsRequested && !result.Complete()));
-            status_[i]->setText(MissingGainText(i, result));
-            stacks_[i]->setCurrentIndex(STATE ? 1 : 0);
-            gains_[i]->setStyleSheet((gain != nullptr) ? QStringLiteral("color: #ededf1;") : QStringLiteral("color: #92929d;"));
+            increments_[i]->setText(gain ? QStringLiteral("+%1").arg(gain->increment) : QString{});
+            const auto rounded = qRound64(delta);
+            const auto change = QLocale(QLocale::English).toString(rounded);
+            gains_[i]->setText(gain ? (rounded > 0 ? "+" + change : change) : QStringLiteral("—"));
+            gains_[i]->setStyleSheet(gain ? "color:#edf1f6" : "color:#76828f");
+            changes_[i]->setStyleSheet(QStringLiteral("color:%1").arg(
+                delta < 0 ? QString::fromLatin1(theme::Error) : theme::AccentColor(this).name()));
+            const double percent = result.MeanDps() > 0 ? delta * 100 / result.MeanDps() : 0;
+            changes_[i]->setText(gain && result.MeanDps() > 0
+                ? (percent >= .005 ? "+" : "") + QString::number(percent, 'f', 2) + '%' : QString{});
             const auto NAME = GameAttributeName(i, specialization_);
-            names_[i]->setText(NAME);
             rows_[i]->setAccessibleName(NAME + QStringLiteral("收益"));
             const auto TIP =
                 ((gain != nullptr)
                      ? QStringLiteral("%1 · %2：增加 %3 点%4。秒伤增量 %5，提升 %6。")
                            .arg(GainComparisonName(Mode()), NAME)
                            .arg(gain->increment)
-                           .arg(gain->attribute, gains_[i]->text(), changes_[i]->text())
+                           .arg(gain->attribute, QString::number(delta, 'f', 2), changes_[i]->text())
                      : NAME + QStringLiteral("：") + MissingGainText(i, result)) +
                 '\n' + DESCRIPTION;
             rows_[i]->setToolTip(TIP);
-            names_[i]->setToolTip(TIP);
+            increments_[i]->setToolTip(TIP);
             gains_[i]->setToolTip(TIP);
             changes_[i]->setToolTip(TIP);
-            status_[i]->setToolTip(TIP);
             rows_[i]->setAccessibleDescription(TIP);
         }
     }
 
     SegmentedTabBar                               *mode_;
-    QLabel                                        *units_;
-    AttributeRows<QLabel *>                       ranks_{}, names_{};
+    QLabel                                        *title_;
+    AttributeRows<QLabel *>                       increments_{};
     Specialization                                 specialization_ = Specialization::TAI_XU;
     std::array<std::optional<SimulationResult>, 2> results_{};
     bool current_ = true;
     AttributeRows<AttributeComparisonRow *>       rows_{};
-    AttributeRows<QStackedLayout *>               stacks_{};
-    AttributeRows<QLabel *>                       gains_{}, changes_{}, status_{};
+    AttributeRows<QLabel *>                       gains_{}, changes_{};
 };
 } // namespace desktop

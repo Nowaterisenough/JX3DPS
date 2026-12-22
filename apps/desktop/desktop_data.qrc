@@ -1,5 +1,26 @@
 <RCC>
   <qresource prefix="/desktop">
+    <file alias="InterLatin.ttf">data/InterLatin.ttf</file>
+    <file alias="Inter-OFL.txt">data/Inter-OFL.txt</file>
+    <file alias="team/2747.png">data/team/2747.png</file>
+    <file alias="team/7483.png">data/team/7483.png</file>
+    <file alias="team/7513.png">data/team/7513.png</file>
+    <file alias="team/15692.png">data/team/15692.png</file>
+    <file alias="team/17706.png">data/team/17706.png</file>
+    <file alias="team/1802.png">data/team/1802.png</file>
+    <file alias="team/647.png">data/team/647.png</file>
+    <file alias="team/3798.png">data/team/3798.png</file>
+    <file alias="team/3791.png">data/team/3791.png</file>
+    <file alias="team/6436.png">data/team/6436.png</file>
+    <file alias="team/7059.png">data/team/7059.png</file>
+    <file alias="team/7509.png">data/team/7509.png</file>
+    <file alias="team/1800.png">data/team/1800.png</file>
+    <file alias="team/20426.png">data/team/20426.png</file>
+    <file alias="team/23441.png">data/team/23441.png</file>
+    <file alias="team/25442.png">data/team/25442.png</file>
+    <file alias="team/2714.png">data/team/2714.png</file>
+    <file alias="team/3152.png">data/team/3152.png</file>
+    <file alias="team/4612.png">data/team/4612.png</file>
     <file alias="icons.json">data/icons.json</file>
     <file alias="talents50.json">data/talents50.json</file>
     <file alias="permanents50.json">data/permanents50.json</file>

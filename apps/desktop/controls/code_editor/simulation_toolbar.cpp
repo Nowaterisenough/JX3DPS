@@ -90,11 +90,11 @@ void SimulationToolbar::SetupUI()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
 
-    // 开始模拟按钮
+    // 全量运行按钮
     d->startSimulationButton = new QToolButton(this);
-    d->startSimulationButton->setText("开始模拟");
+    d->startSimulationButton->setText("全量运行");
     d->startSimulationButton->setObjectName("startButton");
-    d->startSimulationButton->setToolTip("开始模拟 (F5)");
+    d->startSimulationButton->setToolTip("全量运行 (F5)");
     connect(d->startSimulationButton, &QToolButton::clicked, this, &SimulationToolbar::StartSimulationClicked);
     d->startSimulationButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     layout->addWidget(d->startSimulationButton, 1);
@@ -119,8 +119,8 @@ void SimulationToolbar::SetupUI()
 void SimulationToolbar::SetStale(bool stale)
 {
     Q_D(SimulationToolbar);
-    d->startSimulationButton->setText(stale ? tr("重新模拟") : tr("开始模拟"));
-    d->startSimulationButton->setToolTip(stale ? tr("按修改后的输入重新模拟（F5）") : tr("开始模拟（F5）"));
+    d->startSimulationButton->setText(stale ? tr("重新模拟") : tr("全量运行"));
+    d->startSimulationButton->setToolTip(stale ? tr("按修改后的输入重新模拟（F5）") : tr("全量运行（F5）"));
 }
 
 bool SimulationToolbar::IsDebugModeEnabled() const

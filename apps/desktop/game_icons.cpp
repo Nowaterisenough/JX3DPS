@@ -31,71 +31,111 @@ static void InitIconData()
 
 namespace desktop {
 namespace {
+QJsonObject ReadCatalog(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("missing desktop icon catalog");
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
 QJsonObject Entry(Specialization specialization, QString name)
 {
-    static const auto data = [] {
+    static const auto catalog = [] {
         InitIconData();
-        QFile file(QStringLiteral(":/desktop/icons.json"));
-        if (!file.open(QIODevice::ReadOnly)) {
-            throw std::runtime_error("missing desktop icon catalog");
+        const auto legacy = ReadCatalog(":/desktop/icons.json");
+        auto skills = ReadCatalog(":/desktop/skill_icons50.json");
+        // Retain descriptions and original skill entries for the two legacy profiles.
+        for (auto school : {Specialization::TAI_XU, Specialization::MO_WEN}) {
+            const auto code = Text(Info(school).code);
+            auto entries = legacy.value(QString::number(int(school))).toObject();
+            const auto updates = skills.value(code).toObject();
+            for (auto it = updates.begin(); it != updates.end(); ++it) {
+                auto entry = entries.value(it.key()).toObject();
+                entry.insert("Icon", it.value().toObject().value("Icon"));
+                entries.insert(it.key(), entry);
+            }
+            skills.insert(code, entries);
         }
-        return QJsonDocument::fromJson(file.readAll()).object();
+        return skills;
     }();
-    static const auto current = [] {
-        QFile file(":/desktop/skill_icons50.json");
-        if (!file.open(QIODevice::ReadOnly)) return QJsonObject{};
-        return QJsonDocument::fromJson(file.readAll()).object();
-    }();
-    auto ENTRIES = current.value(Text(Info(specialization).code)).toObject();
-    if (ENTRIES.isEmpty() && (Info(specialization).code == "mw" || Info(specialization).code == "tx")) {
-        ENTRIES = data.value(Info(specialization).code == "mw" ? "1" : "0").toObject();
-    }
-    if (name.endsWith("(持续伤害)")) name.chop(6);
-    if (name.endsWith("(DOT)")) {
-        name.chop(5);
-    }
-    if (name.endsWith("持续伤害")) {
-        name.chop(4);
-    }
-    if (name.endsWith("()")) {
-        name.chop(2);
-    }
-    name               = name.section(QStringLiteral("（"), 0, 0);
-    if (ENTRIES.contains(name)) {
-        return ENTRIES.value(name).toObject();
-    }
-    name.replace(QStringLiteral("持续伤害"), QStringLiteral("Dot"));
-    if (ENTRIES.contains(name)) {
-        return ENTRIES.value(name).toObject();
-    }
-    const auto parts = name.split(QStringLiteral("·"));
-    for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
-        if (ENTRIES.contains(*it)) {
-            return ENTRIES.value(*it).toObject();
-        }
+    const auto entries = catalog.value(Text(Info(specialization).code)).toObject();
+    const auto common = catalog.value("common").toObject();
+    name = name.section(QStringLiteral("（"), 0, 0);
+    name.replace("(持续伤害)", "(DOT)").replace("(Dot)", "(DOT)");
+    // A timed effect may have its own buff artwork, even for the same cast.
+    if (entries.contains(name)) return entries.value(name).toObject();
+    name.remove("(DOT)").remove("()");
+    if (name.endsWith("持续伤害")) name.chop(4);
+    name.replace("持续伤害", "Dot");
+
+    // Prefer the most specific variant, then its parent (e.g. 灭·破楼兰·一).
+    // Suffixes such as 神兵 are modifiers and must not override the skill.
+    while (!name.isEmpty()) {
+        if (entries.contains(name)) return entries.value(name).toObject();
+        if (common.contains(name)) return common.value(name).toObject();
+        const auto separator = name.lastIndexOf(u'·');
+        if (separator < 0) break;
+        name.truncate(separator);
     }
     return {};
 }
 
-void Frame(QPainter &painter, const QRect &rect, bool selected, bool focus, const QColor &accent, bool show_check = true)
+QColor IconEdge(const QWidget *owner)
 {
+    return theme::Blend(QColor("#323943"), theme::AccentColor(owner), .48);
+}
+
+void PaintFramedIcon(QPainter &painter, const QRect &bounds, const QIcon &icon, const QPen &edge, bool selected)
+{
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF outline = QRectF(bounds).adjusted(.5, .5, -.5, -.5);
+    QPainterPath clip;
+    clip.addRoundedRect(outline, 5, 5);
+    painter.setClipPath(clip, Qt::IntersectClip);
+    painter.fillRect(bounds, QColor("#1c232b"));
+    const auto opacity = painter.opacity();
+    if (!selected) painter.setOpacity(opacity * .55);
+    PaintGameIcon(painter, bounds, icon, !selected);
+    painter.restore();
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
     painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(selected ? accent : QColor(72, 77, 88), selected ? 1.5 : 1));
-    painter.drawRoundedRect(rect.adjusted(1, 1, -2, -2), 5, 5);
-    if (selected && show_check) {
-        painter.fillRect(QRect(rect.right() - 12, rect.bottom() - 12, 11, 11), accent);
-        painter.setPen(QPen(QColor(30, 32, 36), 2));
-        painter.drawPolyline(QPolygon{ QPoint(rect.right() - 10, rect.bottom() - 7),
-                                       QPoint(rect.right() - 7, rect.bottom() - 4),
-                                       QPoint(rect.right() - 3, rect.bottom() - 10) });
-    }
-    if (focus) {
-        painter.setPen(QPen(accent.lighter(115), 1));
-        painter.drawRoundedRect(rect.adjusted(3, 3, -4, -4), 3, 3);
-    }
+    painter.setPen(edge);
+    painter.drawRoundedRect(outline, 5, 5);
+    painter.restore();
 }
 
 } // namespace
+
+void PaintChoiceIcon(QPainter &painter, const QRect &bounds, const QIcon &icon, const QWidget *owner, bool selected)
+{
+    const bool active = owner->hasFocus() || owner->underMouse();
+    const auto edge = active ? theme::AccentColor(owner) : (selected ? IconEdge(owner) : QColor("#48515c"));
+    PaintFramedIcon(painter, bounds, icon, QPen(edge, owner->hasFocus() ? 1.5 : 1.), selected);
+}
+
+QIcon SkillDamageIcon(Specialization school, const QString &name, const QWidget *owner, int size)
+{
+    if (size <= 0) return {};
+    const auto ratio = owner->devicePixelRatioF();
+    const auto edge = IconEdge(owner);
+    const auto key = QStringLiteral("jx3dps-skill-%1-%2-%3-%4-%5")
+                         .arg(int(school)).arg(size).arg(ratio).arg(edge.name(), name);
+    QPixmap framed;
+    if (!QPixmapCache::find(key, &framed)) {
+        const auto artwork = GameIcon(school, name);
+        if (artwork.isNull()) return {};
+        framed = QPixmap(QSize(size, size) * ratio);
+        framed.setDevicePixelRatio(ratio);
+        framed.fill(Qt::transparent);
+        QPainter painter(&framed);
+        PaintFramedIcon(painter, QRect(0, 0, size, size), artwork, QPen(edge, 1.), true);
+        painter.end();
+        QPixmapCache::insert(key, framed);
+    }
+    return QIcon(framed);
+}
 
 void PaintGameIcon(QPainter &painter, const QRect &bounds, const QIcon &icon, bool grayscale)
 {
@@ -122,17 +162,13 @@ void PaintGameIcon(QPainter &painter, const QRect &bounds, const QIcon &icon, bo
         }
         pixmap = cached;
     }
-    // Trim the frame baked into the artwork before fitting the control's rounded interior.
-    const qreal  HORIZONTAL = pixmap.width() / 16.0;
-    const qreal  VERTICAL   = pixmap.height() / 16.0;
-    const auto   SOURCE     = QRectF(pixmap.rect()).adjusted(HORIZONTAL, VERTICAL, -HORIZONTAL, -VERTICAL);
     QPainterPath clip;
     clip.addRoundedRect(QRectF(bounds), 3, 3);
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.setClipPath(clip, Qt::IntersectClip);
-    painter.drawPixmap(QRectF(bounds), pixmap, SOURCE);
+    painter.drawPixmap(bounds, pixmap, pixmap.rect());
     painter.restore();
 }
 
@@ -190,26 +226,36 @@ private:
 };
 } // namespace
 
-static QIcon AtlasIcon(const QString &key)
+static QIcon Artwork(const QString &key)
 {
+    static const int initialized = Resources::InitResources();
+    Q_UNUSED(initialized);
     static const IconAtlas atlas(":/desktop/season50_icons");
-    const auto icon = atlas.Lookup(key);
-    return icon.isNull() ? QIcon{} : QIcon(icon);
+    const QString cacheKey = QStringLiteral("jx3dps-artwork-") + key;
+    QPixmap image;
+    if (!QPixmapCache::find(cacheKey, &image)) {
+        if (!image.load(QStringLiteral(":/resources/images/JX3/Icons/%1.png").arg(key)) &&
+            !image.load(QStringLiteral(":/desktop/team/%1.png").arg(key))) {
+            image = atlas.Lookup(key);
+            if (image.isNull()) image = EquipmentIconAtlas().Lookup(key);
+        }
+        if (image.isNull()) return {};
+        image = IconArtwork(image);
+        QPixmapCache::insert(cacheKey, image);
+    }
+    return QIcon(image);
 }
 
 QIcon GameIcon(int id)
 {
-    static const int initialized = Resources::InitResources();
-    Q_UNUSED(initialized);
-    const auto path = QStringLiteral(":/resources/images/JX3/Icons/%1.png").arg(id);
-    return QFile::exists(path) ? QIcon(path) : AtlasIcon(QString::number(id));
+    return Artwork(QString::number(id));
 }
 
 QIcon GameIcon(Specialization specialization, const QString &name)
 {
     const auto ENTRY = Entry(specialization, name);
     if (name == ClassName(specialization) && static_cast<int>(specialization) >= 0) {
-        return AtlasIcon(Text(School(specialization).code));
+        return Artwork(Text(School(specialization).code));
     }
     return ENTRY.isEmpty() ? QIcon{} : GameIcon(ENTRY.value("Icon").toInt());
 }
@@ -235,11 +281,12 @@ void IconCheckBox::paintEvent(QPaintEvent *)
     if (!isEnabled()) {
         painter.setOpacity(0.4);
     }
-    PaintGameIcon(painter, rect().adjusted(4, 4, -4, -4), icon(), !isChecked());
-    if (!isChecked()) {
-        painter.fillRect(rect().adjusted(4, 4, -4, -4), QColor(0, 0, 0, 45));
+    PaintChoiceIcon(painter, rect().adjusted(4, 4, -4, -4), icon(), this, isChecked());
+    if (isChecked()) {
+        painter.fillRect(QRect(width() - 13, height() - 13, 11, 11), theme::AccentColor(this));
+        painter.setPen(QPen(theme::AccentText(), 2));
+        painter.drawPolyline(QPolygon{{width() - 11, height() - 8}, {width() - 8, height() - 5}, {width() - 4, height() - 11}});
     }
-    Frame(painter, rect(), isChecked(), hasFocus(), theme::AccentColor(this));
 }
 
 IconComboBox::IconComboBox(const QString &category, QWidget *parent, bool has_empty_choice) :
@@ -297,14 +344,10 @@ void IconComboBox::paintEvent(QPaintEvent *)
     if (!isEnabled()) {
         painter.setOpacity(0.4);
     }
-    const bool EMPTY = m_hasEmptyChoice && currentIndex() == 0;
-    const auto ICON  = itemIcon(EMPTY ? 1 : currentIndex());
-    if (EMPTY) {
-        painter.setOpacity(isEnabled() ? 0.38 : 0.2);
-    }
-    PaintGameIcon(painter, rect().adjusted(4, 4, -4, -4), ICON, EMPTY);
-    painter.setOpacity(isEnabled() ? 1 : 0.4);
-    Frame(painter, rect(), currentIndex() >= 0 && !EMPTY, hasFocus(), theme::AccentColor(this), false);
+    const bool empty = m_hasEmptyChoice && currentIndex() == 0 && itemIcon(0).isNull();
+    const int side = m_hasEmptyChoice ? std::min(width(), height()) : width() - 4;
+    const QRect bounds((width() - side) / 2, (height() - side) / 2, side, side);
+    PaintChoiceIcon(painter, bounds, itemIcon(empty ? 1 : currentIndex()), this, !empty);
 }
 
 void IconComboBox::showPopup()

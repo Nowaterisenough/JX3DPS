@@ -17,6 +17,8 @@
 #include "runtime_catalog.h"
 
 class QCheckBox;
+class QMenu;
+class QToolButton;
 class QPushButton;
 class EquipmentPanel;
 class QSpinBox;
@@ -28,7 +30,6 @@ class QComboBox;
 class QTabWidget;
 class QDialog;
 class QAction;
-class QTabBar;
 class QLabel;
 class CodeEditor;
 struct SimulationResult;
@@ -67,7 +68,14 @@ public:
     bool                            ImportAttributes(const QJsonObject &attributes, QString &error);
     void                            SetInputsEnabled(bool enabled);
     void                            ShowAttributeGains();
-    QWidget                        *TakeProfileBar();
+    QWidget                        *TakeComparison(QWidget *parent);
+    void                            ShowFlow();
+    void                            AttachRunBar(QWidget *bar);
+    void                            SetRunMenu(QMenu *menu);
+    void                            ShowProfiles();
+    int                             DurationFrames() const;
+    void                            SetEncounter(const JX3DPS::runtime::season50::Encounter &plan, const QString &source);
+    QString                         FlowSource() const { return m_flowSource; }
     void                            SetAttributeGainResult(const SimulationResult &result);
     void                            ClearAttributeGains();
     void                            SetGainMacroMatches(bool matches);
@@ -90,6 +98,7 @@ signals:
 
 private:
     std::map<std::string, std::string> SelectedPermanents(const QJsonObject &, desktop::Specialization) const;
+    bool                              eventFilter(QObject *watched, QEvent *event) override;
     void                              BindConfigurationInputs();
     void                              QueueRefresh();
     void                              SetCheckBox(QCheckBox *input, bool checked);
@@ -109,11 +118,13 @@ private:
     bool            ValidateLoadout(const QJsonObject &state, const QJsonObject &values,
                                     desktop::Specialization spec, QString &error) const;
     void            UpdateFlowMacro();
+    QDialog        *m_flowDialog;
+    QToolButton    *m_runMenu;
     QWidget        *m_profileBar;
     QWidget        *m_attributePane;
     desktop::GameAttributePanel              *m_gameAttributes;
     desktop::AttributeGainsPanel             *m_gameGains;
-    QTabBar                                  *m_permanentsInPanel;
+    QWidget                                  *m_permanentViewport = nullptr;
     QDialog                                  *m_attributeEditor;
     QDialog                                  *m_equipmentDialog;
     EquipmentPanel                           *m_equipment;
@@ -137,6 +148,7 @@ private:
     desktop::FlowTimelineEditor              *m_flowTimeline;
     QLabel                                   *m_flowStatus;
     QJsonObject                               m_flowValues;
+    QJsonObject                               m_encounter;
     std::vector<JX3DPS::runtime::TargetEvent> m_flowEvents;
     QString                                   m_flowSource;
     QString                                   m_flowError;

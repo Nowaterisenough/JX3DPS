@@ -139,8 +139,10 @@ void BatchWorker::run()
             auto       increments =
                 desktop::GainComparisonIncrements(m_gainMode);
             const auto CALCULATED =
-                JX3DPS::engine::Batch(m_engine.get(), m_config, m_program.source_text, m_options, true, m_calculateGains ? &increments : nullptr, m_hotspots);
+                JX3DPS::engine::Batch(m_engine.get(), m_config, m_program.source_text, m_options, true, m_calculateGains ? &increments : nullptr, m_hotspots, true);
             SimulationResult result{ CALCULATED.primary, m_options, timer.nsecsElapsed() / 1e9, false };
+            result.dpsSeries = CALCULATED.dps_series;
+            result.histogram.assign(CALCULATED.histogram.begin(), CALCULATED.histogram.end());
             result.gainsRequested  = m_calculateGains;
             result.gainMode        = m_gainMode;
             result.skillsCollected = true;
@@ -195,7 +197,8 @@ void BatchWorker::run()
             CombatEvents events;
             stats.Add(simulation.TotalDamage([&](const runtime::DamageIntent &hit, JX3DPS::value_t damage) {
                 skill_totals[0].at(hit.skill).Add(damage, hit.outcome);
-                events.push_back({ hit.frame, hit.skill, skillNames.at(hit.skill), damage, static_cast<int>(hit.outcome), hit.sequence });
+                events.push_back({ hit.frame, hit.skill, skillNames.at(hit.skill), damage, static_cast<int>(hit.outcome), hit.sequence,
+                                   config.encounter.targets.empty() ? QString{} : QString::fromStdString(config.encounter.targets.at(hit.target).name) });
             }), 0);
             std::size_t mutation_cursor = 0;
             buffs += ReadBuffEvents(simulation.Log().Mutations(), mutation_cursor, SPECIALIZATION);

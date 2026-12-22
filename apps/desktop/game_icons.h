@@ -16,7 +16,11 @@ namespace desktop {
 class ChoicePopup;
 QIcon   GameIcon(int id);
 QIcon   GameIcon(Specialization specialization, const QString &name);
+QIcon   SkillDamageIcon(Specialization school, const QString &name, const QWidget *owner, int size);
 QString GameDescription(Specialization specialization, const QString &name);
+inline constexpr int MinimumLoadoutIcon = 30;
+inline constexpr int MaximumLoadoutIcon = 40;
+void    PaintChoiceIcon(QPainter &painter, const QRect &bounds, const QIcon &icon, const QWidget *owner, bool selected);
 void    PaintGameIcon(QPainter &painter, const QRect &bounds, const QIcon &icon, bool grayscale = false);
 
 class IconCheckBox : public QCheckBox

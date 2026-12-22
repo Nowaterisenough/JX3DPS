@@ -29,7 +29,7 @@ public:
         switch (index.column()) {
             case 0: return event.frame;
             case 1: return QString::number(JX3DPS::FramesToSeconds(event.frame), 'f', 4);
-            case 2: return event.name;
+            case 2: return event.target.isEmpty() ? event.name : event.name + "  ·  " + event.target;
             case 3: return event.damage;
             case 4: return event.outcome == 1 ? tr("会心") : event.outcome == 0 ? tr("命中") : event.outcome == 4 ? tr("识破") : tr("未命中");
             case 5: return event.sequence;

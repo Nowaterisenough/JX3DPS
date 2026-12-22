@@ -13,6 +13,7 @@ struct CombatEvent
     qint64  damage   = 0;
     int     outcome  = 0;
     quint32 sequence = 0;
+    QString target;
 };
 
 using CombatEvents = QVector<CombatEvent>;

@@ -61,6 +61,7 @@ public:
     int     tier          = 0;
     int     selectedCount = 0;
     bool    candidate     = false;
+    bool    compact       = false;
 
     QSize sizeHint() const override { return { 56, 60 }; }
 
@@ -76,6 +77,18 @@ protected:
             painter.setPen(Qt::NoPen);
             painter.setBrush(QColor(isDown() ? "#253e54" : "#333943"));
             painter.drawRoundedRect(rect(), 6, 6);
+        }
+        if (compact) {
+            const int size = std::min(iconSize().width(), height());
+            const int side = isDown() ? size - 2 : size;
+            const QRect icon(2 + (size - side) / 2, (height() - side) / 2, side, side);
+            PaintChoiceIcon(painter, icon, artwork, this, selectedCount != 0);
+            painter.setPen(hasFocus() ? theme::AccentColor(this) : QColor("#d9e1eb"));
+            auto textFont = painter.font();
+            textFont.setPixelSize(12);
+            painter.setFont(textFont);
+            painter.drawText(rect().adjusted(size + 7, 0, 0, 0), Qt::AlignVCenter | Qt::TextWrapAnywhere, caption);
+            return;
         }
         const QRect CIRCLE((width() - 40) / 2, 2, 40, 40);
         painter.setPen(Qt::NoPen);
@@ -171,6 +184,7 @@ struct TalentPanel::Impl
         title->setStyleSheet(QStringLiteral("font-size: 11px; color: #a3a6ad;"));
         title->setToolTip(TalentCatalog().value("title").toString() + " / " + TalentPanel::DataVersion());
         header->addWidget(title, 1);
+        title->hide();
         auto *clear = new QToolButton(panel);
         clear->setObjectName(QStringLiteral("clearTalentPreview"));
         clear->setText(QStringLiteral("清空"));
@@ -373,14 +387,27 @@ void TalentPanel::SetColumns(int columns)
     for (const auto &slot : d->talentSlots) {
         d->slotsLayout->removeWidget(slot.button);
     }
-    d->slotsLayout->setAlignment(columns == 9 ? Qt::AlignTop : Qt::AlignTop | Qt::AlignLeft);
+    d->slotsLayout->setAlignment(columns == 3 ? Qt::Alignment{} : Qt::AlignTop);
     for (int column = 0; column < std::max(columns, d->slotsLayout->columnCount()); ++column) {
-        d->slotsLayout->setColumnStretch(column, columns == 9 && column < columns ? 1 : 0);
+        d->slotsLayout->setColumnStretch(column, column < columns ? 1 : 0);
     }
     for (int index = 0; std::cmp_less(index, d->talentSlots.size()); ++index) {
-        d->slotsLayout->addWidget(d->talentSlots[index].button, index / columns, index % columns, Qt::AlignHCenter);
+        auto *button = d->talentSlots[index].button;
+        button->compact = columns == 3;
+        if (button->compact) {
+            button->setIconSize({MinimumLoadoutIcon, MinimumLoadoutIcon});
+            button->setMinimumSize(62, MinimumLoadoutIcon);
+            button->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+            button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+        } else button->setFixedSize(56, 60);
+        d->slotsLayout->addWidget(button, index / columns, index % columns, button->compact ? Qt::Alignment{} : Qt::AlignHCenter);
     }
     updateGeometry();
+}
+
+void TalentPanel::SetSlotIconSize(int side)
+{
+    for (const auto &slot : d->talentSlots) slot.button->setIconSize({side, side});
 }
 
 QWidget *TalentPanel::HeaderWidget() const

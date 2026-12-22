@@ -1,4 +1,6 @@
 #include "workbench.h"
+#include "overview.h"
+#include "encounter_panel.h"
 #include "release_updater.h"
 
 #include <algorithm>
@@ -45,6 +47,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 #include "code_editor/code_editor.h"
 #include "code_editor/debug_toolbar.h"
@@ -123,7 +126,7 @@ QString MacroHelp(desktop::Specialization specialization)
         "<pre>macro 起手\n/use 风·灭虚\n/switch 常规循环\n\nmacro 常规循环\n/cast %2</pre>"
         "<p>编辑时可用宏名下拉框定位代码，不改变起始宏。点宏名左侧的箭头可折叠或展开一段，"
         "「编辑」菜单可折叠或展开全部。查找或调试到隐藏行时会自动展开。</p>"
-        "<p>调试时上方显示实际切换路径，末尾高亮的是当前宏。悬停查看切换帧和来源行。"
+        "<p>调试时底部显示实际切换路径，末尾高亮的是当前宏。悬停查看切换帧和来源行。"
         "/scast 和 /sfcast 在同一场里切回原宏时不会重置。</p>"
         "<h3>主动装备</h3><p>输入 /use 和空格，选择腰坠特效名或本心法的橙武名。支持与 /cast 相同的条件，"
         "例如 <code>/use [tlife&lt;0.5] 风·灭虚</code>。穿上对应的特效腰坠或橙武即可使用，卸下后自动跳过该行。</p>")
@@ -145,7 +148,7 @@ QString MacroHelp(desktop::Specialization specialization)
         html += QStringLiteral("<tr><td>%1</td><td>%2</td></tr>").arg(Name(CATALOG.buffs[slot].name), Name(CATALOG.buffAliases[slot]));
     }
     html += QStringLiteral("</table><h3>当前心法默认宏</h3><pre>") +
-            defaultSource.toHtmlEscaped() + QStringLiteral("</pre>");
+            desktop::Text(desktop::School(specialization).default_macro).toHtmlEscaped() + QStringLiteral("</pre>");
     return html;
 }
 } // namespace
@@ -158,10 +161,13 @@ struct Workbench::Impl
     QWidget                *homePage;
     QWidget                *homeEditor;
     QScrollArea            *configurationScroll;
-    QSplitter              *body;
+    QGridLayout            *body;
     QWidget                *runControls;
-    QWidget                *outputPanel;
-    QWidget                *profiles;
+    desktop::ResultOverview *outputPanel;
+    QWidget                *comparison;
+    QFrame                 *skillCard;
+    QFrame                 *encounter;
+    desktop::SkillBreakdown *breakdown;
     QToolBar               *traceTools;
     QLabel                 *traceHint;
     QWidget                *statusBar;
@@ -216,16 +222,13 @@ struct Workbench::Impl
     QLabel                             *macroStatus;
     QStringList                         macroItems;
     bool                                checkingMacro = false;
-    QLabel                             *meanDps;
-    QLabel                             *outputDetails;
-    QLabel                             *dpsRange;
     bool                                staleResult = false;
     bool                                hasBatchResult = false;
     QJsonObject                         lastInputs;
-    QString                             lastMacro, lastSummary;
+    QString                             lastMacro;
     QDialog                            *helpDialog;
     QLabel                             *result;
-    QLabel                             *documentLabel;
+    QToolButton                        *documentLabel;
     QProgressBar                       *progress;
     QPushButton                        *cancel;
     QTimer                             *progressTimer;
@@ -263,6 +266,11 @@ struct Workbench::Impl
         badge->setStyleSheet(QStringLiteral("QToolButton { background:#323347; border:none; color:#b8c2ff; font-weight:600; }"
                                             "QToolButton:hover { background:#40435a; }"));
         badge->hide();
+        if (!window->findChild<QWidget *>("windowTitleBar")) {
+            auto *name = new QLabel(QStringLiteral("JX3DPS"));
+            name->setStyleSheet("font-size:19px; font-weight:700; padding-left:18px;");
+            shell->navigation->left->addWidget(name);
+        }
         shell->navigation->left->addWidget(badge, 0, Qt::AlignVCenter);
         shell->navigation->left->addSpacing(12);
         window->AddIgnoreWidget(badge);
@@ -282,33 +290,31 @@ struct Workbench::Impl
         root->addWidget(shell);
         homePage = new QWidget(central);
         homePage->setObjectName(QStringLiteral("simulationPage"));
-        auto *home_layout = new QVBoxLayout(homePage);
-        home_layout->setContentsMargins(0, 0, 0, 0);
-        home_layout->setSpacing(6);
-        auto *run_bar = runBar = new QFrame(homePage);
-        run_bar->setObjectName("runBar");
-        auto *bar = new QHBoxLayout(run_bar);
-        bar->setContentsMargins(12, 8, 10, 8);
-        bar->setSpacing(16);
-        home_layout->addWidget(run_bar);
-        body = new QSplitter(Qt::Horizontal, homePage);
-        body->setObjectName(QStringLiteral("bodySplitter"));
-        body->setChildrenCollapsible(false);
-        home_layout->addWidget(body, 1);
+        body = new QGridLayout(homePage);
+        body->setContentsMargins(0, 0, 0, 0);
+        body->setSpacing(12);
+        body->setColumnStretch(0, 23);
+        body->setColumnStretch(1, 41);
+        body->setColumnStretch(2, 36);
+        body->setRowStretch(1, 53);
+        body->setRowStretch(2, 47);
         shell->pages->addWidget(homePage);
-        configurationScroll = new QScrollArea(body);
+        configurationScroll = new QScrollArea(homePage);
         configurationScroll->setObjectName(QStringLiteral("configurationScroll"));
         configurationScroll->setFrameShape(QFrame::NoFrame);
         configurationScroll->setWidgetResizable(true);
-        configurationScroll->setMinimumWidth(664);
-        configurationScroll->setMaximumWidth(760);
-        configurationScroll->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        configurationScroll->setMinimumWidth(276);
+        configurationScroll->setMaximumWidth(362);
         options = new SimulationOptions;
         configurationScroll->setWidget(options);
-        profiles = options->TakeProfileBar();
-        profiles->setMaximumWidth(590);
-        bar->addWidget(profiles, 1);
-        bar->addStretch();
+        comparison = options->TakeComparison(homePage);
+        body->addWidget(configurationScroll, 0, 0, 3, 1);
+        body->addWidget(comparison, 1, 1);
+        auto *run_bar = runBar = new QFrame;
+        run_bar->setObjectName("runBar");
+        auto *bar = new QHBoxLayout(run_bar);
+        bar->setContentsMargins(0, 0, 0, 0);
+        options->AttachRunBar(run_bar);
         runControls = new QWidget(run_bar);
         runControls->setObjectName("runControls");
         auto *run_controls = new QHBoxLayout(runControls);
@@ -318,8 +324,8 @@ struct Workbench::Impl
         debugPosition = new QLabel(run_bar);
         debugPosition->setObjectName("debugPosition");
         debugPosition->setStyleSheet(QStringLiteral("color: #82c8ff; font-size: 13px;"));
-        bar->addWidget(debugPosition);
-        run_bar->setFixedHeight(54);
+        bar->addWidget(debugPosition, 0, Qt::AlignRight);
+        run_bar->setFixedHeight(42);
 
         options->setObjectName(QStringLiteral("simulationOptions"));
         options->setStyleSheet(QStringLiteral("QWidget { font-size: 13px; }"
@@ -330,17 +336,13 @@ struct Workbench::Impl
         configuration_font.setPixelSize(13);
         configuration_font.setWeight(QFont::Normal);
         options->setFont(configuration_font);
-        options->setMinimumSize(610, 0);
+        options->setMinimumSize(250, 0);
         options->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-        homeEditor = new QWidget(body);
+        homeEditor = new QWidget(homePage);
         homeEditor->setMinimumWidth(280);
         auto *home_editor_layout = new QVBoxLayout(homeEditor);
         home_editor_layout->setContentsMargins(0, 0, 0, 0);
-        body->setHandleWidth(12);
-        body->setSizes({ 664, 496 });
-        body->setStretchFactor(0, 0);
-        body->setStretchFactor(1, 1);
-
+        body->addWidget(homeEditor, 2, 1);
         auto action = [&](const QString &label, const char *name, const QKeySequence &shortcut, auto callback) {
             auto *item = new QAction(label, window);
             item->setObjectName(QString::fromLatin1(name));
@@ -356,73 +358,91 @@ struct Workbench::Impl
         auto *check = action(QStringLiteral("检查宏"), "checkMacro", QKeySequence(Qt::CTRL | Qt::Key_Return), [this] {
             CheckMacro();
         });
-        traceAction = action(QStringLiteral("记录单场"), "singleTrace", {}, [this] { StartBatch(true); });
+        traceAction = action(QStringLiteral("单场运行"), "singleTrace", {}, [this] { StartBatch(true); });
         exportAction = action(QStringLiteral("导出伤害 CSV"), "exportTrace", {}, [this] { ExportTrace(); });
         exportAction->setEnabled(false);
         auto *clear_breakpoints =
             action(QStringLiteral("清除断点"), "clearBreakpoints", {}, [this] { editor->ClearAllBreakpoints(); });
 
-        auto *macro_panel = new desktop::HeaderGroupBox(QStringLiteral("循环宏"));
-        editorPage        = macro_panel;
-        editorPage->setObjectName(QStringLiteral("macroPanel"));
-        editorPage->setStyleSheet(
-            QStringLiteral("QGroupBox#macroPanel { margin-top: %1px; } QGroupBox#macroPanel::title { top: 5px; }")
-                .arg(desktop::AttributeHeaderHeight + desktop::AttributeHeaderSpacing));
-        auto *macro_header = macro_panel->HeaderActions(desktop::AttributeHeaderHeight);
-        auto *open_help    = new QToolButton;
-        open_help->setObjectName(QStringLiteral("openMacroHelp"));
-        open_help->setText(QStringLiteral("宏语法…"));
-        open_help->setToolTip(QStringLiteral("打开独立的宏语法帮助窗口，不切走当前页面或中断调试"));
-        macro_header->addWidget(open_help);
-        focusEditor = new QToolButton(macro_panel);
-        focusEditor->setObjectName("focusMacro");
+        using desktop::card::Symbol;
+        editorPage = new QGroupBox;
+        editorPage->setObjectName("macroPanel");
+        editorPage->setAccessibleName(tr("循环宏"));
+        desktop::card::SetFont(editorPage);
+        auto *editor_layout = new QVBoxLayout(editorPage);
+        editor_layout->setContentsMargins(0, 0, 0, 0);
+        editor_layout->setSpacing(0);
+        auto *heading = new QFrame(editorPage);
+        heading->setObjectName("groupHeaderActions");
+        heading->setFixedHeight(43);
+        heading->setStyleSheet("QFrame#groupHeaderActions{border:0;border-bottom:1px solid #2a2f36;}");
+        auto *macro_header = new QHBoxLayout(heading);
+        macro_header->setContentsMargins(18, 0, 12, 0);
+        macro_header->setSpacing(0);
+        desktop::card::Title(macro_header, Symbol::Terminal, tr("循环宏"));
+        editor_layout->addWidget(heading);
+        const auto iconButton = [](QWidget *parent, const char *name, const QString &label, Symbol symbol) {
+            auto *button = new QToolButton(parent);
+            button->setObjectName(name);
+            button->setProperty("cardAction", true);
+            button->setAccessibleName(label);
+            button->setToolTip(label);
+            button->setIcon(desktop::card::Icon(symbol));
+            button->setIconSize({17, 17});
+            button->setFixedSize(32, 28);
+            return button;
+        };
+        auto *restore = iconButton(heading, "restoreMacro", tr("恢复默认宏"), Symbol::Reset);
+        QObject::connect(restore, &QToolButton::clicked, newAction, &QAction::trigger);
+        QObject::connect(newAction, &QAction::enabledChanged, restore, &QWidget::setEnabled);
+        auto *copy = iconButton(heading, "copyMacro", tr("复制宏"), Symbol::Copy);
+        QObject::connect(copy, &QToolButton::clicked, window, [this, copy] {
+            QApplication::clipboard()->setText(editor->toPlainText());
+            copy->setIcon(desktop::card::Icon(Symbol::Check, desktop::theme::AccentColor(copy)));
+            QTimer::singleShot(1100, copy, [copy] { copy->setIcon(desktop::card::Icon(Symbol::Copy)); });
+        });
+        focusEditor = iconButton(heading, "focusMacro", tr("专注编辑"), Symbol::Expand);
         focusEditor->setCheckable(true);
-        focusEditor->setText(QStringLiteral("专注编辑"));
-        focusEditor->setToolTip(QStringLiteral("收起左侧配置区，再次点击恢复双栏"));
-        macro_header->addWidget(focusEditor);
         QObject::connect(focusEditor, &QToolButton::toggled, window, [this](bool focus) {
-            configurationScroll->setVisible(!focus);
-            focusEditor->setText(focus ? QStringLiteral("恢复双栏") : QStringLiteral("专注编辑"));
+            LayoutEditor(focus || simToolbar->IsDebugModeEnabled());
+            focusEditor->setIcon(desktop::card::Icon(focus ? Symbol::Collapse : Symbol::Expand));
+            focusEditor->setToolTip(focus ? tr("退出专注编辑") : tr("专注编辑"));
+            focusEditor->setAccessibleName(focusEditor->toolTip());
             editor->setFocus();
             UpdateControls();
         });
         home_editor_layout->addWidget(editorPage, 1);
-        outputPanel = new QFrame(homeEditor);
-        outputPanel->setObjectName("outputPanel");
-        home_editor_layout->addWidget(outputPanel);
-        auto *editor_layout = new QVBoxLayout(editorPage);
-        editor_layout->setContentsMargins(8, 16, 8, 8);
-        editor_layout->setSpacing(5);
-        auto *files = new QToolBar(editorPage);
-        files->setStyleSheet(QStringLiteral("QToolButton { padding: 4px; }"));
-        auto *macro_files = new QToolButton(files);
-        macro_files->setObjectName("macroFiles");
-        macro_files->setText(QStringLiteral("宏文件"));
-        macro_files->setPopupMode(QToolButton::InstantPopup);
-        auto *file_menu = new QMenu(macro_files);
-        file_menu->addActions({ newAction, openAction, save, save_as });
-        macro_files->setMenu(file_menu);
-        files->addWidget(macro_files);
-        auto *more = new QToolButton(files);
-        more->setObjectName(QStringLiteral("macroMore"));
-        more->setText(QStringLiteral("编辑"));
+        outputPanel = new desktop::ResultOverview(homePage);
+        body->addWidget(outputPanel, 1, 2);
+        auto *document_info = new QFrame(editorPage);
+        document_info->setObjectName("macroFooter");
+        document_info->setFixedHeight(32);
+        document_info->setStyleSheet("QFrame#macroFooter{border:0;border-top:1px solid #2a2f36;}");
+        auto *document_info_layout = new QHBoxLayout(document_info);
+        document_info_layout->setContentsMargins(17, 0, 17, 0);
+        document_info_layout->setSpacing(5);
+        documentLabel = new QToolButton(document_info);
+        documentLabel->setObjectName("macroFiles");
+        documentLabel->setProperty("cardAction", true);
+        documentLabel->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        documentLabel->setIconSize({14, 14});
+        documentLabel->setPopupMode(QToolButton::InstantPopup);
+        documentLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        auto *file_menu = new QMenu(documentLabel);
+        file_menu->addActions({newAction, openAction, save, save_as});
+        documentLabel->setMenu(file_menu);
+        document_info_layout->addWidget(documentLabel);
+        auto *more = iconButton(document_info, "macroMore", tr("编辑与检查"), Symbol::More);
         more->setPopupMode(QToolButton::InstantPopup);
         auto *menu = new QMenu(more);
         more->setMenu(menu);
-        auto *editor_tools = new QHBoxLayout;
-        editor_tools->setSpacing(4);
-        files->addWidget(more);
-        files->addSeparator();
-        files->addAction(check);
-        editor_tools->addWidget(files, 1);
-        editor_layout->addLayout(editor_tools);
-        auto *document_info        = new QWidget(editorPage);
-        auto *document_info_layout = new QHBoxLayout(document_info);
-        document_info_layout->setContentsMargins(0, 0, 0, 0);
-        documentLabel = new QLabel(editorPage);
-        documentLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        documentLabel->setStyleSheet(QStringLiteral("color: #92929d; padding: 2px;"));
-        document_info_layout->addWidget(documentLabel, 1);
+        menu->addAction(check);
+        menu->addSeparator();
+        auto *open_help = iconButton(document_info, "openMacroHelp", tr("宏语法"), Symbol::Help);
+        for (auto *button : {more, open_help}) {
+            button->setIconSize({15, 15});
+            button->setFixedSize(23, 23);
+        }
         macroNavigator = new desktop::TextComboBox(document_info);
         macroNavigator->setObjectName(QStringLiteral("macroNavigator"));
         macroNavigator->setAccessibleName(QStringLiteral("当前宏"));
@@ -434,7 +454,6 @@ struct Workbench::Impl
         macroPath = new MacroPathLabel(document_info);
         macroPath->hide();
         document_info_layout->addWidget(macroPath, 1);
-        editor_layout->addWidget(document_info);
         auto *macro_editor = new MacroEditor(editorPage);
         macro_editor->itemEnabled = [this](const QString &name) { return options->IsItemEnabled(name); };
         editor             = macro_editor;
@@ -460,14 +479,24 @@ struct Workbench::Impl
             if (!editor->isReadOnly()) SelectMacroAt(editor->textCursor().blockNumber() + 1);
         });
         editor->setObjectName(QStringLiteral("macroEditor"));
-        editor->setFont(Resources::MonoFont());
+        auto codeFont = Resources::MonoFont();
+#if defined(Q_OS_MACOS)
+        codeFont.setFamilies({"Menlo", "Monaco", "PingFang SC"});
+#else
+        codeFont.setFamilies({"Consolas", "Monaco", "Microsoft YaHei"});
+#endif
+        codeFont.setPixelSize(13);
+        editor->setFont(codeFont);
+        editor->document()->setDefaultFont(codeFont);
+        editor->SetCurrentLineColor(QColor("#182029"));
+        editor->setStyleSheet("QPlainTextEdit#macroEditor {background:#12161b; border:0; padding:3px 0 0; border-radius:0; color:#edf1f6;}");
         editor->SetSyntaxType(CodeEditor::J_X3_MACRO);
         search = new MacroSearchBar(editor, editorPage);
         editor_layout->addWidget(search);
         macroSplit = new QSplitter(Qt::Vertical, editorPage);
         macroSplit->setObjectName(QStringLiteral("macroDebugSplitter"));
         macroSplit->setChildrenCollapsible(false);
-        editor->setMinimumHeight(150);
+        editor->setMinimumHeight(95);
         macroSplit->addWidget(editor);
         editor_layout->addWidget(macroSplit, 1);
         auto *find     = action(QStringLiteral("查找"), "findMacro", QKeySequence::Find, [this] {
@@ -523,25 +552,44 @@ struct Workbench::Impl
         problems->setMaximumHeight(135);
         problems->hide();
         editor_layout->addWidget(problems);
-        macroStatus = new QLabel(QStringLiteral("点击行号设置断点 · Ctrl+Space 补全"), editorPage);
-        macroStatus->setObjectName(QStringLiteral("macroStatus"));
+        macroStatus = new QLabel(document_info);
+        macroStatus->setObjectName("macroStatus");
         macroStatus->setTextFormat(Qt::PlainText);
-        macroStatus->setStyleSheet(QStringLiteral("color: #92929d; font-size: 12px;"));
-        macroStatus->setWordWrap(true);
-        editor_layout->addWidget(macroStatus);
+        macroStatus->setStyleSheet("color:#ef978f;font-size:12px;");
+        macroStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        document_info_layout->addWidget(macroStatus, 1);
+        document_info_layout->addStretch();
+        document_info_layout->addWidget(open_help);
+        document_info_layout->addWidget(more);
+        auto *lines = new QLabel;
+        lines->setObjectName("macroLineCount");
+        lines->setProperty("cardHint", true);
+        document_info_layout->addWidget(lines);
+        const auto updateLines = [lines](int n) { lines->setText(tr("%1 行").arg(n)); };
+        QObject::connect(editor, &QPlainTextEdit::blockCountChanged, lines, updateLines);
+        updateLines(editor->blockCount());
+        editor_layout->addWidget(document_info);
 
         simToolbar = new SimulationToolbar(runControls);
         simToolbar->setObjectName(QStringLiteral("simulationToolbar"));
-        simToolbar->setMinimumWidth(110);
+        simToolbar->setMinimumWidth(108);
         simToolbar->setMaximumWidth(140);
         debugToggle = simToolbar->findChild<QToolButton *>(QStringLiteral("debugButton"));
-        editor_tools->addWidget(debugToggle);
+        debugToggle->setText(tr("调试"));
+        debugToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        debugToggle->setIconSize({16,16});
+        debugToggle->setFixedSize(63, 28);
+        macro_header->addWidget(debugToggle);
+        macro_header->addSpacing(6);
+        macro_header->addWidget(restore);
+        macro_header->addWidget(copy);
+        macro_header->addWidget(focusEditor);
         // One command strip for both the normal and the focused editor.
         auto *auto_gain = new desktop::MagpieCheckButton;
         auto_gain->setObjectName("calculateInlineGains");
         auto_gain->setDefaultAction(options->GainsAction());
         auto_gain->setAccessibleName(QStringLiteral("模拟时自动计算属性收益"));
-        run_controls->addWidget(auto_gain);
+
         hotspotAction = new QAction(QStringLiteral("性能采样"), window);
         hotspotAction->setObjectName(QStringLiteral("collectFightHotspots"));
         hotspotAction->setCheckable(true);
@@ -549,12 +597,14 @@ struct Workbench::Impl
         auto *hotspot_button = new desktop::MagpieCheckButton;
         hotspot_button->setObjectName("samplePerformance");
         hotspot_button->setDefaultAction(hotspotAction);
-        run_controls->addWidget(hotspot_button);
-        auto *divider = new QFrame;
-        divider->setFrameShape(QFrame::VLine);
-        divider->setFixedHeight(22);
-        divider->setStyleSheet(QStringLiteral("color: #414149;"));
-        run_controls->addWidget(divider);
+        auto *runMenu = new QMenu(runControls);
+        runMenu->setObjectName("executionOptions");
+        for (auto *button : {auto_gain, hotspot_button}) {
+            auto *option = new QWidgetAction(runMenu);
+            option->setDefaultWidget(button);
+            runMenu->addAction(option);
+        }
+        options->SetRunMenu(runMenu);
         auto *record = recordButton = new QToolButton;
         record->setObjectName("singleTraceButton");
         record->setDefaultAction(traceAction);
@@ -562,34 +612,32 @@ struct Workbench::Impl
         run_controls->addWidget(record);
         run_controls->addWidget(simToolbar);
 
-        auto *output = new QHBoxLayout(outputPanel);
-        output->setContentsMargins(14, 12, 14, 12);
-        output->setSpacing(14);
-        auto *metric = new QVBoxLayout;
-        metric->setSpacing(2);
-        auto *caption = new QLabel(QStringLiteral("平均秒伤"));
-        caption->setProperty("muted", true);
-        metric->addWidget(caption);
-        meanDps = new QLabel(QStringLiteral("--"));
-        meanDps->setObjectName("meanDps");
-        meanDps->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        meanDps->setStyleSheet(QStringLiteral("font-size: 28px; font-weight: 600; color: #ededf1;"));
-        metric->addWidget(meanDps);
-        output->addLayout(metric);
-        auto *detail = new QVBoxLayout;
-        detail->setSpacing(4);
-        outputDetails = new QLabel(QStringLiteral("尚未运行"));
-        outputDetails->setObjectName("outputDetails");
-        outputDetails->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        outputDetails->setWordWrap(true);
-        dpsRange = new QLabel(QStringLiteral("运行后在「结果分析」查看各技能占比"));
-        dpsRange->setObjectName("dpsRange");
-        dpsRange->setProperty("muted", true);
-        dpsRange->setWordWrap(true);
-        dpsRange->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        detail->addWidget(outputDetails);
-        detail->addWidget(dpsRange);
-        output->addLayout(detail, 1);
+        skillCard = new QFrame(homePage);
+        skillCard->setObjectName("skillCard");
+        body->addWidget(skillCard, 2, 2);
+        desktop::card::SetFont(skillCard);
+        auto *skillLayout = new QVBoxLayout(skillCard);
+        skillLayout->setContentsMargins(18, 0, 18, 9);
+        skillLayout->setSpacing(0);
+        auto *skillTitle = new QHBoxLayout;
+        skillTitle->setSpacing(0);
+        desktop::card::Title(skillTitle, desktop::card::Symbol::Pie, tr("技能伤害"));
+        auto *all = new QToolButton;
+        all->setProperty("cardAction", true);
+        all->setIcon(desktop::card::Icon(desktop::card::Symbol::Arrow));
+        all->setIconSize({14, 14});
+        all->setLayoutDirection(Qt::RightToLeft);
+        all->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        all->setText(tr("查看全部"));
+        all->setFixedSize(72, 28);
+        skillTitle->addWidget(all);
+        skillTitle->addStrut(48);
+        skillLayout->addLayout(skillTitle);
+        breakdown = new desktop::SkillBreakdown(skillCard);
+        skillLayout->addWidget(breakdown, 1);
+        QObject::connect(all, &QToolButton::clicked, window, [this] { Navigate("skills"); });
+        encounter = new desktop::EncounterPanel(options, homePage);
+        body->addWidget(encounter, 0, 1, 1, 2);
 
         analysisDialog = new QDialog(window);
         analysisDialog->setWindowFlags(Qt::Widget);
@@ -1066,11 +1114,8 @@ struct Workbench::Impl
             hasBatchResult = false;
             lastMacro.clear();
             SetStale(false);
-            dpsRange->setText(QStringLiteral("运行后在「结果分析」查看各技能占比"));
-            outputDetails->setToolTip({});
-            outputDetails->setStyleSheet(QStringLiteral("font-size: 12px; color: #b7b7c1;"));
-            meanDps->setText(QStringLiteral("--"));
-            outputDetails->setText(QStringLiteral("心法已切换，请重新模拟"));
+            outputPanel->Clear();
+            breakdown->SetResult({}, documentClass);
             options->ClearAttributeGains();
             ShowStatus({});
             UpdateTitle();
@@ -1121,7 +1166,7 @@ struct Workbench::Impl
             }
         }
         auto editor_font = editor->font();
-        editor_font.setPixelSize(std::clamp(SETTINGS.value(QStringLiteral("appearance/editorSize"), 14).toInt(), 12, 20));
+        editor_font.setPixelSize(std::clamp(SETTINGS.value(QStringLiteral("appearance/editorSize"), 13).toInt(), 12, 20));
         editor->setFont(editor_font);
         settingsPage = BuildSettingsPage(false);
         aboutPage    = BuildSettingsPage(true);
@@ -1204,6 +1249,26 @@ struct Workbench::Impl
         progress->setStyleSheet(accentSheet);
         focusEditor->setStyleSheet(accentSheet);
         recordButton->setStyleSheet(accentSheet);
+        options->findChild<QLabel *>("selectedSpecializationName")->setStyleSheet(
+            QStringLiteral("color:%1;font-weight:600;font-size:16px").arg(accent.name()));
+        QPixmap debugIcon(32,32);
+        debugIcon.fill(Qt::transparent);
+        QPainter ink(&debugIcon);
+        ink.scale(2,2);
+        ink.setRenderHint(QPainter::Antialiasing);
+        ink.setPen(QPen(accent,1.4,Qt::SolidLine,Qt::RoundCap));
+        ink.drawRoundedRect(QRectF(4,4,8,10),4,4);
+        ink.drawLine(5,1,7,4);
+        ink.drawLine(11,1,9,4);
+        ink.drawLine(4,7,12,7);
+        for (int y : {5,9,13}) {
+            ink.drawLine(1,y,4,y);
+            ink.drawLine(12,y,15,y);
+        }
+        ink.end();
+        debugToggle->setIcon(QIcon(debugIcon));
+        debugToggle->setStyleSheet(QStringLiteral("QToolButton{color:%1;background:%2;font-family:'Inter','Arial','PingFang SC','Microsoft YaHei';font-size:12px;padding:0 5px;border:0;} QToolButton:hover{background:#2b343f;}").arg(accent.name(),desktop::theme::Blend(QColor("#15191e"),accent,.12).name()));
+        if (!problems->rowCount()) documentLabel->setIcon(desktop::card::Icon(desktop::card::Symbol::Check, accent));
         if (focusedControl) focusedControl->setStyleSheet(accentSheet);
 
         // Native dialogs and item popups do not inherit the window's palette through QSS.
@@ -1507,9 +1572,13 @@ struct Workbench::Impl
         const auto area = shell->pages->rect();
         const bool inlineRun = batch && shell->pages->currentWidget() == homePage;
         statusBar->setAttribute(Qt::WA_TransparentForMouseEvents, !batch);
-        if (inlineRun) {
-            statusBar->setGeometry(0, 0, area.width(), runBar->height());
+        if (inlineRun && runBar->isVisible()) {
+            progress->setFixedWidth(qMax(80, runBar->width()-cancel->sizeHint().width()-52));
+            result->hide();
+            statusBar->setGeometry(QRect(runBar->mapTo(shell->pages, QPoint()),runBar->size()));
         } else {
+            result->show();
+            progress->setFixedWidth(190);
             const int controls = (progress->isHidden() ? 0 : progress->width() + 12) +
                                  (cancel->isHidden() ? 0 : cancel->sizeHint().width() + 12);
             const int w = std::min(area.width(), batch ? 820 : result->sizeHint().width() + controls + 32);
@@ -1537,7 +1606,7 @@ struct Workbench::Impl
     {
         staleResult = stale;
         simToolbar->SetStale(stale);
-        outputDetails->setStyleSheet(stale ? QStringLiteral("color: #f5bb6b;") : QString{});
+        outputPanel->SetStale(stale);
     }
 
     void CheckResultInputs()
@@ -1549,29 +1618,13 @@ struct Workbench::Impl
         const bool stale = !sameMacro || lastInputs != options->Snapshot();
         if (stale == staleResult) return;
         SetStale(stale);
-        outputDetails->setText(stale ? QStringLiteral("上次结果 · 输入已修改") : lastSummary);
     }
 
     void UpdateOutput(const SimulationResult &stats)
     {
-        meanDps->setText((stats.stats.count != 0u) ? QString::number(stats.MeanDps(), 'f', 1) : QStringLiteral("--"));
-        lastSummary = QStringLiteral("%1 · %2 · %3 次 · %4")
-                .arg(desktop::ClassName(documentClass))
-                .arg(stats.Complete() ? (stats.trace ? QStringLiteral("单次记录") : QStringLiteral("已完成")) : QStringLiteral("已取消"))
-                .arg(stats.stats.count)
-                .arg(FormatElapsed(stats.elapsedSeconds));
         SetStale(false);
-        outputDetails->setText(lastSummary);
-        dpsRange->setText(stats.stats.count
-            ? QStringLiteral("最低 %1   ·   最高 %2")
-                  .arg(stats.stats.min_damage / stats.FightSeconds(), 0, 'f', 1)
-                  .arg(stats.stats.max_damage / stats.FightSeconds(), 0, 'f', 1)
-            : QStringLiteral("没有已完成的战斗"));
-        outputDetails->setToolTip(QStringLiteral("%1 · 战斗时长 %2 秒 · %3")
-                                      .arg(desktop::ClassName(documentClass))
-                                      .arg(stats.FightSeconds())
-                                      .arg(stats.options.random_seed ? QStringLiteral("每场随机种子")
-                                                                     : QStringLiteral("固定种子 %1").arg(stats.options.seed)));
+        outputPanel->SetResult(stats, documentClass, FormatElapsed(stats.elapsedSeconds));
+        breakdown->SetResult(stats, documentClass);
         CheckResultInputs();
     }
 
@@ -1583,12 +1636,31 @@ struct Workbench::Impl
 
     void UpdateTitle()
     {
-        const auto NAME = filePath.isEmpty() ? QStringLiteral("未命名宏") : QFileInfo(filePath).fileName();
-        documentLabel->setText(
-            QStringLiteral("%1 · %2%3")
-                .arg(desktop::ClassName(documentClass), NAME, editor->document()->isModified() ? QStringLiteral(" *") : QString{}));
-        documentLabel->setToolTip(filePath.isEmpty() ? QStringLiteral("下次启动时恢复宏草稿和配置。") : filePath);
+        const bool isDefault = filePath.isEmpty() && !editor->document()->isModified() &&
+                               editor->toPlainText() == desktop::DefaultMacro(documentClass);
+        auto name = filePath.isEmpty() ? (isDefault ? tr("默认宏") : tr("未命名宏")) : QFileInfo(filePath).fileName();
+        if (editor->document()->isModified()) name += " *";
+        documentLabel->setText(documentLabel->fontMetrics().elidedText(name, Qt::ElideMiddle, 115));
+        documentLabel->setAccessibleName(tr("宏文件 · %1").arg(name));
+        documentLabel->setToolTip((filePath.isEmpty() ? name : filePath) + tr("\n新建、打开或保存宏") + '\n' + macroStatus->toolTip());
         window->setWindowTitle(QStringLiteral("JX3DPS"));
+    }
+
+    void LayoutEditor(bool focused)
+    {
+        if (focused == configurationScroll->isHidden()) return;
+        for (QWidget *panel : QList<QWidget *>{configurationScroll, comparison, outputPanel, skillCard, encounter})
+            panel->setVisible(!focused);
+        body->removeWidget(homeEditor);
+        if (focused) {
+            body->addWidget(homeEditor, 0, 0, 3, 3);
+            static_cast<QVBoxLayout *>(homeEditor->layout())->insertWidget(0, runBar);
+            runBar->show();
+        } else {
+            options->AttachRunBar(runBar);
+            runBar->show();
+            body->addWidget(homeEditor, 2, 1);
+        }
     }
 
     void UpdateControls()
@@ -1601,6 +1673,7 @@ struct Workbench::Impl
         if (!DEBUGGING) SelectMacroAt(editor->textCursor().blockNumber() + 1);
         completeAction->setEnabled(!DEBUGGING);
         options->SetInputsEnabled(!batch && !DEBUGGING);
+        encounter->setEnabled(!batch && !DEBUGGING);
         results->SetInputsEnabled(!batch && !DEBUGGING);
         newAction->setEnabled(!DEBUGGING);
         openAction->setEnabled(!DEBUGGING);
@@ -1619,10 +1692,7 @@ struct Workbench::Impl
         exportAction->setEnabled(!events.isEmpty());
         const bool DEBUG_MODE = simToolbar->IsDebugModeEnabled();
         runControls->setVisible(!DEBUG_MODE);
-        // Leave the center free for the independent debug window, even at
-        // minimum width. The macro viewport never has to host its controls.
-        profiles->setMaximumWidth(DEBUG_MODE ? 395 : 590);
-        outputPanel->setVisible(!DEBUG_MODE);
+        LayoutEditor(DEBUG_MODE || focusEditor->isChecked());
         UpdateReport();
         debugToggle->setEnabled(!batch);
         const bool OPENING_DETAILS = DEBUG_MODE && debugTabs->isHidden();
@@ -1696,9 +1766,13 @@ struct Workbench::Impl
             return;
         }
         const auto count = problems->rowCount();
+        macroStatus->setVisible(count > 0);
+        documentLabel->setIcon(desktop::card::Icon(count ? desktop::card::Symbol::Edit : desktop::card::Symbol::Check,
+            count ? QColor(desktop::theme::Error) : desktop::theme::AccentColor(documentLabel)));
         if (count) {
             macroStatus->setText(QStringLiteral("宏有 %1 处错误 · F8 下一处 · Shift+F8 上一处").arg(count));
             macroStatus->setToolTip(problems->item(0, 1)->text());
+            UpdateTitle();
             return;
         }
         QStringList parts{ QStringLiteral("语法检查通过") };
@@ -1709,7 +1783,8 @@ struct Workbench::Impl
                               .arg(QKeySequence(Qt::CTRL | Qt::Key_Space).toString(QKeySequence::NativeText));
         if (macroItems.isEmpty()) parts << hint;
         macroStatus->setText(parts.join(QStringLiteral(" · ")));
-        macroStatus->setToolTip(macroItems.isEmpty() ? hint : QStringLiteral("未穿戴时会跳过，可在「配装」中搜索并穿上对应的腰坠或橙武。\n") + hint);
+        macroStatus->setToolTip(parts.join(QStringLiteral(" · ")) + (macroItems.isEmpty() ? QString{} : '\n' + hint));
+        UpdateTitle();
     }
 
     void LocateProblem(int row)
@@ -1802,8 +1877,8 @@ struct Workbench::Impl
             message = results->EmptyMessage();
         } else if (!recorded) {
             message = batch && batch->IsRecording() ? QStringLiteral("正在准备战斗记录…")
-                      : batch ? QStringLiteral("当前批量模拟只保留汇总数据。结束后点击「记录单场」查看回放。")
-                              : QStringLiteral("在模拟工作台点击「记录单场」，即可查看时间轴、逐击伤害和增益。");
+                      : batch ? QStringLiteral("当前批量模拟只保留汇总数据。结束后点击「单场运行」查看回放。")
+                              : QStringLiteral("在模拟工作台点击「单场运行」，即可查看时间轴、逐击伤害和增益。");
         } else {
             traceHint->setText(QStringLiteral("%1 · %2 · %3 条伤害事件")
                                    .arg(desktop::ClassName(documentClass),
@@ -1846,7 +1921,7 @@ struct Workbench::Impl
         for (const auto &hit : hits) {
             Timeline::EventItem event{};
             event.timestamp  = hit.frame * 62.5;
-            event.name       = hit.name;
+            event.name       = hit.target.isEmpty() ? hit.name : hit.name + " · " + hit.target;
             event.damage     = hit.damage;
             event.rollResult = hit.outcome == 1 ? 2 : hit.outcome == 0 ? 1 : hit.outcome == 4 ? 3 : 0;
             event.color      = QColor::fromHsv(((hit.skill * 37) + 190) % 360, 140, 210);
@@ -1952,7 +2027,7 @@ struct Workbench::Impl
             QObject::connect(worker, &BatchWorker::ResultReady, window, [this, keepBatch](const QString &text) {
                 progressTimer->stop();
                 progress->setValue(static_cast<int>(batch->Completed() * 1000 / batch->Requested()));
-                if (!keepBatch) outputDetails->setToolTip(outputDetails->toolTip() + '\n' + text);
+                if (!keepBatch) outputPanel->AppendDetails(text);
             });
             QObject::connect(worker, &BatchWorker::Failed, window, [this](const QString &message) {
                 qWarning().noquote() << "Simulation failed" << message;
@@ -2217,7 +2292,7 @@ struct Workbench::Impl
         }
         bool valid = file.write("frame,seconds,skill,damage,outcome,sequence\n") > 0;
         for (const auto &event : events) {
-            auto skill = event.name;
+            auto skill = event.target.isEmpty() ? event.name : event.name + " · " + event.target;
             skill.replace('"', QStringLiteral("\"\""));
             const auto ROW =
                 QStringLiteral("%1,%2,\"%3\",%4,%5,%6\n")
@@ -2267,8 +2342,8 @@ struct Workbench::Impl
 Workbench::Workbench(QWidget *parent) : Frameless(parent)
 {
     setWindowIcon(desktop::LineIcon(desktop::ShellIcon::TERMINAL));
-    resize(1206, 860);
-    setMinimumSize(1120, 820);
+    resize(1440, 900);
+    setMinimumSize(1120, 768);
     d = std::make_unique<Impl>(this);
     d->shell->pages->installEventFilter(this);
     const QSettings SETTINGS;

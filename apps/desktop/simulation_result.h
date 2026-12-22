@@ -69,6 +69,9 @@ struct SimulationResult
     desktop::GainComparisonMode   gainMode        = desktop::GainComparisonMode::SAME_VALUE;
     std::optional<FightHotspots>  hotspots;
 
+    std::vector<double> dpsSeries;
+    std::vector<quint64> histogram;
+
     int ActiveGainsCompleted() const
     {
         return static_cast<int>(std::ranges::count_if(gains, [](const AttributeGain &gain) {

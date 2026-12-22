@@ -511,16 +511,8 @@ void Timeline::DrawMainView(QPainter &painter)
 
         // 绘制事件图标
         if (!event.icon.isNull()) {
-            // 裁剪掉图标最外3圈像素，并绘制
-            const QRect source_rect(3, 3, event.icon.width() - 6, event.icon.height() - 6);
             const QRect target_rect(X - (ICON_SIZE / 2) + 3, ICON_Y + 3, ICON_SIZE - 6, ICON_SIZE - 6);
-            painter.drawPixmap(target_rect, event.icon, source_rect);
-
-            // 绘制灰黑色边框（1像素宽，在裁剪后图标的内侧）
-            painter.setPen(QPen(QColor(desktop::theme::Border), 1));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawRoundedRect(QRectF(target_rect).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
-            painter.setPen(Qt::NoPen);
+            painter.drawPixmap(target_rect, event.icon);
         } else {
             // 无图标时绘制简单标记
             painter.setBrush(event.color);
@@ -646,8 +638,6 @@ void Timeline::DrawHoverEffects(QPainter &painter)
             const QRect ICON_RECT(X - (SIZE / 2), d->mainViewRect.top() + 30 - ((SIZE - 40) / 2), SIZE, SIZE);
             painter.setClipRect(d->mainViewRect);
             painter.drawPixmap(ICON_RECT, event.icon);
-            painter.setPen(QPen(QColor(desktop::theme::Success), 2));
-            painter.drawRect(ICON_RECT);
         }
     }
     painter.restore();

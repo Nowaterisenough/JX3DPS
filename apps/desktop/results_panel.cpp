@@ -940,7 +940,7 @@ void ResultsPanel::RenderSkills(QVector<Skill> skills, double totalDamage, doubl
               QString::number(skill.insight),
               QString::number(skill.miss) }, true);
         auto *label = m_damage->item(row, 0);
-        label->setIcon(desktop::GameIcon(m_skillSchool, skill.name));
+        label->setIcon(desktop::SkillDamageIcon(m_skillSchool, skill.name, m_damage, m_damage->iconSize().width()));
         label->setToolTip(skill.name);
     }
     m_damage->setSortingEnabled(true);

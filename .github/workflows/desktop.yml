@@ -134,19 +134,16 @@ jobs:
             $value = [Environment]::GetEnvironmentVariable($name)
             if ($value) { Add-Content -LiteralPath $env:GITHUB_ENV -Value "$name=$value" -Encoding utf8 }
           }
-      - name: Install latest stable LLVM for the Visual Studio ABI
+      - name: Install newest stable LLVM with a Windows x64 MSI
         if: matrix.cxx == 'clang-cl'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = gh api repos/llvm/llvm-project/releases/latest --jq .tag_name
-          if ($LASTEXITCODE -or $tag -notmatch '^llvmorg-(\d+\.\d+\.\d+)$') { throw "Unexpected LLVM release $tag" }
-          $msi = "LLVM-$($Matches[1])-win64.msi"
-          gh release download $tag -R llvm/llvm-project -p $msi -D $env:RUNNER_TEMP
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $msi = python tools/release/windows_llvm.py
+          if ($LASTEXITCODE -or !$msi) { throw 'Could not obtain a verified LLVM installer' }
           $dest = Join-Path $env:RUNNER_TEMP 'llvm-release'
-          $install = Start-Process msiexec.exe -ArgumentList "/a `"$env:RUNNER_TEMP\$msi`" /qn TARGETDIR=`"$dest`"" -WindowStyle Hidden -Wait -PassThru
+          $install = Start-Process msiexec.exe -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dest`"" -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode) { throw "LLVM extraction failed with $($install.ExitCode)" }
           $driver = (Get-ChildItem -LiteralPath $dest -Recurse -File -Filter clang-cl.exe | Select-Object -First 1).FullName
           if (!$driver) { throw 'clang-cl.exe missing from LLVM package' }

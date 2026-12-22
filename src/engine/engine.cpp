@@ -216,6 +216,8 @@ public:
                         { "expires",  m.a                        },
                         { "nextTick", m.b                        }
                     });
+                } else if (m.kind == rt::MutationKind::TARGET_INDEX) {
+                    changes.push_back({{"frame", m.frame}, {"sequence", m.sequence}, {"targetId", m.a + 1}});
                 } else if (m.kind == rt::MutationKind::SKILL_COOLDOWN || m.kind == rt::MutationKind::SKILL_ENERGY) {
                     changes.push_back({{"frame", m.frame}, {"sequence", m.sequence}, {"skill", catalog.ActionName(m.slot)},
                                        {m.kind == rt::MutationKind::SKILL_COOLDOWN ? "readyAt" : "charges", m.a}});
@@ -242,7 +244,8 @@ public:
                 }
             }
             return {
-                { "initial", {{"qidian", opening.qidian}, {"energy", opening.energy}, {"rage", opening.rage}, {"buffs",std::move(initialBuffs)}} },
+                { "initial", {{"qidian", opening.qidian}, {"energy", opening.energy}, {"rage", opening.rage},
+                              {"targetId", opening.target_index + 1}, {"buffs", std::move(initialBuffs)}} },
                 { "hits",    std::move(hits)    },
                 { "changes", std::move(changes) }
             };
@@ -261,6 +264,7 @@ public:
         const auto  LINE   = cursor.instruction < macro.source.size() ? macro.source[cursor.instruction].line : 0;
         return {
             { "frame",      state.now                                                           },
+            { "targetId",   state.target_index + 1                                               },
             { "line",       LINE                                                                },
             { "currentMacro", debugger->CurrentMacroName()                                      },
             { "finished",   debugger->Finished()                                                },

@@ -19,6 +19,7 @@ namespace JX3DPS::runtime {
 
 using Slot                  = std::uint16_t;
 constexpr Slot INVALID_SLOT = std::numeric_limits<Slot>::max();
+inline constexpr std::size_t MaxEncounterTargets = 32;
 
 // A name is resolved once while compiling a macro. Runtime code only sees slots.
 class NameRegistry

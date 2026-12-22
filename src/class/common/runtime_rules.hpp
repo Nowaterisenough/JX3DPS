@@ -95,6 +95,7 @@ class Rules
     Slot active_ = 0;
     double pulse_origin_ = -1.;
     double cast_origin_ = 0.;
+    Slot cast_target_ = 0;
     Timer switchTimer_{};
     size_t nextSwitch_ = 0;
     std::vector<std::pair<Timer, tick_t>> changes_;
@@ -194,11 +195,14 @@ class Rules
             if (event.life_basis_points) s.target_life = *event.life_basis_points / 10000.;
             if (event.distance_hundredths) s.target_distance = *event.distance_hundredths / 100.;
         } else {
+            const auto previous = active_;
             Select(s, static_cast<Slot>(plan.switches[nextSwitch_++].index));
             if (nextSwitch_ < plan.switches.size()) e.Timers().ArmAt(switchTimer_, plan.switches[nextSwitch_].frame);
+            if (previous == active_) return;
             e.Log().RecordTarget(s.now, MutationKind::TARGET_INDEX, active_);
+            // Rebuild the visible debuffs without emitting a removal for every unused aura.
             for (Slot i = 0; i < timers_.size(); ++i)
-                if (book().auras[i].target)
+                if (book().auras[i].target && (targets_[previous].stacks[i] || s.target_buff_stacks[i]))
                     e.Log().RecordBuff(s.now, true, i, s.target_buff_expires_at[i], s.target_buff_tick_at[i], s.target_buff_stacks[i]);
         }
         e.Log().RecordTarget(s.now, MutationKind::TARGET_LIFE, int(std::lround(s.target_life * 10000)));
@@ -1479,7 +1483,7 @@ public:
                 e.NoteChannelInterrupt(pending_);
             }
             if (data_->actions[pending_]->release_charged) {
-                if (completed_pulses_) Apply(e, pending_, data_->post_cast[pending_]);
+                if (completed_pulses_) OnTarget(e, cast_target_, [&] { Apply(e, pending_, data_->post_cast[pending_]); });
                 if (finish_cd_) StartCooldown(e, pending_, finish_cd_);
                 const auto swing = data_->actions[pending_]->defer_swing;
                 if (deferred_swing_due_ >= 0 && swing != INVALID_SLOT && Stacks(s, swing)) {
@@ -1543,6 +1547,7 @@ public:
         }
         Apply(e, slot, data_->pre_cast[slot]);
         if (delay) {
+            cast_target_ = active_;
             deferred_swing_due_ = -1;
             if (a.defer_swing != INVALID_SLOT && Stacks(s, a.defer_swing)) {
                 auto &next = s.self_buff_tick_at[a.defer_swing];
@@ -1592,6 +1597,12 @@ public:
     template <class E>
     void OnTimer(E &e, TimerHandle h, Timer)
     {
+        // A switch changes the next button, not a readied spell or ongoing channel.
+        // Resolve the complete impact (including DOT applications) on its original target.
+        if (h.kind == TimerKind::SKILL_CASTING && pending_ != INVALID_SLOT && cast_target_ != active_) {
+            OnTarget(e, cast_target_, [&] { DispatchTimer(e, h); });
+            return;
+        }
         const bool aura = h.kind == TimerKind::BUFF_INTERVAL || h.kind == TimerKind::BUFF_DURATION;
         if (!targets_.empty() && aura && book().auras[h.slot].target)
             OnTarget(e, h.owner, [&]{ DispatchTimer(e, h); });

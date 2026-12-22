@@ -62,7 +62,7 @@ struct TeamWindow
         return age < length ? age : -1;
     }
 };
-inline constexpr size_t MaxEncounterTargets = 32;
+using JX3DPS::runtime::MaxEncounterTargets;
 
 struct Encounter
 {

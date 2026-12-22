@@ -37,7 +37,8 @@ enum class ValueKind : std::uint8_t
     LAST_SKILL,
     LIFE,
     MANA,
-    TARGET_LIFE
+    TARGET_LIFE,
+    TARGET_ID
 };
 enum class Command : std::uint8_t
 {
@@ -303,6 +304,10 @@ private:
                                : type == "energy" ? ValueKind::ENERGY
                                                   : ValueKind::RAGE;
             needs_comparator = needs_integer = true;
+        } else if (type == "target_id") {
+            if (NAMED || !HAS_COMPARATOR || value < 1 || value > MaxEncounterTargets || value != std::floor(value))
+                return Fail("target_id requires a comparison with an integer from 1 to " + std::to_string(MaxEncounterTargets));
+            condition.kind = ValueKind::TARGET_ID;
         } else if (type == "life" || type == "mana" || type == "tlife") {
             if (NAMED) {
                 return Fail("explicit target ids are not supported by this macro compiler");
@@ -583,6 +588,7 @@ inline double ReadValue(const State &state, const Condition &c)
         case ValueKind::LIFE: return state.life;
         case ValueKind::MANA: return state.mana;
         case ValueKind::TARGET_LIFE: return state.target_life;
+        case ValueKind::TARGET_ID: return state.target_index + 1;
         case ValueKind::LAST_SKILL: return static_cast<double>(state.last_skill == c.slot);
         case ValueKind::SKILL_ENERGY: return state.skill_energy[c.slot];
         case ValueKind::SKILL_COOLDOWN: return std::max<tick_t>(0, state.SkillReadyAt(c.slot) - state.now);

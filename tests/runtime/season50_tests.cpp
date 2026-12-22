@@ -111,6 +111,50 @@ void CheckAllBooks()
     }
 }
 
+void CheckTargetSwitches()
+{
+    for (auto expr : {"target_id", "target_id=0", "target_id=-1", "target_id=1.5", "target_id=33", "target_id:2=1"}) {
+        const auto source = std::string("/cast [") + expr + "] 商阳指";
+        CHECK(!rt::MacroCompiler::Compile(source, rt::CatalogMacroOptions(s50::Find("hjy")->Catalog())).second.empty());
+    }
+
+    // Start a cast on A. Switch to B mid-cast, then return to A after B's first DOT.
+    Fight f("hjy", "macro 首领\n/switch [target_id=2] 小怪\n/scast 阳明指\n"
+                   "macro 小怪\n/switch [target_id=1] 首领\n/cast [tnobuff:商阳指] 商阳指");
+    f.cfg.encounter.targets = {{"首领"}, {"小怪"}};
+    f.cfg.encounter.switches = {{0, 0}, {8, 1}, {84, 0}};
+    f.prepare();
+    f.run(138);
+    const auto direct = f.hits("阳明指");
+    CHECK(direct.size() == 1 && direct[0].frame == 28 && direct[0].target == 0);
+    const auto dots = f.hits("商阳指(DOT)");
+    CHECK(dots.size() == 2 && dots[0].frame < 84 && dots[1].frame > 84);
+    CHECK(dots[0].target == 1 && dots[1].target == 1);
+    CHECK(f.sim->GetState().target_index == 0 && f.sim->GetState().target_buff_stacks[f.buff("商阳指")] == 0);
+    const auto first = f.sim->Log().Intents();
+    f.run(138);
+    CHECK(f.sim->Log().Intents() == first);
+    rt::Simulation<s50::Rules, true> debug(f.macro.program, rt::LoadSpecialization(f.cfg));
+    debug.Start(138, 42);
+    while (!debug.Finished()) debug.Continue();
+    CHECK(debug.Log().Intents() == first);
+    CHECK(debug.TotalDamage() == f.sim->TotalDamage());
+
+    Fight channel("hjy", "/scast 快雪时晴\n/scast [target_id=2] 商阳指");
+    channel.cfg.talents.clear();
+    channel.cfg.encounter.targets = {{"首领"}, {"小怪"}};
+    channel.cfg.encounter.targets[1].initial.distance = 14; // Outside the first target's splash radius.
+    channel.cfg.encounter.switches = {{0, 0}, {15, 1}};
+    channel.cfg.encounter.targets[0].leave = 36;
+    channel.prepare();
+    channel.run(65);
+    const auto ticks = channel.hits("快雪时晴");
+    CHECK(ticks.size() == 3 && ticks.back().frame == 27);
+    for (const auto &tick : ticks) CHECK(tick.target == 0);
+    const auto next = channel.hits("商阳指");
+    CHECK(next.size() == 1 && next.front().target == 1);
+}
+
 void CheckAreaHits()
 {
     const auto targets = [](Fight &fight, int count) {
@@ -2666,6 +2710,7 @@ int main(int argc, char **argv)
     CheckPublishedInputs();
     CheckYouLuoPuppet();
     CheckAllBooks();
+    CheckTargetSwitches();
     CheckAreaHits();
     CheckItemMacros();
     CheckNamedRotation();

@@ -46,6 +46,16 @@ int main(void)
     const char *switched = jx3dps_call(b, "{\"op\":\"debug\",\"action\":\"continue\"}");
     CHECK(strstr(switched, "\"currentMacro\":\"常规循环\"") && strstr(switched, "\"line\":4") &&
           strstr(switched, "\"breakpoint\":true") && strstr(switched, "\"frame\":0"));
+    const char *targets = "{\"op\":\"start\",\"scenario\":\"hjy\",\"seconds\":5,\"iterations\":1,\"seed\":\"42\","
+                          "\"debug\":true,\"breakpoints\":[],\"macro\":\"/cast [target_id=2] 商阳指\","
+                          "\"config\":{\"encounter\":{\"targets\":["
+                          "{\"name\":\"A\",\"max_life\":1000,\"enter\":0,\"leave\":100,\"initial\":{},\"events\":[]},"
+                          "{\"name\":\"B\",\"max_life\":1000,\"enter\":8,\"leave\":100,\"initial\":{},\"events\":[]}],"
+                          "\"switches\":[{\"frame\":0,\"index\":0},{\"frame\":8,\"index\":1}],\"windows\":[]}}}";
+    CHECK(strstr(jx3dps_call(b, targets), "\"targetId\":1"));
+    CHECK(strstr(jx3dps_call(b, "{\"op\":\"debug\",\"action\":\"continue\"}"), "\"targetId\":2"));
+    const char *trace = jx3dps_call(b, "{\"op\":\"debug\",\"action\":\"trace\"}");
+    CHECK(strstr(trace, "\"targetId\":1") && strstr(trace, "\"targetId\":2") && strstr(trace, "\"target\":2"));
     CHECK(strstr(jx3dps_call(b, start), "\"completed\":0"));
     CHECK(strstr(jx3dps_call(b, "{\"op\":\"next\"}"), "\"completed\":128"));
     jx3dps_destroy(a);

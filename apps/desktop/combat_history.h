@@ -4,6 +4,7 @@
 #include <optional>
 
 #include <QMetaType>
+#include <QStringList>
 
 #include "runtime_catalog.h"
 
@@ -34,6 +35,12 @@ struct HistoryChunk
     std::vector<AttributeSample>   attributes;
     int                            observedFrame = 0;
     bool                           finished      = false;
+    QStringList                    targetNames;
+
+    void CaptureTargets(const Config &config)
+    {
+        for (const auto &target : config.encounter.targets) targetNames.append(Text(target.name));
+    }
 };
 
 struct HistoricalState
@@ -52,6 +59,7 @@ public:
     int ObservedFrame() const { return m_observed; }
 
     Specialization Class() const { return m_specialization; }
+    const QStringList &TargetNames() const { return m_targetNames; }
 
     bool Empty() const { return m_checkpoints.empty(); }
 
@@ -65,6 +73,7 @@ private:
     };
 
     Specialization                 m_specialization = Specialization::TAI_XU;
+    QStringList                    m_targetNames;
     int                            m_observed       = 0;
     bool                           m_finished       = false;
     rt::State                      m_tail;

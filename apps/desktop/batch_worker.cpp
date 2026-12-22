@@ -185,6 +185,7 @@ void BatchWorker::run()
             desktop::HistoryChunk history;
             history.specialization = SPECIALIZATION;
             history.initial        = simulation.GetState();
+            history.CaptureTargets(config);
             auto buffs             = InitialBuffEvents(simulation.GetState(), SPECIALIZATION);
             simulation.Run();
             runtime::BatchStats                   stats;

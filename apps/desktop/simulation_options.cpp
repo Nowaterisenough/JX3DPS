@@ -322,7 +322,8 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
             "等级、防御、易伤和角色初始资源只能在 0 秒设置。距离沿用技能现有的判距规则，不自动取消读条或持续伤害。</p>"
             "<p>时间轴支持双击添加/编辑、拖动调整时间、滚轮缩放和空白处拖动平移；修改与脚本同步，可撤销。"
             "最多 256 个节点，时间不超过 24 小时。战斗区间不包含结束帧，位于结束处或之后的节点标灰且不会执行。</p>"
-            "<p><b>尚不支持多目标、切换目标、等待或停止指令。</b>这些内容会报错并阻止模拟，不会被忽略。"
+            "<p>在循环宏里用 <code>target_id=2</code> 判断是否已转火到目标 2。"
+            "流程宏不支持等待或停止指令。"
             "流程宏不设置技能断点，技能循环与断点调试仍在循环宏中。</p>")
             .arg(desktop::FlowMacroFromValues(m_flowValues).toHtmlEscaped()));
     flow_help_layout->addWidget(flow_help_text);

@@ -90,6 +90,7 @@ HistoryPanel::HistoryPanel(QWidget *parent) : QWidget(parent)
     body->setContentsMargins(0, 0, 6, 0);
     body->setAlignment(Qt::AlignTop);
     m_resources = new QLabel;
+    m_resources->setTextFormat(Qt::PlainText);
     m_resources->setWordWrap(true);
     body->addWidget(m_resources);
     auto *stats  = new QGroupBox(QStringLiteral("即时属性"));
@@ -178,8 +179,9 @@ void HistoryPanel::Refresh()
                         .arg(desktop::SkillName(m_history.Class(), state.casting_skill),
                              Remaining(state.skill_casting_at[state.casting_skill], m_frame));
     }
-    resource +=
-        QStringLiteral("\n目标气血 %1% · 距离 %2").arg(state.target_life * 100, 0, 'f', 2).arg(state.target_distance, 0, 'f', 2);
+    if (!m_history.TargetNames().isEmpty())
+        resource += QStringLiteral("\n主目标 #%1 · %2").arg(state.target_index + 1).arg(m_history.TargetNames().value(state.target_index));
+    resource += QStringLiteral("\n目标气血 %1% · 距离 %2").arg(state.target_life * 100, 0, 'f', 2).arg(state.target_distance, 0, 'f', 2);
     m_resources->setText(resource);
     const auto percent = [](double value) {
         return QStringLiteral("%1 %").arg(value * 100, 0, 'f', 2);

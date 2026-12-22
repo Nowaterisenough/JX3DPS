@@ -55,3 +55,20 @@ Release 正文先列出相对上一个已发布正式版本的 CHANGELOG。它�
 `performance.json` 中每个构建保存本次测量的 `session`、工具链、CPU 和逐轮数据。存在同机复测时，`previous` 包含上一正式版的标签、提交、同一个 `session` 和复测样本。相同 CPU 型号或 runner 标签不能替代同一次测量。若本版六种构建缺失、采样不完整或伤害校验不一致，发布仍会失败。
 
 50 级配置支持 `{"raid_full":true}` 开启本心法「开荒拉满」；`schools[].raidPermanents` 给出该心法的默认阵眼和消耗品，`config.permanents` 中手选的同类选项优先。逐云寒蕊默认使用该心法预设装分，可用非负整数 `config.gear_score` 覆盖。属性收益沿用原有 `batch` 和 `increments` 接口。50 级不再使用装备破招。为兼容旧客户端，八项顺序及正整数校验保持不变，基准完成后 `gains[5]` 返回基准统计，不参与排名。[副本时间轴与重算结果](season50_pve_attribute_audit.md#副本开荒拉满)
+
+## 按帧切换主目标
+
+`config.encounter` 可省略。以下示例在第 80 帧切换至第二个目标，第 320 帧回到第一个目标。每秒 16 帧，切换表的第一项应为第 0 帧。索引 `index` 从 0 开始，宏条件 `target_id`、调试响应 `targetId` 和命中记录 `hits[].target` 从 1 开始。调试回放在 `initial.targetId` 返回开场主目标，实际切换通过 `changes[].targetId` 记录。一次命中的目标可以与当时的主目标不同。
+
+```json
+{
+  "targets": [
+    {"name":"首领","max_life":10000000,"enter":0,"leave":480,"initial":{},"events":[]},
+    {"name":"小怪","max_life":1000000,"enter":80,"leave":320,"initial":{"distance":4},"events":[]}
+  ],
+  "switches": [{"frame":0,"index":0},{"frame":80,"index":1},{"frame":320,"index":0}],
+  "windows": []
+}
+```
+
+第一个目标使用原有 `config.target` 和 `config.target_events`。其余目标使用各自的 `initial` 和 `events`。气血、距离事件按帧更新，目标在场区间为 `[enter, leave)`。每个切换时点只能选择一个在场目标。

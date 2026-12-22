@@ -334,6 +334,9 @@ DebugSimulator::PlayerState DebugSimulator::GetPlayerState() const
                 << QStringLiteral("%1：%2").arg(desktop::Text(desktop::School(d->Class()).resources[i].name)).arg(values[i]);
         }
     }
+    const auto &targets = d->config.encounter.targets;
+    if (!targets.empty())
+        result.details << QStringLiteral("主目标 #%1 · %2").arg(result.targetId).arg(desktop::Text(targets.at(state.target_index).name));
     result.details << QStringLiteral("目标气血 %1% · 距离 %2").arg(state.target_life * 100, 0, 'f', 2).arg(state.target_distance, 0, 'f', 2);
 
     if (state.last_skill != JX3DPS::runtime::INVALID_SLOT && state.last_skill < CATALOG.skills.size()) {
@@ -453,6 +456,7 @@ desktop::HistoryChunk DebugSimulator::TakeHistory()
     desktop::HistoryChunk result;
     result.specialization = d->Class();
     result.initial        = std::exchange(d->initialState, {});
+    if (result.initial) result.CaptureTargets(d->config);
     const auto &mutations = simulation->Log().Mutations();
     result.mutations.assign(mutations.begin() + d->historyCursor, mutations.end());
     d->historyCursor       = mutations.size();

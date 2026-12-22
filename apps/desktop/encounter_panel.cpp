@@ -509,6 +509,7 @@ private:
         box->clear();
         for (const auto &t : plan_.targets) {
             box->addItem(Text(t.name));
+            box->setItemData(box->count() - 1, QStringLiteral("target_id=%1").arg(box->count()), Qt::ToolTipRole);
         }
         box->setCurrentIndex(index);
     }
@@ -582,8 +583,8 @@ private:
             }
         });
         connect(add, &QToolButton::clicked, this, [this] {
-            if (plan_.targets.size() >= 32) {
-                notice_->setText(tr("最多设置 32 个目标"));
+            if (plan_.targets.size() >= MaxEncounterTargets) {
+                notice_->setText(tr("最多设置 %1 个目标").arg(MaxEncounterTargets));
                 return;
             }
             current_ = int(plan_.targets.size());

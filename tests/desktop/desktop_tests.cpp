@@ -2026,6 +2026,14 @@ private slots:
         QCOMPARE(debugger.GetPlayerState().targetId,2);
         const auto hits = debugger.TakeEvents();
         QVERIFY(std::ranges::any_of(hits,[](const auto &hit){return hit.frame>=80 && hit.frame<200 && hit.target=="目标 1";}));
+        desktop::CombatHistory trace;
+        trace.Append(debugger.TakeHistory());
+        QCOMPARE(trace.TargetNames(), QStringList({"目标 1", "目标 2"}));
+        for (const auto &[frame, expected] : {std::pair{79, 1}, {80, 0}, {199, 0}, {200, 1}}) {
+            const auto snapshot = trace.At(frame);
+            QVERIFY(snapshot);
+            QCOMPARE(snapshot->state.target_index, expected);
+        }
         cfg.encounter.targets[1].enter=5;
         QVERIFY_THROWS_EXCEPTION(std::invalid_argument,rt::season50::Prepare(cfg));
         if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
@@ -2034,6 +2042,29 @@ private slots:
             QTest::qWait(180);
             QVERIFY(window.grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-dashboard.png"));
         }
+        window.findChild<QToolButton *>("singleTraceButton")->click();
+        auto *picker = window.findChild<QComboBox *>("damageTargetPicker");
+        auto *events = window.findChild<QTableView *>("damageEvents");
+        QVERIFY(picker && events);
+        QTRY_COMPARE_WITH_TIMEOUT(picker->count(), 3, 10000);
+        window.findChild<QPushButton *>("nav_events")->click();
+        QTRY_VERIFY(picker->isVisible());
+        const auto *model = events->model();
+        const int all = model->rowCount();
+        int combined = 0;
+        for (int i : {1, 2}) {
+            picker->setCurrentIndex(i);
+            QVERIFY(model->rowCount() > 0);
+            combined += model->rowCount();
+            for (int row = 0; row < model->rowCount(); ++row) {
+                QCOMPARE(model->index(row, 6).data().toString(), picker->currentData().toString());
+            }
+        }
+        QCOMPARE(combined, all);
+        if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT"))
+            QVERIFY(window.grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-target-events.png"));
+        picker->setCurrentIndex(0);
+        QCOMPARE(model->rowCount(), all);
     }
 
     void flowMacroDrivesSimulation()

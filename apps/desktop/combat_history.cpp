@@ -8,6 +8,7 @@ void CombatHistory::Clear()
     m_checkpoints.clear();
     m_mutations.clear();
     m_attributes.clear();
+    m_targetNames.clear();
     m_tail     = {};
     m_observed = 0;
     m_finished = false;
@@ -18,6 +19,7 @@ void CombatHistory::Append(const HistoryChunk &chunk)
     if (chunk.initial) {
         Clear();
         m_specialization = chunk.specialization;
+        m_targetNames    = chunk.targetNames;
         m_tail           = *chunk.initial;
         m_checkpoints.push_back({ 0, m_tail });
     }

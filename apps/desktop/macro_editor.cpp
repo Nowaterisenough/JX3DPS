@@ -337,6 +337,7 @@ void MacroEditor::UpdateCompletion(bool requested)
         for (const auto &kind : { "life", "mana", "tlife" }) {
             ADD(kind, "0 至 1 的比例，需要比较符");
         }
+        ADD("target_id", "当前主目标编号，从 1 开始。例如 target_id=2");
     } else if (context.scope == Scope::SWITCH_TARGET) {
         QString current;
         const auto next = m_sections.upperBound(CURSOR.blockNumber() + 1);

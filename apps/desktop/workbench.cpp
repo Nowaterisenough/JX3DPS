@@ -32,10 +32,13 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QSettings>
 #include <QShortcut>
+#include <QSignalBlocker>
+#include <QSortFilterProxyModel>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyle>
@@ -115,6 +118,9 @@ QString MacroHelp(desktop::Specialization specialization)
         "bufftime、tbufftime 与 skill_cd 使用秒；调试器展示参与计算的帧数（每秒 16 帧）。</p>"
         "<p>qidian（气点）、energy（能量）、rage（怒气）使用整数；life、mana、tlife 使用 0 至 1 的比例。"
         "skill_energy 查询充能，last_skill 查询上次技能。</p>"
+        "<p>在「战斗时间轴」安排转火。target_id 按目标列表从 1 开始编号。"
+        "<code>/switch [target_id=2] 小怪</code> 在切到第二个目标后改用「小怪」宏段。"
+        "切换宏段本身不会切换目标，tlife 和 tbuff 查询当前主目标。</p>"
         "<h3>操作</h3><p>点击行号设置断点，再开启“断点调试”。拖动浮窗左侧手柄可移动，双击手柄回到顶部中央。</p>"
         "<p>F5 运行到断点或结束，F6 暂停。可直接按 F10 执行一行、F11 执行一个条件或动作、Shift+F11 执行本轮。"
         "%1 重新调试并在首条宏前暂停，Shift+F5 停止并关闭浮窗。调试期间宏与配置锁定。</p>"
@@ -243,6 +249,9 @@ struct Workbench::Impl
     QAction                            *newAction;
     QAction                            *completeAction;
     CombatEventModel                    eventModel;
+    QSortFilterProxyModel               filteredEvents;
+    QComboBox                          *targetPicker;
+    QAction                            *targetPickerAction;
     const CombatEvents                 &events = eventModel.Events();
     QHash<int, QPixmap>                 skillIcons;
     QString                             filePath;
@@ -658,7 +667,16 @@ struct Workbench::Impl
         traceHint = new QLabel;
         traceHint->setObjectName("traceSummary");
         traceHint->setProperty("muted", true);
+        traceHint->setContentsMargins(0, 0, 10, 0);
         traceTools->addWidget(traceHint);
+        targetPicker = new desktop::TextComboBox;
+        targetPicker->setObjectName("damageTargetPicker");
+        targetPicker->setAccessibleName(QStringLiteral("按伤害目标筛选"));
+        targetPicker->setToolTip(QStringLiteral("按实际命中的目标筛选。导出范围跟随筛选。"));
+        targetPicker->setFixedWidth(154);
+        targetPicker->addItem(QStringLiteral("全部目标"));
+        targetPickerAction = traceTools->addWidget(targetPicker);
+        targetPickerAction->setVisible(false);
         traceTools->addAction(exportAction);
         shell->headerLayout->addWidget(traceTools);
         views = new desktop::SegmentedTabs(analysisDialog);
@@ -694,7 +712,17 @@ struct Workbench::Impl
         QObject::connect(timeline_tools->addAction(QStringLiteral("适应全程")), &QAction::triggered, timeline, &Timeline::ResetZoom);
         eventsTable = new QTableView(views);
         eventsTable->setObjectName(QStringLiteral("damageEvents"));
-        eventsTable->setModel(&eventModel);
+        filteredEvents.setSourceModel(&eventModel);
+        filteredEvents.setFilterKeyColumn(CombatEventModel::TargetColumn);
+        eventsTable->setModel(&filteredEvents);
+        eventsTable->hideColumn(CombatEventModel::TargetColumn);
+        eventsTable->horizontalHeader()->moveSection(CombatEventModel::TargetColumn, 3);
+        QObject::connect(targetPicker, &QComboBox::currentIndexChanged, window, [this](int index) {
+            const auto name = targetPicker->itemData(index).toString();
+            filteredEvents.setFilterRegularExpression(name.isEmpty() ? QString{} :
+                QRegularExpression::anchoredPattern(QRegularExpression::escape(name)));
+            UpdateReport();
+        });
         eventsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
         eventsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
         eventsTable->setAlternatingRowColors(true);
@@ -835,9 +863,10 @@ struct Workbench::Impl
                 return;
             }
             const int ROW = static_cast<int>(hit - events.cbegin());
+            targetPicker->setCurrentIndex(0);
             ShowAnalysis(eventsTable);
             eventsTable->selectRow(ROW);
-            eventsTable->scrollTo(eventModel.index(ROW, 0));
+            eventsTable->scrollTo(filteredEvents.index(ROW, 0));
         });
         QObject::connect(analysisDialog, &QDialog::finished, window, [this] { ShowEditor(); });
 
@@ -1043,14 +1072,16 @@ struct Workbench::Impl
         QObject::connect(problems, &QTableWidget::cellActivated, window, locate);
         QObject::connect(timeline, &Timeline::EventClicked, window, [this](int index, const Timeline::EventItem &) {
             if (index < 0 || index >= eventModel.rowCount()) return;
+            // Timeline indices refer to the full, chronologically ordered log.
+            targetPicker->setCurrentIndex(0);
             ShowAnalysis(eventsTable);
             int first = index, last = index;
             while (first > 0 && events[first - 1].frame == events[index].frame) --first;
             while (last + 1 < events.size() && events[last + 1].frame == events[index].frame) ++last;
-            eventsTable->setCurrentIndex(eventModel.index(index, 0));
-            eventsTable->selectionModel()->select(QItemSelection(eventModel.index(first, 0), eventModel.index(last, 5)),
+            eventsTable->setCurrentIndex(filteredEvents.index(index, 0));
+            eventsTable->selectionModel()->select(QItemSelection(filteredEvents.index(first, 0), filteredEvents.index(last, 5)),
                                                  QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-            eventsTable->scrollTo(eventModel.index(first, 0), QAbstractItemView::PositionAtCenter);
+            eventsTable->scrollTo(filteredEvents.index(first, 0), QAbstractItemView::PositionAtCenter);
         });
         QObject::connect(editor->document(), &QTextDocument::modificationChanged, window, [this] { UpdateTitle(); });
         QObject::connect(editor->document(), &QTextDocument::contentsChanged, window, [this] { CheckResultInputs(); });
@@ -1689,7 +1720,7 @@ struct Workbench::Impl
                                          .arg(batch       ? QStringLiteral("计算中")
                                               : DEBUGGING ? QStringLiteral("调试中")
                                                           : QStringLiteral("就绪")));
-        exportAction->setEnabled(!events.isEmpty());
+        exportAction->setEnabled(filteredEvents.rowCount() > 0);
         const bool DEBUG_MODE = simToolbar->IsDebugModeEnabled();
         runControls->setVisible(!DEBUG_MODE);
         LayoutEditor(DEBUG_MODE || focusEditor->isChecked());
@@ -1872,6 +1903,9 @@ struct Workbench::Impl
         if (!active) return;
 
         exportAction->setVisible(views->currentWidget() == eventsTable);
+        targetPickerAction->setVisible(views->currentWidget() == eventsTable && targetPicker->count() > 2);
+        const auto visibleHits = views->currentWidget() == eventsTable ? filteredEvents.rowCount() : events.size();
+        exportAction->setEnabled(visibleHits > 0);
         QString message;
         if (!replay) {
             message = results->EmptyMessage();
@@ -1883,7 +1917,7 @@ struct Workbench::Impl
             traceHint->setText(QStringLiteral("%1 · %2 · %3 条伤害事件")
                                    .arg(desktop::ClassName(documentClass),
                                         recordedFight ? QStringLiteral("单场记录") : QStringLiteral("调试记录"))
-                                   .arg(events.size()));
+                                   .arg(visibleHits));
         }
         emptyReport->setText(message);
         emptyReport->setVisible(!message.isEmpty());
@@ -1894,12 +1928,22 @@ struct Workbench::Impl
     {
         const bool first = history->History().Empty();
         history->Append(chunk);
+        if (chunk.initial) {
+            const QSignalBlocker block(targetPicker);
+            targetPicker->clear();
+            targetPicker->addItem(QStringLiteral("全部目标"));
+            for (const auto &name : chunk.targetNames)
+                targetPicker->addItem(QStringLiteral("#%1 · %2").arg(targetPicker->count()).arg(name), name);
+            filteredEvents.setFilterRegularExpression(QString{});
+            eventsTable->setColumnHidden(CombatEventModel::TargetColumn, chunk.targetNames.isEmpty());
+        }
         if (first) UpdateReport();
     }
 
     void ClearEvents(bool followTrace = false)
     {
         recordedFight = false;
+        targetPicker->setCurrentIndex(0);
         eventModel.Clear();
         skillIcons.clear();
         history->Clear();
@@ -1935,7 +1979,7 @@ struct Workbench::Impl
         timeline->AppendEvents(items);
         results->AppendTrace(hits);
         UpdateReport();
-        exportAction->setEnabled(!events.isEmpty());
+        exportAction->setEnabled(filteredEvents.rowCount() > 0);
     }
 
     bool CheckRunInputs()
@@ -2290,20 +2334,27 @@ struct Workbench::Impl
             Error(file.errorString());
             return;
         }
-        bool valid = file.write("frame,seconds,skill,damage,outcome,sequence\n") > 0;
-        for (const auto &event : events) {
-            auto skill = event.target.isEmpty() ? event.name : event.name + " · " + event.target;
+        const auto &targets = history->History().TargetNames();
+        bool valid = file.write(targets.isEmpty() ? "frame,seconds,skill,damage,outcome,sequence\n"
+                                                  : "frame,seconds,skill,damage,outcome,sequence,target\n") > 0;
+        for (int i = 0; i < filteredEvents.rowCount(); ++i) {
+            const auto &event = events.at(filteredEvents.mapToSource(filteredEvents.index(i, 0)).row());
+            auto skill = event.name;
             skill.replace('"', QStringLiteral("\"\""));
-            const auto ROW =
-                QStringLiteral("%1,%2,\"%3\",%4,%5,%6\n")
-                    .arg(event.frame)
-                    .arg(JX3DPS::FramesToSeconds(event.frame), 0, 'f', 4)
-                    .arg(skill)
-                    .arg(event.damage)
-                    .arg(event.outcome)
-                    .arg(event.sequence)
-                    .toUtf8();
-            valid = valid && file.write(ROW) == ROW.size();
+            auto row = QStringLiteral("%1,%2,\"%3\",%4,%5,%6")
+                           .arg(event.frame)
+                           .arg(JX3DPS::FramesToSeconds(event.frame), 0, 'f', 4)
+                           .arg(skill)
+                           .arg(event.damage)
+                           .arg(event.outcome)
+                           .arg(event.sequence)
+                           .toUtf8();
+            if (!targets.isEmpty()) {
+                const auto name = QString(event.target).replace('"', QStringLiteral("\"\""));
+                row += QStringLiteral(",\"#%1 · %2\"").arg(targets.indexOf(event.target) + 1).arg(name).toUtf8();
+            }
+            row += '\n';
+            valid = valid && file.write(row) == row.size();
         }
         if (!valid || !file.commit()) {
             Error(QStringLiteral("无法导出记录：%1").arg(file.errorString()));

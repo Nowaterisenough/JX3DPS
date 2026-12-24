@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
 #include <QWidget>
@@ -49,7 +50,13 @@ class SimulationOptions : public QWidget
     Q_OBJECT
 
 public:
-    explicit SimulationOptions(QWidget *parent = nullptr);
+    enum class Mode { Workbench, Member };
+    explicit SimulationOptions(QWidget *parent = nullptr, Mode mode=Mode::Workbench);
+    static void ValidateMemberLoadout(const desktop::Config &cfg, const QJsonObject &loadout);
+    void LoadMember(const desktop::Config &cfg,const QJsonObject &loadout,const QJsonArray &talentIds={});
+    desktop::Config MemberConfig() const;
+    QJsonObject MemberLoadout() const {return m_loadout;}
+    QJsonArray MemberTalents() const;
     ~SimulationOptions() override;
 
     // Wrapped descriptions must not expand the entire workspace.
@@ -97,6 +104,11 @@ signals:
     void ProfileNotice(const QString &message);
 
 private:
+    Mode m_mode;
+    bool m_equipmentEdited=false;
+    std::vector<std::string> m_existingEffects;
+    std::optional<int> m_existingScore;
+    int m_existingGap=0;
     std::map<std::string, std::string> SelectedPermanents(const QJsonObject &, desktop::Specialization) const;
     bool                              eventFilter(QObject *watched, QEvent *event) override;
     void                              BindConfigurationInputs();
@@ -115,8 +127,8 @@ private:
     void            UpdateEquipmentSource();
     int             LightWeaponGap() const;
     void            UpdateEquippedItems(const QJsonObject &items);
-    bool            ValidateLoadout(const QJsonObject &state, const QJsonObject &values,
-                                    desktop::Specialization spec, QString &error) const;
+    static bool     ValidateLoadout(const QJsonObject &state, const QJsonObject &values,
+                                    desktop::Specialization spec, QString &error);
     void            UpdateFlowMacro();
     QDialog        *m_flowDialog;
     QToolButton    *m_runMenu;

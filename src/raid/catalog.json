@@ -1,0 +1,2194 @@
+{
+  "fieldsBy": {
+    "tl": {
+      "swingCrit": {
+        "label": "普攻会心率（万分比）",
+        "initial": 580,
+        "min": 0,
+        "max": 10000,
+        "unit": ""
+      },
+      "tankCrit": {
+        "label": "招式基础会心率（%）",
+        "initial": 10,
+        "min": 0,
+        "max": 100,
+        "unit": ""
+      },
+      "riding": {
+        "label": "骑御起手",
+        "initial": 0,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "yinBook": {
+        "label": "龙吟减调息 1 秒",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "chuanBook": {
+        "label": "穿云减调息 0.5 秒",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "spirit": {
+        "label": "初始战意",
+        "initial": 0,
+        "min": 0,
+        "max": 5,
+        "unit": ""
+      },
+      "wind": {
+        "label": "劲风",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      }
+    },
+    "mz": {
+      "swingCrit": {
+        "label": "普攻会心率（万分比）",
+        "initial": 35,
+        "min": 0,
+        "max": 10000,
+        "unit": ""
+      },
+      "tankCrit": {
+        "label": "招式基础会心率（%）",
+        "initial": 16,
+        "min": 0,
+        "max": 100,
+        "unit": ""
+      },
+      "prayer": {
+        "label": "第一重奇穴",
+        "initial": 1,
+        "min": 0,
+        "max": 3,
+        "unit": "",
+        "choices": [
+          "心火叹 · 普通朝圣",
+          "圣浴明心",
+          "耀火生瑞",
+          "流沙渡"
+        ]
+      },
+      "prayerCD": {
+        "label": "朝圣言基础调息",
+        "initial": 300,
+        "min": 60,
+        "max": 600,
+        "unit": "秒"
+      },
+      "sun": {
+        "label": "初始日灵",
+        "initial": 0,
+        "min": 0,
+        "max": 100,
+        "unit": ""
+      },
+      "moon": {
+        "label": "初始月魂",
+        "initial": 0,
+        "min": 0,
+        "max": 100,
+        "unit": ""
+      },
+      "fireBook": {
+        "label": "戒火斩减调息 1 秒",
+        "initial": 0,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "cut": {
+        "label": "斩火",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "refund": {
+        "label": "月尽天明",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "flame": {
+        "label": "炽炎镇恶",
+        "initial": 0,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      }
+    },
+    "tg": {
+      "swingCrit": {
+        "label": "普攻会心率（万分比）",
+        "initial": 788,
+        "min": 0,
+        "max": 10000,
+        "unit": ""
+      },
+      "tankCrit": {
+        "label": "招式基础会心率（%）",
+        "initial": 11,
+        "min": 0,
+        "max": 100,
+        "unit": ""
+      },
+      "anger": {
+        "label": "初始怒气",
+        "initial": 0,
+        "min": 0,
+        "max": 100,
+        "unit": ""
+      },
+      "block": {
+        "label": "初始格挡值",
+        "initial": 100,
+        "min": 0,
+        "max": 200,
+        "unit": ""
+      },
+      "fort": {
+        "label": "坚韧",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "sujia": {
+        "label": "肃驾",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "suijiu": {
+        "label": "岁久",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "executeBook": {
+        "label": "绝刀少消耗 15 怒气",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "guardCost": {
+        "label": "盾挡扣除整十怒气",
+        "initial": 0,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      }
+    },
+    "xs": {
+      "swingCrit": {
+        "label": "普攻会心率（万分比）",
+        "initial": 14,
+        "min": 0,
+        "max": 10000,
+        "unit": ""
+      },
+      "tankCrit": {
+        "label": "招式基础会心率（%）",
+        "initial": 8,
+        "min": 0,
+        "max": 100,
+        "unit": ""
+      },
+      "zen": {
+        "label": "初始禅那",
+        "initial": 0,
+        "min": 0,
+        "max": 3,
+        "unit": ""
+      },
+      "roarBook": {
+        "label": "大狮子吼减调息",
+        "initial": 15,
+        "min": 0,
+        "max": 25,
+        "unit": "",
+        "choices": [
+          "0 秒",
+          "5 秒",
+          "10 秒",
+          "15 秒",
+          "20 秒",
+          "25 秒"
+        ],
+        "values": [
+          0,
+          5,
+          10,
+          15,
+          20,
+          25
+        ]
+      },
+      "puBook": {
+        "label": "普渡减调息秘籍",
+        "initial": 1,
+        "min": 0,
+        "max": 2,
+        "unit": "本"
+      },
+      "roarBack": {
+        "label": "大狮子吼命中回禅那",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "weiBack": {
+        "label": "韦陀命中回禅那",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "nie": {
+        "label": "涅果",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      }
+    },
+    "bt": {
+      "dingCD": {
+        "label": "蛊鼎调息",
+        "initial": 120,
+        "min": 1,
+        "max": 300,
+        "unit": "秒"
+      },
+      "dingCast": {
+        "label": "蛊鼎运功",
+        "initial": 6,
+        "min": 0,
+        "max": 6,
+        "unit": "",
+        "choices": [
+          "瞬发",
+          "1.5 秒"
+        ],
+        "values": [
+          0,
+          6
+        ]
+      }
+    },
+    "ys": {
+      "dance": {
+        "label": "初始剑舞点",
+        "initial": 5,
+        "min": 0,
+        "max": 5,
+        "unit": ""
+      },
+      "danceCD": {
+        "label": "左旋调息",
+        "initial": 40,
+        "min": 0,
+        "max": 180,
+        "unit": "秒"
+      }
+    },
+    "lj": {
+      "ink": {
+        "label": "初始墨意",
+        "initial": 0,
+        "min": 0,
+        "max": 60,
+        "unit": ""
+      },
+      "flow": {
+        "label": "流迟",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "inkBook": {
+        "label": "砚悬",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "stoneCD": {
+        "label": "落子调息",
+        "initial": 70,
+        "min": 1,
+        "max": 300,
+        "unit": "秒"
+      }
+    },
+    "xz": {
+      "fang": {
+        "label": "引芳",
+        "initial": 0,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      }
+    },
+    "ls": {
+      "mana": {
+        "label": "初始内力",
+        "initial": 100,
+        "min": 0,
+        "max": 100,
+        "unit": "%"
+      },
+      "chang": {
+        "label": "畅和",
+        "initial": 1,
+        "min": 0,
+        "max": 1,
+        "bool": true
+      },
+      "temp": {
+        "label": "初始温寒",
+        "initial": 0,
+        "min": -5,
+        "max": 5,
+        "unit": ""
+      },
+      "flowerCD": {
+        "label": "寒蕊基础调息",
+        "initial": 80,
+        "min": 32,
+        "max": 180,
+        "unit": "秒"
+      },
+      "flowerBooks": {
+        "label": "减调息秘籍",
+        "initial": 3,
+        "min": 0,
+        "max": 3,
+        "unit": "本"
+      }
+    }
+  },
+  "supportMacros": {
+    "tl": "/scast 号令三军\n/cast [nobuff:骑御] 任驰骋\n/cast [buff:骑御] 乘龙箭\n/cast 龙吟\n/cast [战意>=3] 龙牙\n/cast 穿云",
+    "mz": "/cast [tnobuff:戒火] 戒火斩\n/cast 朝圣言\n/cast [日灵=100] 净世破魔击·日\n/cast [月魂=100] 净世破魔击·月\n/cast 烈日斩\n/cast 银月斩\n/cast 赤日轮",
+    "tg": "/cast [格挡值>=20] 寒啸千军\n/cast [格挡值<=40] 盾壁\n/cast [buff:擎刀] 绝刀\n/cast [buff:擎刀] 斩刀\n/cast [buff:擎刀] 盾回\n/cast [nobuff:振奋|bufftime:振奋<4] 盾挡\n/cast [tnobuff:虚弱|怒气>=65] 盾飞\n/cast 盾压\n/cast 盾猛\n/cast 盾击\n/cast 盾刀",
+    "xs": "/cast [nobuff:禅语|bufftime:禅语<2] 大狮子吼\n/cast [buff:普渡四方] 韦陀献杵\n/cast 普渡四方",
+    "bt": "/cast 仙王蛊鼎",
+    "ys": "/scast 名动四方\n/scast 婆罗门\n/cast [buff:剑舞&bufftime:左旋右转<8] 左旋右转",
+    "lj": "/cast 彼针\n/cast [buff:白子>=3] 落子无悔\n/cast [skill_notin_cd:落子无悔|buff:黑子>=3] 长针\n/cast 提针",
+    "xz": "/cast [nobuff:商] 商\n/cast [nobuff:角] 角\n/cast [buff:角&buff:商&nobuff:共鸣] 宫",
+    "ls": "/cast 逐云寒蕊\n/cast [mana>0.8&buff:千枝伏藏] 千枝绽蕊\n/cast [mana<0.25&buff:千枝绽蕊] 千枝伏藏\n/cast [温寒>4] 七情和合\n/cast [温寒>=2] 龙葵自苦\n/cast [温寒<5] 白芷含芳"
+  },
+  "supportHelp": {
+    "tl": "号令三军需下马运功 3 秒，每场一次。选择破阵乐后原指令自动改为引导。任驰骋有两层充能，骑御时可施放乘龙箭。",
+    "mz": "朝圣言固定引导 8 秒。流沙渡消耗日灵与月魂减调息，月尽天明按已支持的轮、斩与破魔击命中返还。耀火生瑞不提供无双，炽炎镇恶不提供戒火易伤。",
+    "tg": "盾挡需擎盾及至少 10 点怒气。肃驾每累计消耗 11 点怒气回 1 格挡值。岁久使盾壁回复上限的 30%。盾飞切擎刀，盾回切擎盾。戍边使虚弱提高到 7%。盾墙中仅选扶阵可施展盾猛和盾击。",
+    "xs": "大狮子吼和韦陀先消耗禅那，命中后按秘籍返还。普渡须点涅果才回禅那。普渡后用韦陀触发立地成佛。七宝在首领气血低于 30% 时允许施展拿云式。本人受击或被会心时有 35% 几率获得拿云，可越过气血限制。",
+    "bt": "蛊鼎存在 30 秒，每人 115 秒内只能获得一次。鼎佑苍生提前收鼎，不重置受益间隔。",
+    "ys": "左旋每跳为范围内的队友累加 24 秒，上限 120 秒。王母获得剑舞点，回雪可消耗剑舞点加快引导。婆罗门提供袖气。簪星使婆罗门调息为 55 秒，主动施展上元点鬟返还 1 秒。上元默认对自身施展，指定友方时按 20 尺判定。",
+    "lj": "提针获得黑子，长针获得白子。异色棋子碰撞时引爆。流迟每引爆一子返还彼针 2.5 秒，至少三枚同色棋子才可落子，白子触发皎素。",
+    "xz": "商、角和引芳宫附带庄周梦。宫命中同时带商和角的目标后，刷新并向目标周围 20 尺扩散。",
+    "ls": "普通逐云寒蕊为本队 10 尺内输出提供破隐附伤。选飘黄后改为 15 尺团队增益，调息降低 24 秒。每本秘籍减少 2 秒。受益者另有 50 秒间隔。绽蕊每秒消耗 2% 内力，伏藏每秒恢复 1%。七情和合清空药性并回复 3% 内力。"
+  },
+  "rules": [
+    {
+      "k": "ding",
+      "name": "仙王蛊鼎",
+      "pic": 2747,
+      "skill": "仙王蛊鼎",
+      "from": [
+        "bt"
+      ],
+      "kindText": "每层无双 +26，受益间隔 115 秒。同帧多来源暂按成员编号先后结算，待实测",
+      "idx": 0,
+      "form": false,
+      "radius": 15,
+      "divisor": 45,
+      "frames": 480
+    },
+    {
+      "k": "sheng",
+      "name": "圣浴明心",
+      "pic": 7483,
+      "skill": "朝圣言",
+      "from": [
+        "mz"
+      ],
+      "kindText": "每层无双 +41，固定引导 8 秒",
+      "idx": 1,
+      "form": false,
+      "radius": 12,
+      "divisor": 96,
+      "frames": 128
+    },
+    {
+      "k": "gu",
+      "name": "号令三军",
+      "pic": 7513,
+      "skill": "号令三军",
+      "from": [
+        "tl"
+      ],
+      "kindText": "每层无双 +34，30 秒后层数减半，每场一次",
+      "idx": 2,
+      "form": false,
+      "radius": 30,
+      "divisor": 96,
+      "frames": 960
+    },
+    {
+      "k": "piao",
+      "name": "飘黄",
+      "pic": 15692,
+      "skill": "逐云寒蕊",
+      "from": [
+        "ls"
+      ],
+      "kindText": "每层无双 +10，逐云寒蕊每轮最多触发 12 次。每人 50 秒内限一次。同帧多来源暂按成员编号先后结算，待实测",
+      "idx": 3,
+      "form": false,
+      "radius": 15,
+      "divisor": 45,
+      "frames": 480
+    },
+    {
+      "k": "po",
+      "targetDefense": true,
+      "name": "破甲",
+      "pic": 2987,
+      "skill": "乘龙箭",
+      "from": [
+        "tl"
+      ],
+      "kindText": "外功防御 −102/1024",
+      "kind": "外功",
+      "idx": 4,
+      "form": false,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 160
+    },
+    {
+      "k": "han",
+      "name": "寒啸千军",
+      "pic": 7514,
+      "skill": "寒啸千军",
+      "from": [
+        "tg"
+      ],
+      "kindText": "消耗 20 格挡值，每层无双 +3",
+      "idx": 5,
+      "form": false,
+      "radius": 20,
+      "divisor": 96,
+      "frames": 240
+    },
+    {
+      "k": "jie",
+      "name": "戒火",
+      "pic": 3798,
+      "skill": "戒火斩",
+      "from": [
+        "mz"
+      ],
+      "kindText": "目标易伤 +21/1024",
+      "idx": 6,
+      "form": false,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 240
+    },
+    {
+      "k": "jing",
+      "targetDefense": true,
+      "name": "劲风",
+      "pic": 650,
+      "skill": "龙吟",
+      "from": [
+        "tl"
+      ],
+      "kindText": "外功防御 −372，覆盖破风。傲血已有破风时只补差值",
+      "kind": "外功",
+      "idx": 7,
+      "form": false,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 224
+    },
+    {
+      "k": "xu",
+      "targetDefense": true,
+      "name": "虚弱",
+      "pic": 6347,
+      "skill": "盾飞",
+      "from": [
+        "tg",
+        "fsj"
+      ],
+      "kindText": "外功防御降低 5%，戍边提高至 7%。同名效果取较强一档",
+      "kind": "外功",
+      "idx": 8,
+      "form": false,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 400
+    },
+    {
+      "k": "li",
+      "name": "立地成佛",
+      "pic": 420,
+      "skill": "韦陀献杵",
+      "from": [
+        "xs"
+      ],
+      "kindText": "普渡四方后施放。内功防御 −154/1024",
+      "kind": "内功",
+      "idx": 9,
+      "form": false,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 320
+    },
+    {
+      "k": "lei",
+      "name": "撼如雷",
+      "pic": 635,
+      "skill": "撼如雷",
+      "from": [
+        "tl",
+        "axzy"
+      ],
+      "kindText": "施放后外功基础攻击 +51/1024，同名效果不叠加",
+      "kind": "外功",
+      "idx": 10,
+      "form": false,
+      "radius": 20,
+      "divisor": 0,
+      "frames": 28800
+    },
+    {
+      "k": "feng",
+      "targetDefense": true,
+      "name": "破风",
+      "pic": 647,
+      "skill": "龙吟或灭",
+      "from": [
+        "axzy",
+        "tl"
+      ],
+      "kindText": "外功防御 −280，劲风优先。同名效果不叠加，自身生效时优先使用自身效果",
+      "kind": "外功",
+      "idx": 11,
+      "form": false,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 224
+    },
+    {
+      "k": "zuo",
+      "name": "左旋右转",
+      "pic": 904,
+      "skill": "左旋右转",
+      "from": [
+        "ys"
+      ],
+      "kindText": "名动四方进入剑舞后运功，每跳累加 24 秒，最多 120 秒。每层无双 +7",
+      "kind": null,
+      "idx": 12,
+      "form": false,
+      "radius": 17,
+      "divisor": 45,
+      "frames": 384
+    },
+    {
+      "k": "qiu",
+      "name": "秋肃",
+      "pic": 403,
+      "skill": "彼针",
+      "from": [
+        "lj"
+      ],
+      "kindText": "治疗命中，每层无双 +7",
+      "kind": null,
+      "idx": 13,
+      "form": false,
+      "radius": 20,
+      "divisor": 45,
+      "frames": 960
+    },
+    {
+      "k": "meng",
+      "name": "庄周梦",
+      "pic": 9555,
+      "skill": "宫",
+      "from": [
+        "xz"
+      ],
+      "kindText": "单体持续治疗触发，商、角齐备时宫命中后扩散。每层无双 +7",
+      "kind": null,
+      "idx": 14,
+      "form": false,
+      "radius": 20,
+      "divisor": 45,
+      "frames": 960
+    },
+    {
+      "k": "zhen",
+      "name": "振奋",
+      "pic": 6436,
+      "skill": "盾挡",
+      "from": [
+        "tg"
+      ],
+      "kindText": "每层无双 +5",
+      "kind": null,
+      "idx": 15,
+      "form": false,
+      "radius": 20,
+      "divisor": 96,
+      "frames": 480
+    },
+    {
+      "k": "chan",
+      "name": "禅语",
+      "pic": 4526,
+      "skill": "大狮子吼",
+      "from": [
+        "xs"
+      ],
+      "kindText": "每层无双 +5",
+      "kind": null,
+      "idx": 16,
+      "form": false,
+      "radius": 30,
+      "divisor": 96,
+      "frames": 400
+    },
+    {
+      "k": "sui",
+      "name": "碎星辰",
+      "pic": 1450,
+      "skill": "碎星辰",
+      "from": [
+        "tx"
+      ],
+      "kindText": "本队 10 尺内外功会心效果 +100/1024。故长仅对本人有效。天罗暂不计入",
+      "selfOnlyTalent": "故长",
+      "scope": "party",
+      "kind": "外功",
+      "idx": 17,
+      "form": false,
+      "radius": 10,
+      "divisor": 0,
+      "frames": 0
+    },
+    {
+      "k": "cang",
+      "name": "破苍穹",
+      "pic": 1449,
+      "skill": "破苍穹",
+      "from": [
+        "zxg"
+      ],
+      "kindText": "本队 10 尺内内功会心效果 +100/1024。归元仅对本人有效。天罗暂按内功计入",
+      "selfOnlyTalent": "归元",
+      "scope": "party",
+      "kind": "内功",
+      "idx": 18,
+      "form": false,
+      "radius": 10,
+      "divisor": 0,
+      "frames": 0
+    },
+    {
+      "k": "ling",
+      "name": "凌雪阵",
+      "pic": 12130,
+      "skill": "乱天狼命中",
+      "from": [
+        "ylj"
+      ],
+      "kindText": "外功基础攻击 +102/1024，命中后持续 5 秒。首次命中后 2.5 秒内可刷新，随后冷却 7.5 秒",
+      "kind": "外功",
+      "idx": 19,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 80,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast",
+      "timerSource": "21773 / 21897"
+    },
+    {
+      "k": "ce",
+      "name": "天策阵",
+      "pic": 1804,
+      "skill": "撼如雷",
+      "from": [
+        "axzy"
+      ],
+      "kindText": "外功基础攻击 +51/1024",
+      "kind": "外功",
+      "idx": 20,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 240,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast"
+    },
+    {
+      "k": "chun",
+      "name": "剑纯阵",
+      "pic": 1798,
+      "skill": "三环套月、八荒归元",
+      "from": [
+        "tx"
+      ],
+      "kindText": "外功会心每层 +1%，最多 5 层，持续 20 秒",
+      "kind": "外功",
+      "idx": 21,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 320,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast"
+    },
+    {
+      "k": "yun",
+      "name": "苍云阵",
+      "pic": 8426,
+      "skill": "绝刀",
+      "from": [
+        "fsj"
+      ],
+      "kindText": "外功每层会效 +20/1024，最多 5 层",
+      "kind": "外功",
+      "idx": 22,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 480,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast"
+    },
+    {
+      "k": "normal",
+      "name": "朝圣",
+      "pic": 3791,
+      "skill": "朝圣言",
+      "from": [
+        "mz"
+      ],
+      "kindText": "每层无双 +27，不与圣浴明心叠加",
+      "idx": 23,
+      "form": false,
+      "radius": 12,
+      "divisor": 96,
+      "frames": 128
+    },
+    {
+      "k": "sleeve",
+      "name": "袖气",
+      "pic": 907,
+      "skill": "婆罗门",
+      "from": [
+        "ys"
+      ],
+      "kindText": "力道、身法、元气、根骨各 +45",
+      "idx": 24,
+      "form": false,
+      "radius": 20,
+      "divisor": 0,
+      "frames": 28800
+    },
+    {
+      "k": "jiao",
+      "name": "皎素",
+      "pic": 17706,
+      "skill": "落子无悔",
+      "from": [
+        "lj"
+      ],
+      "kindText": "白子爆发使会心效果提高 51/1024",
+      "idx": 25,
+      "form": false,
+      "radius": 15,
+      "divisor": 0,
+      "frames": 160
+    },
+    {
+      "k": "tianluo",
+      "name": "天罗阵",
+      "pic": 3191,
+      "skill": "招式消耗神机，暴雨按首跳",
+      "from": [
+        "tlgd"
+      ],
+      "kindText": "会心 +5%，持续 4 秒",
+      "kind": null,
+      "idx": 26,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 64,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast"
+    },
+    {
+      "k": "badao",
+      "name": "霸刀阵",
+      "pic": 8418,
+      "skill": "消耗能量的招式",
+      "from": [
+        "baj"
+      ],
+      "kindText": "会心 +5%，持续 4 秒",
+      "kind": null,
+      "idx": 27,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 64,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast"
+    },
+    {
+      "k": "yijin",
+      "name": "易筋阵",
+      "pic": 1508,
+      "skill": "龙爪功套路",
+      "from": [
+        "yjj"
+      ],
+      "kindText": "守缺式、捕风式、捉影式、拿云式。内功基础攻击每层 +21/1024，最多 5 层，持续 30 秒",
+      "kind": "内功",
+      "idx": 28,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 480,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast"
+    },
+    {
+      "k": "dujing",
+      "name": "毒经阵",
+      "pic": 2783,
+      "skill": "蝎心",
+      "from": [
+        "dj"
+      ],
+      "kindText": "蝎心命中或蝎毒挂毒后，内功破防 +102/1024，持续 5 秒，间隔 10 秒",
+      "kind": "内功",
+      "idx": 29,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 80,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "impact",
+      "icd": 160,
+      "timerSource": "2514 · 6 场实测下限"
+    },
+    {
+      "k": "bingxin",
+      "name": "冰心阵",
+      "pic": 903,
+      "skill": "剑气长江",
+      "from": [
+        "bxj"
+      ],
+      "kindText": "内功基础攻击 +51/1024，持续 5 秒",
+      "kind": "内功",
+      "idx": 30,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 80,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast"
+    },
+    {
+      "k": "jingyu",
+      "name": "惊羽阵",
+      "pic": 3177,
+      "skill": "追命箭",
+      "from": [
+        "jyj"
+      ],
+      "kindText": "追命箭命中后，外功会心 +5%，持续 10 秒",
+      "kind": "外功",
+      "idx": 31,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 160,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "impact"
+    },
+    {
+      "k": "gaibang",
+      "name": "丐帮阵",
+      "pic": 4896,
+      "skill": "龙战于野",
+      "from": [
+        "xcj"
+      ],
+      "kindText": "外功破防每层 +150，最多 5 层，持续 30 秒",
+      "kind": "外功",
+      "idx": 32,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 480,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast"
+    },
+    {
+      "k": "qichun",
+      "name": "气纯阵",
+      "pic": 1439,
+      "skill": "两仪化形",
+      "from": [
+        "zxg"
+      ],
+      "kindText": "内功会心每层 +1%，最多 5 层，持续 20 秒",
+      "kind": "内功",
+      "idx": 33,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 320,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast"
+    },
+    {
+      "k": "wuxiang",
+      "name": "无相阵",
+      "pic": 24873,
+      "skill": "勾线",
+      "from": [
+        "yly"
+      ],
+      "kindText": "内功基础攻击 +51/1024，持续 5 秒，间隔 15 秒",
+      "kind": "内功",
+      "idx": 34,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 80,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast",
+      "icd": 240,
+      "timerSource": "31966"
+    },
+    {
+      "k": "mowen",
+      "name": "莫问阵",
+      "pic": 9555,
+      "skill": "音、剑·音会心",
+      "from": [
+        "mw"
+      ],
+      "kindText": "音、剑·音直接会心时触发，含变宫、放鹿、青崖间。内功会心 +5%，持续 5 秒",
+      "kind": "内功",
+      "idx": 35,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 80,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "crit"
+    },
+    {
+      "k": "daozong",
+      "name": "刀宗阵",
+      "pic": 18185,
+      "skill": "本队招式直接命中会心",
+      "from": [
+        "gfj"
+      ],
+      "kindText": "阵眼外功会效 +100/1024，持续 4 秒，再次触发刷新时长",
+      "kind": "外功",
+      "idx": 36,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 64,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit"
+    },
+    {
+      "k": "penglai",
+      "name": "蓬莱阵",
+      "pic": 11194,
+      "skill": "本队外功招式直接命中会心",
+      "from": [
+        "lhj"
+      ],
+      "kindText": "阵眼外功基础攻击 +72/1024，持续 4 秒，间隔 10 秒",
+      "kind": "外功",
+      "idx": 37,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 64,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "icd": 160,
+      "timerSource": "2868 → 14092 · 16 场"
+    },
+    {
+      "k": "zangjian",
+      "name": "藏剑阵",
+      "pic": 2388,
+      "skill": "莺鸣柳",
+      "from": [
+        "wsj"
+      ],
+      "kindText": "武器伤害 +23，持续 5 秒",
+      "kind": null,
+      "idx": 38,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast",
+      "frames": 80
+    },
+    {
+      "k": "fenying",
+      "name": "焚影阵",
+      "pic": 3786,
+      "skill": "驱夜断愁",
+      "from": [
+        "fysj"
+      ],
+      "kindText": "从全团抽取 6 人，含坦克和治疗。内功会心 +10%，持续 5 秒",
+      "kind": "内功",
+      "idx": 39,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "raid6",
+      "tier": 5,
+      "trigger": "cast",
+      "frames": 80
+    },
+    {
+      "k": "wanling",
+      "name": "万灵阵",
+      "pic": 19597,
+      "skill": "白羽流星强化",
+      "from": [
+        "shxj"
+      ],
+      "kindText": "弛风鸣角、没石饮羽。会心效果 +150/1024，持续 6 秒",
+      "kind": null,
+      "idx": 40,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast",
+      "frames": 96
+    },
+    {
+      "k": "yantian",
+      "name": "衍天阵",
+      "pic": 13870,
+      "skill": "起水卦或起火卦",
+      "from": [
+        "txj"
+      ],
+      "kindText": "每次起卦有 50% 概率增加伤害 154/1024，持续 4 秒。另一分支减伤不计入秒伤",
+      "kind": null,
+      "idx": 41,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast",
+      "frames": 64
+    },
+    {
+      "k": "duanshi",
+      "name": "段氏阵",
+      "pic": 22820,
+      "skill": "引窍",
+      "from": [
+        "ztg"
+      ],
+      "kindText": "伤害 +62/1024，持续 10 秒",
+      "kind": null,
+      "idx": 42,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "party",
+      "tier": 4,
+      "trigger": "cast",
+      "frames": 160
+    },
+    {
+      "k": "zhonghe",
+      "name": "无方阵",
+      "pic": 15409,
+      "skill": "中和",
+      "from": [
+        "wf"
+      ],
+      "kindText": "每名队员独立冷却 10 秒。下一次直接伤害消耗一层，附加不可会心的毒性伤害。选档和毒性破防按模型估算",
+      "kind": null,
+      "idx": 43,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "hit",
+      "frames": 160,
+      "charge": true,
+      "timerSource": "21044 / 21045"
+    },
+    {
+      "k": "mieying",
+      "name": "刀宗阵·灭影",
+      "pic": 17576,
+      "skill": "灭影追风",
+      "from": [
+        "gfj"
+      ],
+      "kindText": "忽略目标 10% 减伤，持续 8 秒。仅在配置首领减伤时产生收益",
+      "kind": null,
+      "idx": 44,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "party",
+      "tier": 5,
+      "trigger": "cast",
+      "frames": 128
+    },
+    {
+      "k": "bxcrit",
+      "name": "冰心阵·破防",
+      "pic": 903,
+      "skill": "本队伤害会心",
+      "from": [
+        "bxj"
+      ],
+      "kindText": "内功破防 +307/1024，持续 5 秒，间隔 10 秒",
+      "kind": null,
+      "idx": 45,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 80,
+      "icd": 160,
+      "timerSource": "2868 → 954 · 1 场"
+    },
+    {
+      "k": "djcrit",
+      "name": "毒经阵·攻击",
+      "pic": 2783,
+      "skill": "本队内功招式直接命中会心",
+      "from": [
+        "dj"
+      ],
+      "kindText": "毒性内功基础攻击 +51/1024，持续 5 秒，间隔 10 秒",
+      "kind": null,
+      "idx": 46,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 80,
+      "icd": 160,
+      "timerSource": "2868 → 2513 · 6 场"
+    },
+    {
+      "k": "lxcrit",
+      "name": "凌雪阵·会效",
+      "pic": 12130,
+      "skill": "本队招式直接命中会心",
+      "from": [
+        "ylj"
+      ],
+      "kindText": "外功会心效果 +100/1024，持续 4 秒，间隔 10 秒",
+      "kind": null,
+      "idx": 47,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 64,
+      "icd": 160,
+      "timerSource": "15959"
+    },
+    {
+      "k": "tlcrit",
+      "name": "天罗阵·无双",
+      "pic": 3191,
+      "skill": "本队内功招式直接命中会心",
+      "from": [
+        "tlgd"
+      ],
+      "kindText": "阵眼无双率 +20/1024，持续 10 秒，间隔 6 秒",
+      "kind": null,
+      "idx": 48,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 160,
+      "timerSource": "2869 → 32800 · 17 场",
+      "icd": 96
+    },
+    {
+      "k": "fycrit",
+      "name": "焚影阵·会效",
+      "pic": 3786,
+      "skill": "本队伤害会心",
+      "from": [
+        "fysj"
+      ],
+      "kindText": "内功会心效果 +200/1024，持续 5 秒，间隔 20 秒",
+      "kind": null,
+      "idx": 49,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 80,
+      "icd": 320,
+      "timerSource": "4585"
+    },
+    {
+      "k": "cycrit",
+      "name": "苍云阵·破防",
+      "pic": 8426,
+      "skill": "本队外功会心",
+      "from": [
+        "fsj"
+      ],
+      "kindText": "外功破防 +153/1024，持续 5 秒，间隔 6 秒",
+      "kind": null,
+      "idx": 50,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 80,
+      "icd": 96,
+      "timerSource": "2869 → 8484 · 4 场"
+    },
+    {
+      "k": "gbcrit",
+      "name": "丐帮阵·破防",
+      "pic": 4896,
+      "skill": "本队招式会心",
+      "from": [
+        "xcj"
+      ],
+      "kindText": "外功破防 +306/1024，持续 5 秒，间隔 20 秒",
+      "kind": null,
+      "idx": 51,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 80,
+      "icd": 320,
+      "timerSource": "6344"
+    },
+    {
+      "k": "tcstr",
+      "name": "天策阵·力道",
+      "pic": 1804,
+      "skill": "本队招式会心",
+      "from": [
+        "axzy"
+      ],
+      "kindText": "每层力道提高约 1%，最多 5 层，持续 10 秒，间隔 6 秒",
+      "kind": null,
+      "idx": 52,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 160,
+      "icd": 96,
+      "timerSource": "2869 → 935 · 3 场"
+    },
+    {
+      "k": "ytcrit",
+      "name": "衍天阵·攻击",
+      "pic": 13870,
+      "skill": "本队内功会心",
+      "from": [
+        "txj"
+      ],
+      "kindText": "随机提高混元内功基础攻击 1% 至 10%，持续 5 秒",
+      "kind": null,
+      "idx": 53,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 80
+    },
+    {
+      "k": "root",
+      "name": "花间阵",
+      "pic": 390,
+      "skill": "命中定身目标",
+      "from": [
+        "hjy"
+      ],
+      "kindText": "本队命中定身目标，内功伤害 +154/1024，持续 5 秒。须设置首领定身时段，间隔 15 秒",
+      "kind": null,
+      "idx": 54,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "hit",
+      "frames": 80,
+      "icd": 240,
+      "timerSource": "27443"
+    },
+    {
+      "k": "cjqi",
+      "name": "藏剑阵·剑气",
+      "pic": 2388,
+      "skill": "本队外功会心",
+      "from": [
+        "wsj"
+      ],
+      "kindText": "剑气 +3，按实际回复记录，溢出不计",
+      "kind": null,
+      "idx": 55,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 0,
+      "instant": true
+    },
+    {
+      "k": "jcqi",
+      "name": "剑纯阵·回气",
+      "pic": 1798,
+      "skill": "本队外功招式直接命中会心",
+      "from": [
+        "tx"
+      ],
+      "kindText": "回复一格气，按实际回复记录，溢出不计，间隔 6 秒",
+      "kind": null,
+      "idx": 56,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 0,
+      "instant": true,
+      "icd": 96,
+      "timerSource": "1933 · 战斗 3403"
+    },
+    {
+      "k": "qcqi",
+      "name": "气纯阵·回气",
+      "pic": 1439,
+      "skill": "本队内功招式直接命中会心",
+      "from": [
+        "zxg"
+      ],
+      "kindText": "回复一格气，技能调息 3 秒，阵眼回气间隔 6 秒。溢出不计",
+      "kind": null,
+      "idx": 57,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 0,
+      "instant": true,
+      "icd": 96,
+      "timerSource": "CoolDownList 217 / 1933"
+    },
+    {
+      "k": "yizen",
+      "name": "易筋阵·禅那",
+      "pic": 1508,
+      "skill": "本队招式直接命中会心",
+      "from": [
+        "yjj"
+      ],
+      "kindText": "禅那 +1，按实际回复记录，溢出不计，间隔 10 秒",
+      "kind": null,
+      "idx": 58,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 0,
+      "instant": true,
+      "icd": 160,
+      "timerSource": "747 与 2868 · 5 场旗舰端日志"
+    },
+    {
+      "k": "wuxin",
+      "name": "无相阵·心络",
+      "pic": 24873,
+      "skill": "本队招式会心",
+      "from": [
+        "yly"
+      ],
+      "kindText": "心络 +10，按实际回复记录，溢出不计，间隔 10 秒",
+      "kind": null,
+      "idx": 59,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 0,
+      "instant": true,
+      "icd": 160,
+      "timerSource": "31965"
+    },
+    {
+      "k": "jyji",
+      "name": "惊羽阵·神机",
+      "pic": 3177,
+      "skill": "本队外功招式直接命中会心",
+      "from": [
+        "jyj"
+      ],
+      "kindText": "神机 +10，按实际回复记录，溢出不计，间隔 6 秒",
+      "kind": null,
+      "idx": 60,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 0,
+      "instant": true,
+      "icd": 96,
+      "timerSource": "2869 · 2 场"
+    },
+    {
+      "k": "baenergy",
+      "name": "霸刀阵·能量",
+      "pic": 8418,
+      "skill": "本队招式直接命中会心",
+      "from": [
+        "baj"
+      ],
+      "kindText": "本队输出和坦克的直接攻击会心时，阵眼当前体态能量 +1，共享 2 秒间隔。满能量也进入冷却，仅记录实际回复。",
+      "kind": null,
+      "idx": 61,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 0,
+      "instant": true,
+      "icd": 32,
+      "timerSource": "11380"
+    },
+    {
+      "k": "wfmp",
+      "name": "无方阵·内力",
+      "pic": 15409,
+      "skill": "本队招式会心",
+      "from": [
+        "wf"
+      ],
+      "kindText": "回复 1% 内力，按实际回复记录，溢出不计，间隔 4 秒",
+      "kind": null,
+      "idx": 62,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 0,
+      "instant": true,
+      "icd": 64,
+      "timerSource": "21036"
+    },
+    {
+      "k": "lsmp",
+      "name": "灵素阵·内力",
+      "pic": 15692,
+      "skill": "本队招式会心",
+      "from": [
+        "ls"
+      ],
+      "kindText": "回复 1% 内力，按实际回复记录，溢出不计",
+      "kind": null,
+      "idx": 63,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 0,
+      "instant": true
+    },
+    {
+      "k": "tgblock",
+      "name": "铁骨阵·格挡",
+      "pic": 7514,
+      "skill": "本队受击",
+      "from": [
+        "tg"
+      ],
+      "kindText": "格挡值 +5，间隔 30 秒，溢出不计",
+      "kind": null,
+      "idx": 64,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "incoming",
+      "frames": 0,
+      "instant": true,
+      "icd": 480,
+      "timerSource": "18742"
+    },
+    {
+      "k": "jcguard",
+      "name": "剑纯阵·攻击",
+      "pic": 1798,
+      "skill": "本队被会心",
+      "from": [
+        "tx"
+      ],
+      "kindText": "外功基础攻击 +205/1024，持续 8 秒",
+      "kind": null,
+      "idx": 65,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 128
+    },
+    {
+      "k": "qcguard",
+      "name": "气纯阵·攻击",
+      "pic": 1439,
+      "skill": "本队被会心",
+      "from": [
+        "zxg"
+      ],
+      "kindText": "内功基础攻击 +205/1024，持续 8 秒，间隔 20 秒",
+      "kind": null,
+      "idx": 66,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 128,
+      "icd": 320,
+      "timerSource": "2870 → 949 · 1 次"
+    },
+    {
+      "k": "bxevade",
+      "name": "冰心阵·会心",
+      "pic": 903,
+      "skill": "本队闪避",
+      "from": [
+        "bxj"
+      ],
+      "kindText": "内功会心 +20%，持续 5 秒",
+      "kind": null,
+      "idx": 67,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 80
+    },
+    {
+      "k": "cjevade",
+      "name": "藏剑阵·会心",
+      "pic": 2388,
+      "skill": "本队闪避",
+      "from": [
+        "wsj"
+      ],
+      "kindText": "外功会心 +20%，持续 5 秒",
+      "kind": null,
+      "idx": 68,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 80
+    },
+    {
+      "k": "djguard",
+      "name": "毒经阵·会心",
+      "pic": 2783,
+      "skill": "本队被会心",
+      "from": [
+        "dj"
+      ],
+      "kindText": "毒性会心 +20%，持续 5 秒",
+      "kind": null,
+      "idx": 69,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 80
+    },
+    {
+      "k": "gbguard",
+      "name": "丐帮阵·攻击",
+      "pic": 4896,
+      "skill": "本队被会心",
+      "from": [
+        "xcj"
+      ],
+      "kindText": "外功基础攻击 +205/1024，持续 8 秒",
+      "kind": null,
+      "idx": 70,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 128
+    },
+    {
+      "k": "cyguard",
+      "name": "苍云阵·攻击",
+      "pic": 8426,
+      "skill": "本队受击",
+      "from": [
+        "fsj"
+      ],
+      "kindText": "外功基础攻击 +102/1024，持续 5 秒",
+      "kind": null,
+      "idx": 71,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 80
+    },
+    {
+      "k": "mwguard",
+      "name": "莫问阵·破防",
+      "pic": 9555,
+      "skill": "本队被会心",
+      "from": [
+        "mw"
+      ],
+      "kindText": "内功破防 +102/1024，持续 5 秒，间隔 20 秒",
+      "kind": null,
+      "idx": 72,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 80,
+      "icd": 320,
+      "timerSource": "9490"
+    },
+    {
+      "k": "plguard",
+      "name": "蓬莱阵·会效",
+      "pic": 11194,
+      "skill": "本队被会心",
+      "from": [
+        "lhj"
+      ],
+      "kindText": "外功会心效果 +205/1024，持续 5 秒，间隔 6 秒",
+      "kind": null,
+      "idx": 73,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 80,
+      "icd": 96,
+      "timerSource": "14094"
+    },
+    {
+      "k": "lxguard",
+      "name": "凌雪阵·会心",
+      "pic": 12130,
+      "skill": "本队被会心",
+      "from": [
+        "ylj"
+      ],
+      "kindText": "外功会心 +10%，持续 5 秒，间隔 10 秒",
+      "kind": null,
+      "idx": 74,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 80,
+      "icd": 160,
+      "timerSource": "15962"
+    },
+    {
+      "k": "wxguard",
+      "name": "无相阵·会心",
+      "pic": 24873,
+      "skill": "本队被会心",
+      "from": [
+        "yly"
+      ],
+      "kindText": "会心 +10%，持续 5 秒，间隔 15 秒",
+      "kind": null,
+      "idx": 75,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 80,
+      "icd": 240,
+      "timerSource": "31967"
+    },
+    {
+      "k": "baguard",
+      "name": "霸刀阵·会心",
+      "pic": 8418,
+      "skill": "本队被会心",
+      "from": [
+        "baj"
+      ],
+      "kindText": "下一次伤害招式外功会心 +20%，最多保留 4 秒，间隔 6 秒",
+      "kind": null,
+      "idx": 76,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 64,
+      "charge": true,
+      "icd": 96,
+      "timerSource": "11389"
+    },
+    {
+      "k": "ytguard",
+      "name": "衍天阵·加速",
+      "pic": 13870,
+      "skill": "本队被会心",
+      "from": [
+        "txj"
+      ],
+      "kindText": "加速率提高 10%，持续 6 秒。已开始的读条和调息保持原时长",
+      "kind": null,
+      "idx": 77,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 6,
+      "trigger": "incoming",
+      "frames": 96
+    },
+    {
+      "k": "jystrain",
+      "name": "惊羽阵·无双",
+      "pic": 3177,
+      "skill": "本队外功招式直接命中会心",
+      "from": [
+        "jyj"
+      ],
+      "kindText": "阵眼无双率 +20/1024，持续 10 秒，间隔 6 秒",
+      "kind": null,
+      "idx": 78,
+      "form": true,
+      "radius": 0,
+      "divisor": 0,
+      "scope": "self",
+      "tier": 4,
+      "trigger": "crit",
+      "frames": 160,
+      "timerSource": "2869 → 32800 · 2 场",
+      "icd": 96
+    },
+    {
+      "k": "jilei",
+      "name": "激雷",
+      "pic": 635,
+      "skill": "撼如雷",
+      "from": ["axzy"],
+      "kindText": "选用激雷后，本队外功基础攻击与破防各提高 205/1024，持续 6 秒。同名效果不叠加",
+      "requiredTalent": "激雷",
+      "scope": "party",
+      "kind": "外功",
+      "idx": 79,
+      "form": false,
+      "radius": 0,
+      "divisor": 0,
+      "frames": 96
+    },
+    {
+      "k": "pozhen",
+      "name": "破阵势",
+      "pic": 25387,
+      "skill": "破阵乐",
+      "from": ["tl"],
+      "kindText": "引导 20 秒，每秒续 3 秒。团队伤害提高 5%，不与其他破阵势叠加。",
+      "idx": 80,
+      "form": false,
+      "scope": "raid",
+      "radius": 30,
+      "divisor": 0,
+      "frames": 48,
+      "actionTalentId": "15115",
+      "replacementId": "42574",
+      "inherits": "gu"
+    },
+    {
+      "k": "mist",
+      "name": "逐云隐匿",
+      "pic": 15692,
+      "skill": "逐云寒蕊",
+      "from": ["ls"],
+      "kindText": "未选飘黄时使 10 尺内同队输出获得隐匿。命中后附带破隐伤害，2 秒内无法再次隐匿。伤害按技能说明估算。",
+      "idx": 81,
+      "form": false,
+      "scope": "party",
+      "radius": 10,
+      "divisor": 0,
+      "frames": 128,
+      "inherits": "piao"
+    }
+  ],
+  "presetCodes": [
+    "tl mz ys lj bt ylj tx fsj axzy baj gfj wsj jyj lhj shxj tlgd mw hjy zxg dj yjj ls yly wf bxj",
+    "tl mz tg xs ys ylj tx fsj axzy baj gfj wsj jyj lhj bt tlgd mw hjy zxg xz yjj ls lj dj bxj",
+    "ylj tx fsj axzy baj gfj wsj jyj lhj shxj tlgd mw hjy zxg dj yjj txj yly wf bxj ztg xcj fysj tx mw",
+    "tl mz ys lj bt ylj tx fsj axzy baj gfj wsj jyj lhj shxj tlgd mw hjy zxg dj yjj ls yly wf bxj",
+    "tl mz ys lj bt fysj yjj dj wf bxj ztg hjy mw txj yly wsj tx gfj ylj baj shxj lhj jyj fsj ls",
+    "tl mz ys lj bt tx tx tx tx wsj gfj gfj gfj gfj gfj tlgd mw hjy zxg dj wf ls yly yjj bxj"
+  ],
+  "presetNames": [
+    "常规团队",
+    "全辅助心法",
+    "全输出团队",
+    "团辅联动示例",
+    "阵法联动示例",
+    "同名增益对照"
+  ],
+  "formations": {
+    "tl": {
+      "label": "铁牢阵",
+      "name": "九襄地玄阵",
+      "note": "防御与仇恨效果不计入秒伤"
+    },
+    "mz": {
+      "label": "明尊阵",
+      "name": "无量光明阵",
+      "note": "防御与回复效果不计入秒伤"
+    },
+    "tg": {
+      "label": "铁骨阵",
+      "name": "临川列山阵",
+      "note": "防御与疗伤效果不计入秒伤"
+    },
+    "xs": {
+      "label": "洗髓阵",
+      "name": "金刚伏魔阵",
+      "note": "防御与减伤效果不计入秒伤"
+    },
+    "ys": {
+      "label": "云裳阵",
+      "name": "花月凌风阵",
+      "note": "根骨主属性提高 3%"
+    },
+    "lj": {
+      "label": "离经阵",
+      "name": "落星惊鸿阵",
+      "note": "根骨主属性提高 3%"
+    },
+    "bt": {
+      "label": "补天阵",
+      "name": "妙手织天阵",
+      "note": "根骨主属性提高 3%"
+    },
+    "xz": {
+      "label": "相知阵",
+      "name": "浮声清脉阵",
+      "note": "根骨主属性提高 3%",
+      "limit": "治疗会心未建模，加速未计入"
+    },
+    "ls": {
+      "label": "灵素阵",
+      "name": "潜光藏象阵",
+      "note": "招式伤害提高 3%"
+    },
+    "tx": {
+      "label": "剑纯阵",
+      "name": "北斗七星阵",
+      "note": "外功会心、无双、会效"
+    },
+    "zxg": {
+      "label": "气纯阵",
+      "name": "九宫八卦阵",
+      "note": "内功会心、无双、会效"
+    },
+    "ylj": {
+      "label": "凌雪阵",
+      "name": "龙皇雪风阵",
+      "note": "外功攻击、会心、会效"
+    },
+    "axzy": {
+      "label": "天策阵",
+      "name": "卫公折冲阵",
+      "note": "外功攻击、破防"
+    },
+    "fsj": {
+      "label": "苍云阵",
+      "name": "锋凌横绝阵",
+      "note": "外功会心、无双"
+    },
+    "gfj": {
+      "label": "刀宗阵",
+      "name": "横云破锋阵",
+      "note": "外功攻击、无双、破防",
+      "limit": "首领无额外减伤时，灭影追风不增加秒伤"
+    },
+    "mw": {
+      "label": "莫问阵",
+      "name": "万籁金弦阵",
+      "note": "内功攻击、会心、无双",
+      "limit": "青霄飞羽未纳入输出循环，减调息未计入"
+    },
+    "baj": {
+      "label": "霸刀阵",
+      "name": "霜岚洗锋阵",
+      "note": "外功攻击、无双、破防"
+    },
+    "bxj": {
+      "label": "冰心阵",
+      "name": "九音惊弦阵",
+      "note": "内功攻击、会心、会效"
+    },
+    "dj": {
+      "label": "毒经阵",
+      "name": "万蛊噬心阵",
+      "note": "内功攻击、会心、会效"
+    },
+    "fysj": {
+      "label": "焚影阵",
+      "name": "炎威破魔阵",
+      "note": "内功攻击、会心"
+    },
+    "hjy": {
+      "label": "花间阵",
+      "name": "七绝逍遥阵",
+      "note": "内功攻击、破防"
+    },
+    "lhj": {
+      "label": "蓬莱阵",
+      "name": "墟海引归阵",
+      "note": "外功攻击、会心、破防，施放距离 +1 尺"
+    },
+    "shxj": {
+      "label": "万灵阵",
+      "name": "苍梧引灵阵",
+      "note": "全会心、无双、伤害"
+    },
+    "txj": {
+      "label": "衍天阵",
+      "name": "九星游年阵",
+      "note": "内功攻击、无双、会效"
+    },
+    "tlgd": {
+      "label": "天罗阵",
+      "name": "千机百变阵",
+      "note": "内功攻击、无视防御、会效"
+    },
+    "wf": {
+      "label": "无方阵",
+      "name": "乱暮浊茵阵",
+      "note": "内功攻击、全伤害、全会心",
+      "limit": "赛季样本未出现五重附伤，仍按历史模型估算"
+    },
+    "xcj": {
+      "label": "丐帮阵",
+      "name": "降龙伏虎阵",
+      "note": "外功攻击、破防"
+    },
+    "yjj": {
+      "label": "易筋阵",
+      "name": "天鼓雷音阵",
+      "note": "内功攻击、无双、破防"
+    },
+    "yly": {
+      "label": "无相阵",
+      "name": "连丝织意阵",
+      "note": "内功会心、破防、会效"
+    },
+    "ztg": {
+      "label": "段氏阵",
+      "name": "含章挺秀阵",
+      "note": "内功攻击、无双、会心，施放距离 +10%"
+    },
+    "wsj": {
+      "label": "藏剑阵",
+      "name": "依山观澜阵",
+      "note": "身法主属性、外功攻击、会效"
+    },
+    "jyj": {
+      "label": "惊羽阵",
+      "name": "流星赶月阵",
+      "note": "力道主属性、无双、外功破防"
+    }
+  },
+  "support": {
+    "tl": {
+      "name": "铁牢律",
+      "sect": "天策",
+      "role": "tank"
+    },
+    "mz": {
+      "name": "明尊琉璃体",
+      "sect": "明教",
+      "role": "tank"
+    },
+    "tg": {
+      "name": "铁骨衣",
+      "sect": "苍云",
+      "role": "tank"
+    },
+    "xs": {
+      "name": "洗髓经",
+      "sect": "少林",
+      "role": "tank"
+    },
+    "bt": {
+      "name": "补天诀",
+      "sect": "五毒",
+      "role": "heal"
+    },
+    "ys": {
+      "name": "云裳心经",
+      "sect": "七秀",
+      "role": "heal"
+    },
+    "lj": {
+      "name": "离经易道",
+      "sect": "万花",
+      "role": "heal"
+    },
+    "xz": {
+      "name": "相知",
+      "sect": "长歌",
+      "role": "heal"
+    },
+    "ls": {
+      "name": "灵素",
+      "sect": "药宗",
+      "role": "heal"
+    }
+  }
+}

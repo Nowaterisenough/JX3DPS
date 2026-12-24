@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QPushButton>
 #include <QLibraryInfo>
 #include <QLocale>
 #include <QTranslator>
@@ -49,6 +50,9 @@ int main(int argc, char *argv[])
     QApplication::setStyle(new DarkStyle());
     Workbench window;
     window.show();
+    if (QCoreApplication::arguments().contains(QStringLiteral("--raid"))) {
+        window.findChild<QPushButton *>(QStringLiteral("nav_raid"))->click();
+    }
     window.StartUpdateChecks();
     return QApplication::exec();
 }

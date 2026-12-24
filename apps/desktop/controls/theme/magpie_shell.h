@@ -218,6 +218,7 @@ public:
         list->setContentsMargins(0, 0, 0, 0);
         list->setSpacing(4);
         AddItem(list, "simulation", QStringLiteral("模拟工作台"), ShellIcon::TERMINAL);
+        AddItem(list, "raid", QStringLiteral("25 人团队"), ShellIcon::NODES);
         analysis_ = AddItem(list, "analysis", QStringLiteral("结果分析"), ShellIcon::CHART);
         replay_ = AddItem(list, "replay", QStringLiteral("战斗回放"), ShellIcon::TIMELINE);
         list->addSpacing(12);
@@ -306,7 +307,7 @@ public:
         if (selected->parentWidget() == replayChildren_) replayPage_ = KEY;
         if (selected->parentWidget() == settingsChildren_) settingsPage_ = KEY;
         header_->setVisible(selected->property("navChild").toBool());
-        bodyLayout->setContentsMargins(18, KEY == "simulation" ? 10 : 0, 18, 10);
+        bodyLayout->setContentsMargins(18, KEY == "simulation" || KEY == "raid" ? 10 : 0, 18, 10);
         bodyLayout->setSpacing(6);
     }
 

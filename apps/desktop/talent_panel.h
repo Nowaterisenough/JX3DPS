@@ -17,8 +17,11 @@ class TalentPanel final : public QWidget
 
 public:
     explicit TalentPanel(Specialization specialization, QWidget *parent = nullptr);
+    explicit TalentPanel(const QJsonObject &profile, QWidget *parent = nullptr);
     ~TalentPanel() override;
     QJsonArray         DefaultSelection() const;
+    QJsonArray         SelectionFor(const QStringList &names) const;
+    QStringList        SelectedNames() const;
     static QStringList Names(Specialization spec, const QJsonArray &selection);
 
     static QJsonObject Profile(Specialization spec);

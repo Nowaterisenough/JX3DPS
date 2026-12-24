@@ -70,6 +70,7 @@ using namespace JX3DPS;
 
 namespace {
 QString FoodFamily(desktop::Specialization spec);
+constexpr int MaxBaseAttribute = 1000000;
 constexpr std::array EquipmentStatRows{0, 1, 3, 4, 6, 7, 5, 8};
 bool ResolveItems(const QJsonObject &state, desktop::Specialization spec, QJsonObject &items, QString &error)
 {
@@ -91,15 +92,19 @@ QJsonObject NormalizeLoadout(QJsonObject state)
     return state;
 }
 
-QJsonObject SchoolPanel(const runtime::season50::Book &book)
+QJsonObject AttributePanel(const runtime::season50::Attributes &a, int major)
 {
-    const auto &a = book.default_attributes;
     return { { "attackBase", int(a.attack_base) }, { "attackClass", int(a.attack_by_class) },
              { "weapon", int(a.weapon) }, { "crit", int(a.crit) }, { "critPower", int(a.crit_power) },
              { "overcomeBase", int(a.overcome) }, { "strain", int(a.strain) }, { "surplus", int(a.surplus) },
-             { "haste", int(a.haste) }, { "importedMajor", book.default_major },
+             { "haste", int(a.haste) }, { "importedMajor", major },
              { "attackBonus", a.attack_percent * 100.0 / 1024 }, { "overcomeBonus", 0 }, { "critBonus", 0 }, { "critPowerBonus", 0 },
              { "hasteBonus", 0 }, { "damageBonus", 0 }, { "strainBonus", 0 }, { "pveBonus", 0 }, { "ignoreShield", 0 } };
+}
+
+QJsonObject SchoolPanel(const runtime::season50::Book &book)
+{
+    return AttributePanel(book.default_attributes, book.default_major);
 }
 
 runtime::season50::Attributes BaseAttributes(const QJsonObject &v)
@@ -183,7 +188,7 @@ Input *Decimal(QFormLayout *form, const char *key, const QString &label, double 
 }
 } // namespace
 
-SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
+SimulationOptions::SimulationOptions(QWidget *parent,Mode mode) : QWidget(parent),m_mode(mode)
 {
     Q_INIT_RESOURCE(desktop_data);
     auto *layout = new QGridLayout(this);
@@ -217,6 +222,32 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     raid->setObjectName("raidFull");
     raid->setToolTip(QStringLiteral("套用本心法的副本阵眼、小药和团队增益。手选同类项目可覆盖预设。"));
     permanent_header->addWidget(raid);
+    if (mode == Mode::Member) {
+        raid->hide();
+        auto setConsumables = [this](bool fill) {
+            const auto &book     = desktop::School(Specialization());
+            const auto  defaults = runtime::season50::FullRaidPermanents(book);
+            for (auto *box : m_permanents) {
+                if (box->property("family").toString() != FoodFamily(Specialization())) {
+                    continue;
+                }
+                const auto category = box->objectName().section('/', -1).toStdString();
+                if (category == "阵法") {
+                    continue;
+                }
+                auto it = defaults.find(category);
+                box->setCurrentIndex(fill && it != defaults.end() ? std::max(0, box->findText(desktop::Text(it->second))) : 0);
+            }
+        };
+        for (bool fill : { true, false }) {
+            auto *action = new QToolButton;
+            action->setText(fill ? tr("推荐") : tr("清空"));
+            action->setObjectName(fill ? "memberRecommended" : "memberClear");
+            action->setToolTip(fill ? tr("使用本心法的推荐消耗品") : tr("清空本人的消耗品"));
+            permanent_header->addWidget(action);
+            connect(action, &QToolButton::clicked, this, [setConsumables, fill] { setConsumables(fill); });
+        }
+    }
     auto *settings_row = new QWidget(this);
     settings_row->setObjectName("simulationSettingsRow");
     auto *settings_row_layout = new QVBoxLayout(settings_row);
@@ -425,6 +456,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     m_equipment = new EquipmentPanel;
     columns->addWidget(m_equipment, 1);
     connect(m_equipment, &EquipmentPanel::LoadoutChanged, this, [this](const QJsonObject &loadout) {
+        m_equipmentEdited=true;
         const auto items = loadout.value("items").toObject();
         ApplyEquipment(items, !items.isEmpty());
     });
@@ -723,7 +755,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     };
     const auto initialPanel = SchoolPanel(desktop::School(Specialization()));
     for (const auto &field : baseFields) {
-        Integer(attributes, field.key, QString::fromUtf8(field.label), initialPanel[field.key].toInt(), 0, 1000000);
+        Integer(attributes, field.key, QString::fromUtf8(field.label), initialPanel[field.key].toInt(), 0, MaxBaseAttribute);
     }
     for (const auto &[key, label] :
          std::initializer_list<std::pair<const char *, const char *>>{
@@ -768,6 +800,7 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
         for (int column = 0; column < 2; ++column) grid->setColumnStretch(column, 1);
         permanent_stack->addWidget(content);
         for (const auto &category : categories) {
+            if(mode==Mode::Member && category=="阵法") continue;
             auto entries = consumables[family].toObject()[category].toArray();
             if (entries.isEmpty()) {
                 continue;
@@ -893,10 +926,10 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     connect(m_specialization, &QComboBox::currentIndexChanged, this, updateSchool);
     connect(m_specialization, &QComboBox::currentIndexChanged, this, &SimulationOptions::QueueRefresh);
     QSettings SETTINGS;
-    m_panelDrafts = QJsonDocument::fromJson(SETTINGS.value("simulation/schoolPanels").toByteArray()).object();
+    if(mode==Mode::Workbench) m_panelDrafts = QJsonDocument::fromJson(SETTINGS.value("simulation/schoolPanels").toByteArray()).object();
     updateSchool();
     m_flowEditor->setPlainText(desktop::FlowMacroFromValues(desktop::FlowDefaults()));
-    const auto saved = SETTINGS.value("simulation/season50").toByteArray();
+    const auto saved = mode==Mode::Workbench?SETTINGS.value("simulation/season50").toByteArray():QByteArray{};
     if (!saved.isEmpty()) {
         QString error;
         auto snapshot = QJsonDocument::fromJson(saved).object();
@@ -925,10 +958,10 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
             qWarning() << "Invalid saved 50-level configuration:" << error;
         }
     }
-    if (saved.isEmpty()) {
+    if (mode==Mode::Workbench && saved.isEmpty()) {
         m_specialization->setCurrentIndex(SETTINGS.value("simulation/specialization", 0).toInt() == 1 ? 1 : 0);
     }
-    if (SETTINGS.contains("simulation/season50FlowDraft")) {
+    if (mode==Mode::Workbench && SETTINGS.contains("simulation/season50FlowDraft")) {
         m_flowEditor->setPlainText(SETTINGS.value("simulation/season50FlowDraft").toString());
     }
     updateSchool();
@@ -973,8 +1006,29 @@ SimulationOptions::SimulationOptions(QWidget *parent) : QWidget(parent)
     dialogLayout->addWidget(flow_layout->parentWidget());
     m_attributePane->hide();
     m_gameGains->hide();
+    if (mode == Mode::Member) {
+        m_specialization->hide();
+        specialization_name->hide();
+        profiles->hide();
+        settings_layout->parentWidget()->hide();
+        layout->removeWidget(settings_row);
+        layout->addWidget(m_attributePane, 0, 0, 1, 1);
+        layout->addWidget(settings_row, 0, 1, 1, 1);
+        layout->setRowStretch(1, 0);
+        layout->setRowStretch(0, 1);
+        layout->setColumnStretch(0, 43);
+        layout->setColumnStretch(1, 57);
+        settings_row_layout->setStretchFactor(permanent_layout->parentWidget(), 5);
+        settings_row_layout->setStretchFactor(tabs, 4);
+        m_attributePane->show();
+        m_gameAttributes->edit->setStyleSheet("padding:0px; font-size:12px;");
+        m_equipmentDialog->setWindowModality(Qt::WindowModal);
+        m_specialization->setEnabled(false);
+    }
     connect(m_gameAttributes->panelMode, &QTabBar::currentChanged, this, [this] {
-        QSettings().setValue(QStringLiteral("interface/permanentsInPanel"), m_gameAttributes->IncludesPermanents());
+        if (m_mode == Mode::Workbench) {
+            QSettings().setValue(QStringLiteral("interface/permanentsInPanel"), m_gameAttributes->IncludesPermanents());
+        }
         RefreshGameAttributes();
     });
     connect(m_flowEditor, &QPlainTextEdit::textChanged, this, &SimulationOptions::UpdateFlowMacro);
@@ -1381,8 +1435,17 @@ void SimulationOptions::UpdateEquipmentSource()
                                                     : tr("当前使用录入数值。装备特效仍随穿戴生效。"));
 }
 
+void SimulationOptions::ValidateMemberLoadout(const desktop::Config &cfg, const QJsonObject &loadout)
+{
+    const auto values = AttributePanel(cfg.attributes, cfg.base_major.value_or(cfg.book->default_major));
+    QString error;
+    if (!ValidateLoadout(NormalizeLoadout(loadout), values, desktop::ClassOf(cfg), error)) {
+        throw std::invalid_argument(error.toStdString());
+    }
+}
+
 bool SimulationOptions::ValidateLoadout(const QJsonObject &state, const QJsonObject &values,
-                                        desktop::Specialization spec, QString &error) const
+                                        desktop::Specialization spec, QString &error)
 {
     if (state.isEmpty()) return true;
     const auto selection = state.value("items").toObject();
@@ -1402,7 +1465,7 @@ bool SimulationOptions::ValidateLoadout(const QJsonObject &state, const QJsonObj
     }
     for (auto it = stats.begin(); it != stats.end(); ++it) {
         const int original = manual.value(it.key()).toInt(-1);
-        if (original < 0 || original > m_integers.value(it.key())->maximum() || values.value(it.key()) != it.value()) {
+        if (original < 0 || original > MaxBaseAttribute || values.value(it.key()) != it.value()) {
             error = tr("配置中的%1与配装不一致。").arg(desktop::FieldName(it.key()));
             return false;
         }
@@ -1574,6 +1637,117 @@ runtime::season50::Config SimulationOptions::Config() const
     if (m_loadout.contains("manual")) config.gear_score = m_loadout.value("score").toInt();
     config.attributes.light_weapon_gap = LightWeaponGap();
     return config;
+}
+
+QJsonArray SimulationOptions::MemberTalents() const
+{
+    return m_talentPanels.at(static_cast<int>(Specialization()))->Selection();
+}
+
+// Keep personal bonuses as selections. Config() normally folds them into the
+// solo panel, which would make them impossible to remove after a team import.
+desktop::Config SimulationOptions::MemberConfig() const
+{
+    auto      cfg                   = Config();
+    const int gap                   = cfg.attributes.light_weapon_gap;
+    cfg.attributes                  = BaseAttributes(Values());
+    cfg.attributes.light_weapon_gap = gap;
+    cfg.permanents                  = SelectedPermanents(Values(), Specialization());
+    if (cfg.raid_full) {
+        cfg.permanents.merge(runtime::season50::FullRaidPermanents(*cfg.book));
+    }
+    cfg.permanents.erase("阵法");
+    cfg.raid_full = false;
+    if (m_mode == Mode::Member && !m_equipmentEdited && m_loadout.isEmpty()) {
+        cfg.equipment                   = m_existingEffects;
+        cfg.gear_score                  = m_existingScore;
+        cfg.attributes.light_weapon_gap = std::min<int>(m_existingGap, cfg.attributes.weapon);
+    }
+    return cfg;
+}
+
+void SimulationOptions::LoadMember(const desktop::Config &cfg, const QJsonObject &loadout, const QJsonArray &ids)
+{
+    if (m_mode != Mode::Member) {
+        throw std::logic_error("需要独立的成员配置面板");
+    }
+    const auto spec  = desktop::ClassOf(cfg);
+    const int  index = static_cast<int>(spec);
+    m_specialization->setCurrentIndex(index);
+    const auto &a   = cfg.attributes;
+    auto        set = [this](const char *name, int value) {
+        m_integers.value(name)->setValue(value);
+    };
+    set("attackBase", a.attack_base);
+    set("attackClass", a.attack_by_class);
+    set("crit", a.crit);
+    set("critPower", a.crit_power);
+    set("overcomeBase", a.overcome);
+    set("strain", a.strain);
+    set("haste", a.haste);
+    set("weapon", a.weapon);
+    set("delay", cfg.delay);
+    set("importedMajor", cfg.base_major.value_or(cfg.book->default_major));
+    m_values.insert("surplus", int(a.surplus));
+    auto bonus = [this](const char *key, int value, int div = 1024) {
+        m_decimals.value(key)->setValue(value * 100. / div);
+    };
+    bonus("attackBonus", a.attack_percent);
+    bonus("overcomeBonus", a.overcome_percent);
+    bonus("critBonus", a.crit_basis_points, 10000);
+    bonus("critPowerBonus", a.crit_power_percent);
+    bonus("hasteBonus", a.haste_percent);
+    bonus("damageBonus", a.damage_percent);
+    bonus("strainBonus", a.strain_percent);
+    bonus("pveBonus", a.pve_percent);
+    bonus("ignoreShield", a.ignore_shield);
+    const auto prefix = "recipe/" + desktop::Text(cfg.book->code) + "/";
+    for (auto *box : m_checks) {
+        if (box->objectName().startsWith(prefix)) {
+            SetCheckBox(box, false);
+        }
+    }
+    for (auto *box : m_checks) {
+        if (box->objectName().startsWith(prefix)) {
+            const auto name = box->objectName().mid(prefix.size()).toStdString();
+            SetCheckBox(box, std::ranges::find(cfg.recipes, name) != cfg.recipes.end());
+        }
+    }
+    for (auto *box : m_permanents) {
+        if (box->property("family").toString() != FoodFamily(spec)) {
+            continue;
+        }
+        const auto key = box->objectName().section('/', -1).toStdString();
+        const auto it  = cfg.permanents.find(key);
+        const int  n   = it == cfg.permanents.end() ? 0 : box->findText(desktop::Text(it->second));
+        if (n < 0) {
+            throw std::invalid_argument("未知的成员消耗品：" + key);
+        }
+        box->setCurrentIndex(n);
+    }
+    QString     error;
+    auto       *panel = m_talentPanels.at(index);
+    QStringList names;
+    for (auto &n : cfg.talents) {
+        names << desktop::Text(n);
+    }
+    auto selection = ids;
+    if (!panel->ValidateSelection(selection, error) || desktop::TalentPanel::Names(spec, selection) != names) {
+        selection = panel->SelectionFor(names);
+    }
+    panel->RestoreSelection(selection);
+    m_loadout = NormalizeLoadout(loadout);
+    QJsonObject items;
+    if (!ValidateLoadout(m_loadout, Values(), spec, error) || !ResolveItems(m_loadout, spec, items, error)) {
+        throw std::invalid_argument(error.toStdString());
+    }
+    m_existingEffects = cfg.equipment;
+    m_existingScore   = cfg.gear_score;
+    m_existingGap     = cfg.attributes.light_weapon_gap;
+    m_equipmentEdited = false;
+    UpdateEquippedItems(items);
+    UpdateEquipmentSource();
+    RefreshGameAttributes();
 }
 
 desktop::Config SimulationOptions::ActiveConfig() const

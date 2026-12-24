@@ -158,7 +158,9 @@ struct TalentPanel::Impl
     };
 
     TalentPanel       *panel;
-    Specialization     specialization;
+    QStringList        defaults, supported;
+    bool               supportProfile = false;
+    int                specialization = -1;
     QJsonArray         groups;
     std::vector<Slot>  talentSlots;
     ChoicePopup       *popup;
@@ -169,15 +171,19 @@ struct TalentPanel::Impl
     QGridLayout       *slotsLayout;
     int                activeTier = -1;
 
-    Impl(TalentPanel *host, Specialization selected) : panel(host), specialization(selected)
+    Impl(TalentPanel *host, const QJsonObject &PROFILE, int index) : panel(host), supportProfile(index<0), specialization(index)
     {
-        const auto PROFILE = TalentPanel::Profile(selected);
+        if(!supportProfile){
+            auto &book=School(static_cast<Specialization>(index));
+            for(auto n:book.default_talents) defaults<<Text(n);
+            for(auto n:book.talents) supported<<Text(n);
+        }
         groups       = PROFILE.value("groups").toArray();
         auto *layout = new QVBoxLayout(panel);
         layout->setContentsMargins(4, 4, 4, 4);
         layout->setSpacing(4);
         headerWidget = new QWidget(panel);
-        headerWidget->setObjectName(QStringLiteral("talentHeader%1").arg(static_cast<int>(selected)));
+        headerWidget->setObjectName(QStringLiteral("talentHeader%1").arg(index));
         auto *header = new QHBoxLayout(headerWidget);
         header->setContentsMargins(0, 0, 0, 0);
         auto *title = new QLabel(QStringLiteral("50级 · 九重奇穴"), panel);
@@ -339,8 +345,9 @@ struct TalentPanel::Impl
             button->setObjectName(QStringLiteral("chooseTalent") + ID);
             button->setAccessibleName(button->caption);
             button->setToolTip(button->caption + '\n' + ENTRY.value("desc").toString());
-            const auto &supported = School(specialization).talents;
-            const bool  active    = std::ranges::find(supported, button->caption.toStdString()) != supported.end();
+            const bool active = supportProfile || supported.contains(button->caption);
+            if(supportProfile && !ENTRY.value("modeled").toBool())
+                button->setToolTip(button->toolTip()+tr("\n仅保存选择，当前未计入输出。"));
             button->setEnabled(active && !UsedElsewhere(index, ID));
             if (!active) {
                 button->setToolTip(button->toolTip() + QStringLiteral("\n当前模拟尚未实现"));
@@ -375,9 +382,12 @@ struct TalentPanel::Impl
 };
 
 TalentPanel::TalentPanel(Specialization specialization, QWidget *parent) :
-    QWidget(parent), d(std::make_unique<Impl>(this, specialization))
+    QWidget(parent), d(std::make_unique<Impl>(this, Profile(specialization),static_cast<int>(specialization)))
 {
 }
+
+TalentPanel::TalentPanel(const QJsonObject &profile, QWidget *parent) :
+    QWidget(parent),d(std::make_unique<Impl>(this,profile,-1)) {}
 
 TalentPanel::~TalentPanel() = default;
 
@@ -439,22 +449,42 @@ QJsonObject TalentPanel::Profile(Specialization spec)
 
 QJsonArray TalentPanel::DefaultSelection() const
 {
-    QJsonArray  result;
-    const auto &known = School(d->specialization).default_talents;
+    return SelectionFor(d->defaults);
+}
+
+QJsonArray TalentPanel::SelectionFor(const QStringList &names) const
+{
+    QJsonArray result;
+    auto       remaining = names;
     for (int i = 0; i < int(d->talentSlots.size()); ++i) {
         QString selected;
-        for (const auto entry : d->Candidates(i)) {
+        auto    choices = d->Candidates(i);
+        for (const auto entry : choices) {
             const auto candidate = entry.toObject();
             const auto id        = candidate["id"].toString();
-            if (!result.contains(id) && std::ranges::find(known, candidate["name"].toString().toStdString()) != known.end())
-            {
+            if (!result.contains(id) && remaining.contains(candidate["name"].toString())) {
                 selected = id;
                 break;
             }
         }
+        if (!selected.isEmpty()) {
+            remaining.removeAll(d->Entry(i, selected)["name"].toString());
+        }
         result.append(selected);
     }
     return result;
+}
+
+QStringList TalentPanel::SelectedNames() const
+{
+    QStringList names;
+    for (int i = 0; i < int(d->talentSlots.size()); ++i) {
+        const auto &id = d->talentSlots[i].selected;
+        if (!id.isEmpty()) {
+            names << d->Entry(i, id)["name"].toString();
+        }
+    }
+    return names;
 }
 
 QStringList TalentPanel::Names(Specialization spec, const QJsonArray &selected)
@@ -509,15 +539,38 @@ bool TalentPanel::ValidateSelection(const QJsonArray &selection, QString &error)
         if (selection[index].toString().isEmpty()) {
             continue;
         }
-        const auto chosen = d->Entry(index, selection[index].toString()).value("name").toString().toStdString();
-        if (std::ranges::find(School(d->specialization).talents, chosen) == School(d->specialization).talents.end()) {
-            error = QStringLiteral("当前模拟尚未实现该奇穴：") + QString::fromStdString(chosen);
+        const auto chosen = d->Entry(index, selection[index].toString()).value("name").toString();
+        if (!d->supportProfile && !d->supported.contains(chosen)) {
+            error = QStringLiteral("当前模拟尚未实现该奇穴：") + chosen;
             return false;
         }
         for (int previous = 0; previous < index; ++previous) {
             if (d->talentSlots[previous].group == d->talentSlots[index].group && selection[previous] == selection[index])
             {
                 error = QStringLiteral("混选奇穴不能重复选择");
+                return false;
+            }
+        }
+    }
+    if (!d->supportProfile) {
+        const auto selected = SelectedNames();
+        const std::vector<std::pair<QString, QString>> dependencies{
+            {QStringLiteral("抟空"), QStringLiteral("梦悠")}, {QStringLiteral("风驰"), QStringLiteral("梦悠")},
+            {QStringLiteral("日月耀临"), QStringLiteral("日月同辉")}, {QStringLiteral("双曜转辉"), QStringLiteral("日月同辉")},
+            {QStringLiteral("日月齐光"), QStringLiteral("日月同辉")}, {QStringLiteral("明焰续夜"), QStringLiteral("日月同辉")},
+            {QStringLiteral("崇光斩恶"), QStringLiteral("日月同辉")}, {QStringLiteral("箭穿七札"), QStringLiteral("百里追魂")},
+            {QStringLiteral("辟易"), QStringLiteral("横断山河")}, {QStringLiteral("登锋"), QStringLiteral("崩血")},
+            {QStringLiteral("迸甲"), QStringLiteral("阵云结晦")}, {QStringLiteral("朔荒"), QStringLiteral("阵云结晦")},
+            {QStringLiteral("知微"), QStringLiteral("踏斗")}, {QStringLiteral("连极阵"), QStringLiteral("踏斗")},
+            {QStringLiteral("涣衍"), QStringLiteral("裂海横天")}, {QStringLiteral("洄涛"), QStringLiteral("裂海横天")},
+            {QStringLiteral("滔天"), QStringLiteral("裂海横天")}, {QStringLiteral("连珠"), QStringLiteral("聚势摧霆")},
+            {QStringLiteral("众嗔"), QStringLiteral("业因")}, {QStringLiteral("一彻"), QStringLiteral("玄门")},
+            {QStringLiteral("风逝"), QStringLiteral("玄门")}, {QStringLiteral("夜征"), QStringLiteral("龙驭")},
+            {QStringLiteral("同尘"), QStringLiteral("浮生")}
+        };
+        for (const auto &[child, core] : dependencies) {
+            if (selected.contains(child) && !selected.contains(core)) {
+                error = QStringLiteral("奇穴依赖缺失：") + child + QStringLiteral(" 需要 ") + core;
                 return false;
             }
         }

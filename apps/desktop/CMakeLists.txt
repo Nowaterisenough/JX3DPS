@@ -277,3 +277,7 @@ if(WIN32)
         VERBATIM
     )
 endif()
+
+add_subdirectory("${CMAKE_SOURCE_DIR}/src/raid" "${CMAKE_BINARY_DIR}/src/raid")
+target_sources(DesktopWorkbench PRIVATE raid/raid_page.cpp raid/raid_page.h raid/raid_widgets.h raid/raid_views.cpp raid/raid_edit.cpp raid/raid_loadout.cpp raid/raid_loadout.h)
+target_link_libraries(DesktopWorkbench PUBLIC jx3dps_raid)

@@ -238,6 +238,10 @@ static QIcon Artwork(const QString &key)
             !image.load(QStringLiteral(":/desktop/team/%1.png").arg(key))) {
             image = atlas.Lookup(key);
             if (image.isNull()) image = EquipmentIconAtlas().Lookup(key);
+            if (image.isNull()) {
+                static const IconAtlas support(":/desktop/raid_icons");
+                image = support.Lookup(key);
+            }
         }
         if (image.isNull()) return {};
         image = IconArtwork(image);

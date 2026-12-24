@@ -1,5 +1,7 @@
+#include <QJsonDocument>
 #include "workbench.h"
 #include "overview.h"
+#include "raid/raid_page.h"
 #include "encounter_panel.h"
 #include "release_updater.h"
 
@@ -164,6 +166,7 @@ struct Workbench::Impl
     Workbench              *window;
     desktop::ReleaseUpdater updater;
     desktop::MagpieShell   *shell;
+    desktop::RaidPage      *raidPage = nullptr;
     QWidget                *homePage;
     QWidget                *homeEditor;
     QScrollArea            *configurationScroll;
@@ -997,6 +1000,10 @@ struct Workbench::Impl
             QObject::connect(item, &QShortcut::activated, window, callback);
         };
         shortcut(QKeySequence(Qt::Key_F5), [this] {
+            if (raidPage && shell->pages->currentWidget() == raidPage) {
+                raidPage->Run();
+                return;
+            }
             if (simToolbar->IsDebugModeEnabled() || debugSession->GetState() == DebugSession::PAUSED ||
                 debugSession->GetState() == DebugSession::RUNNING)
             {
@@ -1011,6 +1018,10 @@ struct Workbench::Impl
         shortcut(QKeySequence(Qt::Key_F11), [this] { Step(0); });
         shortcut(QKeySequence(Qt::SHIFT | Qt::Key_F11), [this] { Step(2); });
         shortcut(QKeySequence(Qt::SHIFT | Qt::Key_F5), [this] {
+            if (RaidActive()) {
+                raidPage->Cancel();
+                return;
+            }
             if (batch) {
                 CancelBatch();
             } else {
@@ -1530,11 +1541,35 @@ struct Workbench::Impl
         return scroll;
     }
 
+    bool RaidActive() const { return raidPage && raidPage->Running(); }
+
+    void OpenRaid()
+    {
+        if (!raidPage) {
+            raidPage = new desktop::RaidPage(shell->pages);
+            shell->pages->addWidget(raidPage);
+            raidPage->readSolo = [this](int id) {
+                auto p=JX3DPS::raid::FromSolo(options->MemberConfig(),editor->toPlainText().toStdString(),id);
+                p["loadout"]=JX3DPS::raid::Json::parse(QJsonDocument(options->MemberLoadout()).toJson(QJsonDocument::Compact).toStdString());
+                p["talentIds"]=JX3DPS::raid::Json::parse(QJsonDocument(options->MemberTalents()).toJson(QJsonDocument::Compact).toStdString());
+                return p;
+            };
+            QObject::connect(raidPage, &desktop::RaidPage::RunningChanged, window, [this] { UpdateControls(); });
+        }
+        shell->pages->setCurrentWidget(raidPage);
+        UpdateControls();
+        raidPage->Activate();
+    }
+
     void Navigate(const QString &page)
     {
         shell->Select(page);
         window->findChild<QLineEdit *>(QStringLiteral("searchSettings"))->setVisible(page == "general");
         window->findChild<QLineEdit *>(QStringLiteral("searchAbout"))->setVisible(page == "about");
+        if (page == "raid") {
+            OpenRaid();
+            return;
+        }
         if (page == "general" || page == "about") {
             shell->pages->setCurrentWidget(page == "general" ? settingsPage : aboutPage);
         } else if (results->ShowSection(page)) {
@@ -1698,7 +1733,9 @@ struct Workbench::Impl
     {
         const auto STATE     = debugSession->GetState();
         const bool DEBUGGING = STATE == DebugSession::RUNNING || STATE == DebugSession::PAUSED;
-        updater.SetWorkActive(batch || DEBUGGING);
+        const bool raidBusy = RaidActive();
+        if (raidPage) raidPage->SetSoloActive(batch || DEBUGGING);
+        updater.SetWorkActive(batch || DEBUGGING || raidBusy);
         editor->setReadOnly(DEBUGGING);
         macroNavigator->setEnabled(!DEBUGGING);
         if (!DEBUGGING) SelectMacroAt(editor->textCursor().blockNumber() + 1);
@@ -1708,16 +1745,17 @@ struct Workbench::Impl
         results->SetInputsEnabled(!batch && !DEBUGGING);
         newAction->setEnabled(!DEBUGGING);
         openAction->setEnabled(!DEBUGGING);
-        simToolbar->setEnabled(!batch);
+        simToolbar->setEnabled(!batch && !raidBusy);
         simToolbar->findChild<QToolButton *>(QStringLiteral("startButton"))->setEnabled(!batch && !DEBUGGING);
-        traceAction->setEnabled(!batch && !DEBUGGING);
+        traceAction->setEnabled(!batch && !DEBUGGING && !raidBusy);
         hotspotAction->setEnabled(!batch && !DEBUGGING);
         cancel->setEnabled(batch && !cancelling);
         cancel->setVisible(batch != nullptr);
         progress->setVisible(batch || DEBUGGING);
         UpdateStatusVisibility();
         shell->engineStatus->setText(QStringLiteral("<span style='color:#6fd99b'>●</span> &nbsp;本地引擎 · %1")
-                                         .arg(batch       ? QStringLiteral("计算中")
+                                         .arg(raidBusy    ? QStringLiteral("团队计算中")
+                                              : batch     ? QStringLiteral("计算中")
                                               : DEBUGGING ? QStringLiteral("调试中")
                                                           : QStringLiteral("就绪")));
         exportAction->setEnabled(filteredEvents.rowCount() > 0);
@@ -1996,6 +2034,7 @@ struct Workbench::Impl
 
     void StartBatch(bool trace)
     {
+        if (RaidActive()) return;
         if (batch || debugSession->GetState() == DebugSession::RUNNING || debugSession->GetState() == DebugSession::PAUSED)
         {
             return;
@@ -2149,6 +2188,7 @@ struct Workbench::Impl
 
     bool StartDebug()
     {
+        if (RaidActive()) return false;
         if (batch || !CheckRunInputs()) {
             return false;
         }
@@ -2189,6 +2229,7 @@ struct Workbench::Impl
 
     void Step(int mode)
     {
+        if (RaidActive() || (raidPage && shell->pages->currentWidget() == raidPage)) return;
         const auto state = debugSession->GetState();
         if (batch || !simToolbar->IsDebugModeEnabled() ||
             (state != DebugSession::STOPPED && state != DebugSession::PAUSED)) return;
@@ -2417,6 +2458,7 @@ void Workbench::StartUpdateChecks() { d->updater.StartAutomaticChecks(); }
 
 void Workbench::closeEvent(QCloseEvent *event)
 {
+    if (d->raidPage) d->raidPage->Cancel();
     d->analysisDialog->close();
     d->helpDialog->close();
     d->options->CloseAuxiliaryWindows();

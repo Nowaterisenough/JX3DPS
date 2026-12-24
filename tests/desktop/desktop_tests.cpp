@@ -1,4 +1,6 @@
+#include <bit>
 #include <cstdlib>
+#include <map>
 #include <utility>
 #include <variant>
 
@@ -27,6 +29,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QSettings>
 #include <QSpinBox>
 #include <QStyleOptionGroupBox>
@@ -76,6 +79,7 @@
 #include "apps/desktop/talent_panel.h"
 #include "apps/desktop/traced_rules.h"
 #include "apps/desktop/workbench.h"
+#include "apps/desktop/raid/raid_page.h"
 
 #include "resources.h"
 
@@ -2305,7 +2309,7 @@ private slots:
         auto *status = window.findChild<QLabel *>("engineStatus");
         QVERIFY(navigation && items && status);
         QCOMPARE(window.findChildren<QWidget *>("topNavigation").size(), 1);
-        QCOMPARE(items->findChildren<QPushButton *>().size(), 4);
+        QCOMPARE(items->findChildren<QPushButton *>().size(), 5);
         for (const QSize size : { QSize(1120, 820), QSize(1366, 900) }) {
             window.resize(size);
             // Apply pending frame geometry changes before measuring movement caused by a click.
@@ -2316,7 +2320,7 @@ private slots:
             QVERIFY(std::abs(center.y() - status->mapTo(&window, status->rect().center()).y()) <= 1);
             QVERIFY(status->isVisible());
             const auto origin = window.pos();
-            for (const auto *name : { "nav_analysis", "nav_replay", "nav_settings", "nav_simulation" }) {
+            for (const auto *name : { "nav_raid", "nav_analysis", "nav_replay", "nav_settings", "nav_simulation" }) {
                 auto *button = items->findChild<QPushButton *>(QString::fromLatin1(name));
                 QVERIFY(button);
                 // Dispatch via QWindow so QWK's drag handling participates in the hit test.
@@ -2326,6 +2330,1212 @@ private slots:
                 QCOMPARE(items->mapTo(&window, items->rect().center()), center);
             }
         }
+    }
+
+    void raidPartyFormations()
+    {
+        namespace raid      = JX3DPS::raid;
+        auto        t       = raid::Preset(0);
+        const auto &catalog = raid::Catalog();
+        for (auto &[code, role] : catalog["roles"].items()) {
+            QVERIFY(catalog["formations"].contains(code));
+        }
+        t["leaders"] = { 0, 7, 0, 0, 0 };
+        t["party"][15]["emit"].erase("tianluo");
+        raid::UpgradeFormations(t);
+        QVERIFY(t["leaders"] == raid::Json::array({ 1, 7, 11, 16, 21 }));
+        raid::SwapMembers(t, 0, 2);
+        raid::SwapMembers(t, 2, 6);
+        QVERIFY(t["leaders"] == raid::Json::array({ 7, 1, 11, 16, 21 }));
+        raid::Validate(t);
+        t["leaders"][1] = 7;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, raid::Validate(t));
+
+        t                  = raid::Preset(0);
+        t["sec"]           = 45;
+        t["party"][20]     = raid::Member("tlgd", 21);
+        const auto with    = raid::Request(t);
+        const auto without = raid::Request(t, 16, raid::ExcludeFormation);
+        for (int i = 0; i < 25; ++i) {
+            if (i / 5 != 3) {
+                QVERIFY(with["party"][i] == without["party"][i]);
+            } else {
+                QVERIFY(with["party"][i]["formation"] == "天罗阵");
+                QVERIFY(without["party"][i]["formation"] == "");
+            }
+        }
+        raid::Control a, b;
+        const auto    first     = raid::Run(with, 1, 1, true, a);
+        const auto    second    = raid::Run(without, 1, 1, true, b);
+        bool          changed   = false;
+        int           parties   = 0;
+        bool          partyCrit = false;
+        for (auto &event : first["first"]["emissions"]) {
+            const auto &key = catalog["rules"][event[1].get<int>()]["k"];
+            if (key == "daozong") {
+                QVERIFY(event[0] == 11 && event[4] == (1 << 10));
+                QVERIFY(event[8] >= 11 && event[8] <= 15);
+                partyCrit |= event[8] != event[0];
+                QVERIFY(std::any_of(first["first"]["events"].begin(), first["first"]["events"].end(), [&](const raid::Json &hit) {
+                    return hit[1] == event[8] && hit[0].get<int>() + 1 == event[2] && hit[2] == event[6] && hit[4] == 1;
+                }));
+            }
+            if (key != "tianluo") {
+                continue;
+            }
+            int id = event[0];
+            QVERIFY(id == 16 || id == 21);
+            parties |= id == 16 ? 1 : 2;
+            QCOMPARE(event[4].get<int>(), 31 << (id - 1));
+            QVERIFY(std::any_of(first["first"]["casts"].begin(), first["first"]["casts"].end(), [&](const raid::Json &cast) {
+                return cast[1] == id && cast[0] < event[2] && cast[2] == event[5] && cast[3] == event[6];
+            }));
+        }
+        QVERIFY(partyCrit);
+        QCOMPARE(parties, 3);
+        for (size_t i = 0; i < first["members"].size(); ++i) {
+            auto &m     = first["members"][i];
+            auto &other = second["members"][i];
+            QVERIFY(m[2] == other[2]);
+            if (m[0] >= 16 && m[0] <= 20) {
+                changed |= m[1] != other[1];
+            } else {
+                QVERIFY(m[1] == other[1]);
+            }
+        }
+        QVERIFY(changed);
+        t["shared"]    = false;
+        const auto off = raid::Request(t);
+        for (const auto &p : off["party"]) {
+            QVERIFY(p["formation"] == "" && p["out"].empty());
+        }
+    }
+
+    void raidFormationScopes()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t         = raid::Preset(0);
+        t["sec"]       = 60;
+        for (const auto &[slot, code] :
+             std::map<int, std::string>{
+                 { 0,  "fysj" },
+                 { 5,  "ztg"  },
+                 { 10, "wsj"  },
+                 { 15, "shxj" },
+                 { 20, "fysj" }
+        })
+        {
+            t["party"][slot] = raid::Member(code, slot + 1);
+        }
+        t["mechanics"] = {
+            { 32, "闪避", 14 },
+            { 64, "闪避", 7  }
+        };
+        const auto   &rules   = raid::Catalog()["rules"];
+        auto          request = raid::Request(t);
+        raid::Control a, b;
+        auto          result = raid::Run(request, 4, 2, true, a);
+        auto          replay = raid::Run(request, 4, 1, true, b);
+        QVERIFY(result["members"] == replay["members"] && result["coverage"] == replay["coverage"]);
+        QVERIFY(result["first"] == replay["first"]);
+        int  sources = 0;
+        bool cross = false, evade = false, duan = false, wan = false, zang = false;
+        for (const auto &e : result["first"]["emissions"]) {
+            const int   id = e[0], mask = e[4];
+            const auto &r = rules[e[1].get<int>()];
+            if (r["form"] != true) {
+                continue;
+            }
+            if (r["scope"] == "raid6") {
+                int picked = e.at(9);
+                QCOMPARE(std::popcount(unsigned(picked)), 6);
+                QVERIFY((mask & ~picked) == 0);
+                cross   |= (mask & ~request["party"][id - 1]["nearMask"].get<int>()) != 0;
+                sources |= 1 << (id - 1);
+                QVERIFY(e[6] == "驱夜断愁");
+            } else if (r["scope"] == "self") {
+                QCOMPARE(mask, 1 << (id - 1));
+            } else {
+                QCOMPARE(mask & ~request["party"][id - 1]["nearMask"].get<int>(), 0);
+            }
+            if (r["k"] == "cjevade") {
+                QVERIFY(id == 11 && e[8] == 14 && e[2] == 33 && e[3] == 113);
+                evade = true;
+            }
+            duan |= r["k"] == "duanshi" && e[6] == "引窍";
+            wan  |= r["k"] == "wanling" && (e[6] == "弛风鸣角" || e[6] == "没石饮羽");
+            zang |= r["k"] == "zangjian" && e[6] == "莺鸣柳";
+        }
+        QCOMPARE(sources, 1 | (1 << 20));
+        QVERIFY(cross && evade && duan && wan && zang);
+    }
+
+    void raidSharedAuras()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t         = raid::Preset(5);
+        t["sec"]       = 75;
+        for (int i = 5; i < 9; ++i) {
+            t["party"][i]["tal"]   = raid::Json::array();
+            t["party"][i]["macro"] = "/cast [nobuff:碎星辰] 碎星辰\n/cast 三环套月";
+        }
+        t["party"][9]          = raid::Member("tx", 10);
+        t["party"][9]["macro"] = "/cast 三环套月";
+        const auto all         = raid::Request(t);
+        int        key         = -1;
+        for (const auto &r : raid::Catalog()["rules"]) {
+            if (r["k"] == "sui") {
+                key = r["idx"];
+            }
+        }
+        QVERIFY(key >= 0);
+        const auto none = raid::Trace(raid::Request(t, raid::AllProviders, key));
+        for (int i = 6; i < 9; ++i) {
+            t["party"][i]["emit"]["sui"]["enabled"] = false;
+        }
+        const auto    one = raid::Trace(raid::Request(t));
+        raid::Control control;
+        const auto    four = raid::Run(all, 1, 1, true, control);
+        QVERIFY(four["first"]["values"] == one["values"]);
+        auto amount = [](const raid::Json &fight, int who) {
+            for (auto &v : fight["values"]) {
+                if (v[0] == who) {
+                    return v[1].get<qint64>();
+                }
+            }
+            return qint64(0);
+        };
+        QCOMPARE(amount(one, 6), amount(none, 6));
+        QVERIFY(amount(one, 10) > amount(none, 10));
+        QCOMPARE(amount(one, 11), amount(none, 11));
+        int merged = 0;
+        for (auto &v : four["coverage"]) {
+            if (v[0] == 0 && v[1] == key) {
+                ++merged;
+                QVERIFY(v[2] > 0 && v[2] <= v[4].get<int>() * 75 * 16);
+            }
+        }
+        QCOMPARE(merged, 1);
+    }
+
+    void raidProcTiming()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t         = raid::Preset(5);
+        t["sec"]       = 90;
+        raid::Control                      c;
+        auto                               result = raid::Run(raid::Request(t), 3, 2, true, c);
+        const auto                        &first  = result["first"];
+        std::map<std::pair<int, int>, int> next;
+        qint64                             sum = 0, logged = 0;
+        bool                               strain = false;
+        for (auto &e : first["emissions"]) {
+            const auto &r = raid::Catalog()["rules"][e[1].get<int>()];
+            if (const int cd = r.value("icd", 0)) {
+                auto &ready = next[{ e[0], e[1] }];
+                QVERIFY(e[2] >= ready);
+                ready = e[2].get<int>() + cd;
+            }
+            if (r["k"] == "tlcrit") {
+                strain = true;
+                QCOMPARE(e[3].get<int>(), std::min(90 * 16, e[2].get<int>() + 160));
+                QCOMPARE(e[4].get<int>(), 1 << 15);
+            }
+            if (r["k"] == "zhonghe") {
+                QVERIFY(e[10] >= 1 && e[10] <= 100);
+                QVERIFY(e[9] != "" || e[11] == 0);
+                sum += e[11].get<qint64>();
+            }
+        }
+        for (auto &e : first["events"]) {
+            if (e[2] == "乱暮浊茵阵·附伤（估算）") {
+                QVERIFY(e[1] >= 21 && e[1] <= 25 && e[4] == 0);
+                logged += e[3].get<qint64>();
+            }
+        }
+        QVERIFY(strain && sum > 0 && next.size() >= 3);
+        QCOMPARE(sum, logged);
+    }
+
+    void raidCastCompletion()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t = raid::Preset(0);
+        t["sec"] = 12;
+        t["leaders"] = {1, 6, 11, 16, 21};
+        auto firstProc = [&](const char *code, const char *macro, const char *effect, raid::Json talents, bool precombat = false) {
+            auto &m = t["party"][5];
+            m = raid::Member(code, 6);
+            m["macro"] = macro;
+            m["tal"] = talents;
+            m["recipes"] = m["equipment"] = raid::Json::array();
+            m["stats"]["haste"] = 0;
+            m["stats"]["crit"] = 10000;
+            m["precombat"] = precombat;
+            m["emit"][effect]["enabled"] = true;
+            const auto trace = raid::Trace(raid::Request(t));
+            for (const auto &e : trace.at("emissions")) {
+                if (e[0] == 6 && raid::Catalog()["rules"][e[1].get<int>()]["k"] == effect) return e[2].get<int>();
+            }
+            return -1;
+        };
+        const auto none = raid::Json::array();
+        QCOMPARE(firstProc("jyj", "/scast 追命箭\n/sfcast 罡风镖法", "jingyu", none), -1);
+        QCOMPARE(firstProc("jyj", "/scast 追命箭", "jingyu", none), 49);
+        QCOMPARE(firstProc("dj", "/scast 蝎心\n/sfcast 灵蛊", "dujing", none), -1);
+        QCOMPARE(firstProc("dj", "/scast 蝎心", "dujing", none), 29);
+        QCOMPARE(firstProc("dj", "/scast 蝎心", "dujing", {"蝎毒"}), 1);
+        QCOMPARE(firstProc("mw", "/scast 宫", "mowen", {"鹿鸣"}), 1);
+        QCOMPARE(firstProc("tx", "/scast 碎星辰", "chun", none), -1);
+        QCOMPARE(firstProc("tx", "/scast 三环套月", "chun", none), 1);
+        QCOMPARE(firstProc("tlgd", "/scast 蚀肌弹\n/sfcast 心无旁骛", "tianluo", {"横断天枢"}, true), -1);
+        QCOMPARE(firstProc("tlgd", "/scast 蚀肌弹", "tianluo", {"横断天枢"}, true), 29);
+        QCOMPARE(firstProc("tlgd", "/scast 暴雨梨花针", "tianluo", none), 8);
+        QCOMPARE(firstProc("tlgd", "/scast 暴雨梨花针\n/sfcast 心无旁骛", "tianluo", none), -1);
+    }
+
+    void raidMistAndWeakness()
+    {
+        namespace raid = JX3DPS::raid;
+        auto team = raid::Preset(0);
+        team["sec"] = 12;
+        auto &healer = team["party"][5];
+        healer = raid::Member("ls", 6);
+        healer["macro"] = "/scast 逐云寒蕊";
+        healer["talentIds"] = {"", "", "", "", "", "", "", "", ""};
+        healer["emit"].erase("mist");
+        healer["emit"]["piao"]["scope"] = "raid";
+        auto &tank = team["party"][0];
+        tank = raid::Member("tg", 1);
+        tank["talentIds"] = {"", "", "", "", "44566", "", "", "", ""};
+        tank["macro"] = "/scast 盾飞";
+        team["party"][6] = raid::Member("tx", 7);
+        raid::UpgradeFormations(team);
+        const auto trace = raid::Trace(raid::Request(team));
+        bool mist = false, weak = false;
+        for (const auto &e : trace.at("emissions")) {
+            if (e[0] == 6) {
+                QVERIFY(e[1] == 81);
+                const auto mask = e[4].get<unsigned>();
+                QVERIFY((mask & 64u) && !(mask & ~0x3e0u));
+                mist = true;
+            }
+            if (e[0] == 1 && e[1] == 8) {
+                QCOMPARE(e[7].get<int>(), 2);
+                weak = true;
+            }
+        }
+        QVERIFY(mist && weak);
+    }
+
+    void raidDrumAndMistConditions()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t = raid::Preset(0);
+        t["sec"] = 75;
+        t["dist"] = 4;
+        auto &party = t["party"];
+        for (int seat = 1; seat <= 25; ++seat) {
+            auto &member = party[seat - 1];
+            member = raid::Member("tl", seat);
+            member["macro"] = "/scast 龙吟";
+            member["opt"]["haste"] = 0;
+        }
+        auto &receiver = party[6];
+        receiver = raid::Member("tx", 7);
+        receiver["precombat"] = false;
+        receiver["stats"]["haste"] = 0;
+        receiver["delay"] = 0;
+        receiver["macro"] = "/cast [buff:团·号令三军>=60&bufftime:团·号令三军>30] 三环套月";
+        party[5]["macro"] = "/scast 号令三军";
+        party[5]["opt"]["primary"] = 9600;
+        party[7]["macro"] = "/scast 龙吟\n/scast 穿云\n/scast 号令三军";
+        party[7]["opt"]["primary"] = 7680;
+        const auto drums = raid::Trace(raid::Request(t));
+        for (int frame : {529, 561}) {
+            QVERIFY(std::ranges::any_of(drums.at("casts"), [&](const auto &event) {
+                return event[1] == 7 && event[0] == frame;
+            }));
+        }
+        t["sec"] = 10;
+        receiver = raid::Member("hjy", 7);
+        receiver["precombat"] = false;
+        // 零加速时第二次持续伤害恰在第 97 帧先破隐，宏不能同帧再施放。
+        receiver["stats"]["haste"] = 0;
+        receiver["stats"]["haste_percent"] = 0;
+        receiver["food"] = false;
+        receiver["equipment"] = raid::Json::array();
+        receiver["tal"] = raid::Json::array();
+        receiver["recipes"] = raid::Json::array();
+        receiver["macro"] = "/cast [buff:团·逐云隐匿] 商阳指";
+        party[5] = raid::Member("ls", 6);
+        party[5]["macro"] = "/scast 逐云寒蕊";
+        party[5]["talentIds"] = {"", "", "", "", "", "", "", "", ""};
+        const auto mist = raid::Trace(raid::Request(t));
+        std::vector<int> frames;
+        for (const auto &cast : mist.at("casts")) if (cast[1] == 7) frames.push_back(cast[0].get<int>());
+        QVERIFY(frames == std::vector<int>({1, 33, 65}));
+    }
+
+    void raidDrumReplacement()
+    {
+        namespace raid = JX3DPS::raid;
+        auto team = raid::Preset(0);
+        team["sec"] = 70;
+        auto &tank = team["party"][0];
+        tank = raid::Member("tl", 1);
+        tank["talentIds"] = {"15115", "", "", "42574", "", "", "", "", ""};
+        tank["emit"].erase("pozhen"); // Plain v8.0 save with a recipient filter on the old skill.
+        tank["emit"]["gu"]["scope"] = "p7";
+        team["party"][6] = raid::Member("tx", 7);
+        raid::UpgradeFormations(team);
+        QVERIFY(tank["emit"]["pozhen"] == tank["emit"]["gu"]);
+        for (auto macro : {"/scast 号令三军", "/scast 破阵乐"}) {
+            tank["macro"] = macro;
+            const auto trace = raid::Trace(raid::Request(team));
+            int count = 0;
+            for (const auto &e : trace.at("emissions")) {
+                if (e[0] != 1) continue;
+                QVERIFY(e[1] == 80 && e[6] == "破阵乐");
+                QCOMPARE(e[2].get<int>(), 17 + 16 * count);
+                QCOMPARE(e[3].get<int>(), 65 + 48 * count);
+                QCOMPARE(e[4].get<int>(), 1 << 6);
+                ++count;
+            }
+            QCOMPARE(count, 20);
+        }
+        tank["macro"] = "/scast 破阵乐\n/sfcast 撼如雷";
+        const auto clipped = raid::Trace(raid::Request(team));
+        for (const auto &e : clipped.at("emissions")) QVERIFY(e[0] != 1 || e[1] != 80);
+    }
+
+    void raidBaDaoTankCriticals()
+    {
+        namespace raid = JX3DPS::raid;
+        auto team = raid::Preset(0);
+        team["sec"] = 90;
+        team["dist"] = 4;
+        team["leaders"][1] = 7;
+        auto &party = team["party"];
+        for (int i = 0; i < 25; ++i) {
+            party[i] = raid::Member("tl", i + 1);
+            party[i]["macro"] = "/cast 撼如雷";
+            party[i]["opt"]["tankCrit"] = 100;
+        }
+        party[0]["macro"] = "/cast 穿云"; // Same attack from outside the squad.
+        auto &leader = party[6];
+        leader = raid::Member("baj", 7);
+        leader["macro"] = "/cast 破釜沉舟";
+        leader["precombat"] = false;
+        leader["stats"]["crit"] = 0;
+        leader["equipment"] = raid::Json::array();
+        leader["recipes"] = raid::Json::array();
+        leader["tal"] = raid::Json::array();
+        leader["emit"]["badao"]["enabled"] = false;
+        auto &tank = party[5];
+        for (const auto &[code, skill] : std::map<std::string, std::string>{
+                 {"tl", "穿云"}, {"mz", "赤日轮"}, {"tg", "盾飞"}, {"xs", "普渡四方"}}) {
+            tank = raid::Member(code, 6);
+            tank["macro"] = "/cast " + skill;
+            tank["opt"]["tankCrit"] = 100;
+            tank["opt"]["swingCrit"] = 0;
+            const auto trace = raid::Trace(raid::Request(team));
+            int last = -32;
+            for (const auto &e : trace.at("emissions")) {
+                if (e[1] != 61) continue;
+                const int frame = e[2];
+                if (last < 0) QCOMPARE(frame, code == "tg" ? 3 : 1);
+                QVERIFY(frame >= last + 32);
+                QVERIFY(e[0] == 7 && e[4] == (1 << 6) && e[6] == skill && e[7] == 1 && e[8] == 6);
+                last = frame;
+            }
+            QVERIFY(last > 0);
+            QVERIFY(trace.at("values").size() == 1);
+            tank["opt"]["tankCrit"] = 0;
+            const auto quiet = raid::Trace(raid::Request(team));
+            QVERIFY(std::ranges::none_of(quiet.at("emissions"), [](const auto &e) { return e[1] == 61; }));
+        }
+        tank["opt"].erase("tankCrit");
+        tank["opt"].erase("swingCrit");
+        const auto legacy = raid::Request(team);
+        raid::UpgradeFormations(team);
+        QVERIFY(legacy == raid::Request(team));
+        raid::BatchSession compiled(legacy), ordinary(legacy, ~0u, false);
+        QVERIFY(compiled.RunBlock(0, 8, true) == ordinary.RunBlock(0, 8, true));
+    }
+
+    void raidTankSwings()
+    {
+        namespace raid = JX3DPS::raid;
+        auto team = raid::Preset(0);
+        team["sec"] = 30;
+        team["dist"] = 4;
+        team["leaders"][1] = 7;
+        auto &members = team["party"];
+        members[6] = raid::Member("gfj", 7);
+        auto &tank = members[5];
+        auto attacks = [&] {
+            const auto trace = raid::Trace(raid::Request(team));
+            std::vector<std::pair<int, std::string>> hits;
+            for (const auto &e : trace.at("emissions")) {
+                if (e[0] == 7 && e[8] == 6) hits.emplace_back(e[2].get<int>(), e[6].get<std::string>());
+            }
+            return hits;
+        };
+        struct Swing { std::string code, cast, name; int first, gap; };
+        for (const auto &s : std::vector<Swing>{ {"tl", "穿云", "梅花枪法", 1, 25}, {"mz", "赤日轮", "大漠刀法", 1, 15},
+                                                 {"tg", "盾飞", "卷雪刀", 3, 22}, {"xs", "普渡四方", "六合棍", 1, 25} }) {
+            tank = raid::Member(s.code, 6);
+            tank["macro"] = "/cast " + s.cast;
+            tank["opt"]["tankCrit"] = 0;
+            tank["opt"]["swingCrit"] = 10000;
+            const auto hits = attacks();
+            int next = s.first;
+            for (const auto &[frame, name] : hits) {
+                QVERIFY(name == s.name);
+                QCOMPARE(frame, next);
+                next += s.gap;
+            }
+            QVERIFY(next >= 30 * 16);
+        }
+        members[6] = raid::Member("tlgd", 7);
+        QVERIFY(attacks().empty()); // 六合棍 is physical even for an internal tank.
+        tank["opt"]["tankCrit"] = 100;
+        QVERIFY(!attacks().empty());
+        members[6] = raid::Member("gfj", 7);
+        tank = raid::Member("tl", 6);
+        tank["opt"]["tankCrit"] = 0;
+        tank["opt"]["swingCrit"] = 10000;
+        tank["macro"] = "/cast 撼如雷";
+        QVERIFY(attacks().empty());
+        tank["macro"] = "/cast 龙吟";
+        team["dist"] = 8;
+        QVERIFY(attacks().empty());
+    }
+
+    void raidSingleHitAndSharedTarget()
+    {
+        namespace raid = JX3DPS::raid;
+        auto  t        = raid::Preset(0);
+        auto &party    = t["party"];
+        for (int i = 0; i < 25; ++i) {
+            party[i]                            = raid::Member("tl", i + 1);
+            party[i]["macro"]                   = "/cast 龙吟";
+            party[i]["emit"]["jing"]["enabled"] = false;
+        }
+        t["sec"]        = 10;
+        t["seed"]       = 14;
+        t["leaders"][1] = 7;
+        t["mechanics"]  = {
+            { 41, "被会心", 7 }
+        };
+        auto &p                          = party[6];
+        p                                = raid::Member("baj", 7);
+        p["emit"]["badao"]["enabled"]    = false;
+        p["emit"]["baenergy"]["enabled"] = false;
+        const auto buff                  = raid::Trace(raid::Request(t));
+        p["emit"]["baguard"]["enabled"]  = false;
+        const auto plain                 = raid::Trace(raid::Request(t));
+        QCOMPARE(buff["events"].size(), plain["events"].size());
+        int changed = 0;
+        for (size_t i = 0; i < plain["events"].size(); ++i) {
+            auto &a = buff["events"][i];
+            if (a != plain["events"][i]) {
+                ++changed;
+                QVERIFY(a[0] == 42 && a[2] == "霜风刀法" && a[4] == 1);
+            }
+        }
+        QCOMPARE(changed, 1);
+
+        t["sec"]          = 25;
+        t["mechanics"]    = raid::Json::array();
+        t["leaders"][1]   = 6;
+        party[0]          = raid::Member("tg", 1);
+        party[0]["macro"] = "/cast 盾飞";
+        p                 = raid::Member("fsj", 7);
+        p["tal"][2]       = "偃守孤旌";
+        p["macro"]        = "/cast [tbuff:虚弱] 偃守孤旌\n/cast 斩刀\n/cast 盾刀";
+        const auto weak   = raid::BatchSession(raid::Request(t)).RunBlock(0, 2, true).at("first");
+        QVERIFY(std::ranges::any_of(weak["events"], [](const auto &e) { return e[2] == "流血(DOT)"; }));
+        party[0]["emit"]["xu"]["enabled"] = false;
+        const auto none                   = raid::Trace(raid::Request(t));
+        QVERIFY(std::ranges::none_of(none["events"], [](const auto &e) { return e[2] == "流血(DOT)"; }));
+    }
+
+    void raidFieldHandoff()
+    {
+        namespace raid                       = JX3DPS::raid;
+        auto t                               = raid::Preset(0);
+        t["sec"]                             = 45;
+        auto &party                          = t["party"];
+        auto &receiver                       = party[6];
+        receiver                             = raid::Member("zxg", 7);
+        receiver["precombat"]                = true;
+        receiver["macro"]                    = "/cast [buff:团·破苍穹] 四象轮回";
+        party[7]                             = raid::Member("zxg", 8);
+        party[7]["tal"]                      = { "抱阳" };
+        party[7]["macro"]                    = "/cast 破苍穹";
+        party[7]["emit"]["cang"]["scope"]    = "p7";
+        party[18]["emit"]["cang"]["enabled"] = false;
+        const auto  batch                    = raid::BatchSession(raid::Request(t)).RunBlock(0, 2, true);
+        const auto &first                    = batch.at("first");
+        const auto &fields                   = first.at("effectiveFields");
+        QVERIFY(std::ranges::any_of(fields, [](const auto &e) {
+            return e[0] == 8 && e[2] == 512 && e[3] == 720 && e[4] == 64;
+        }));
+        QVERIFY(std::ranges::any_of(first["casts"], [](const auto &e) { return e[1] == 7 && e[0] == 512; }));
+        QVERIFY(std::ranges::any_of(batch["stats"]["coverage"], [](const auto &e) { return e[0] == 8 && e[2] == 2 * (720 - 512); }));
+    }
+
+    void raidTalentAndFieldExpiry()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t         = raid::Preset(0);
+        t["sec"]       = 90;
+        auto &party    = t["party"];
+        for (auto code : { "tl", "tg", "ys", "lj", "bt" }) {
+            auto member                   = raid::Member(code, 1);
+            member["opt"]["talentAction"] = 1;
+            QVERIFY(raid::SupportOptions(member)["talentAction"] == 1);
+            member["talentIds"] = std::vector<std::string>(9);
+            QVERIFY(raid::SupportOptions(member)["talentAction"] == 0);
+        }
+        for (auto code : { "xs", "tg", "xz", "lj", "ls" }) {
+            auto       m      = raid::Member(code, 1);
+            const auto legacy = raid::SupportOptions(m);
+            m["talentIds"]    = std::vector<std::string>(9);
+            const auto empty  = raid::SupportOptions(m);
+            for (const auto &r : raid::Catalog()["rules"]) {
+                if (r.contains("talentId") && r["from"][0] == code) {
+                    const auto key = r["k"].get<std::string>();
+                    QVERIFY(legacy[key] == 1 && empty[key] == 0);
+                }
+            }
+        }
+        auto &ls        = party[21];
+        ls["talentIds"] = { "28710", "", "28421", "", "", "", "", "", "" };
+        ls["macro"]     = "/cast 逐云寒蕊";
+        auto result     = raid::Trace(raid::Request(t));
+        for (const auto &e : result["emissions"]) {
+            QVERIFY(e[0] != 22 || e[1] != 3);
+        }
+        const auto &skills = result["support"]["22"]["skills"];
+        QVERIFY(std::ranges::any_of(skills, [](const auto &v) { return v[0] == "逐云寒蕊" && v[1] == 74 * 16; }));
+
+        for (const auto code : { "tx", "zxg" }) {
+            const bool sword                     = std::string_view(code) == "tx";
+            party[18]["emit"]["cang"]["enabled"] = false;
+            for (int id : { 7, 8 }) {
+                auto &m        = party[id - 1];
+                m              = raid::Member(code, id);
+                m["tal"]       = raid::Json::array();
+                m["precombat"] = false;
+                m["macro"]     = sword ? "/cast [buff:团·碎星辰] 三环套月\n/cast [nobuff:碎星辰] 碎星辰"
+                                       : "/cast [buff:团·破苍穹] 四象轮回\n/cast [nobuff:破苍穹] 破苍穹";
+            }
+            result     = raid::Trace(raid::Request(t));
+            int fields = 0;
+            for (const auto &e : result["casts"]) {
+                if (e[1] != 7 && e[1] != 8) {
+                    continue;
+                }
+                QVERIFY(e[3] == (sword ? "碎星辰" : "破苍穹"));
+                ++fields;
+            }
+            QVERIFY(fields >= 4);
+        }
+    }
+
+    void raidFieldEligibility()
+    {
+        namespace raid = JX3DPS::raid;
+        auto team      = raid::Preset(0);
+        for (auto code : { "tx", "zxg" }) {
+            const bool        sword      = std::string_view(code) == "tx";
+            const std::string key        = sword ? "sui" : "cang";
+            auto             &source     = team["party"][5];
+            source                       = raid::Member(code, 6);
+            source["emit"][key]["scope"] = "raid"; // Old exports defaulted to raid.
+            for (int i : { 6, 7, 10 }) {
+                team["party"][i] = raid::Member(sword ? "gfj" : "hjy", i + 1);
+            }
+            team["party"][6]["x"] = 10;
+            team["party"][7]["x"] = 10.1;
+            auto destinations     = [&] {
+                const auto request = raid::Request(team);
+                for (const auto &link : request["party"][5]["out"]) {
+                    if (raid::Catalog()["rules"][link[0].get<int>()]["k"] == key) {
+                        return link[1].get<unsigned>();
+                    }
+                }
+                return 0u;
+            };
+            QCOMPARE(destinations(), 0u);
+            source["tal"] = raid::Json::array();
+            QCOMPARE(destinations() & ((1u << 6) | (1u << 7) | (1u << 10)), 1u << 6);
+            source["emit"][key]["scope"] = "p11";
+            QCOMPARE(destinations(), 0u);
+        }
+    }
+
+    void raidFormationBonuses()
+    {
+        namespace raid = JX3DPS::raid;
+        auto team      = raid::Preset(0);
+        team["sec"]    = 30;
+        auto &party    = team["party"];
+        for (int i = 0; i < 25; ++i) {
+            party[i]                            = raid::Member("tl", i + 1);
+            party[i]["macro"]                   = "/cast 龙吟";
+            party[i]["emit"]["jing"]["enabled"] = false;
+        }
+        auto amounts = [&] {
+            raid::Control control;
+            auto          report = raid::Run(raid::Request(team), 6, 2, true, control);
+            const auto   &rows   = report["members"];
+            const auto   &r      = rows[rows.size() - 1];
+            return std::pair{ r[1].get<int64_t>(), r[2].get<int64_t>() };
+        };
+        auto &leader                         = party[5];
+        auto &dps                            = party[6];
+        leader                               = raid::Member("wf", 6);
+        leader["emit"]["zhonghe"]["enabled"] = false;
+        dps                                  = raid::Member("gfj", 7);
+        const auto active                    = amounts();
+        team["shared"]                       = false;
+        dps["stats"]["damage_percent"]       = 31;
+        dps["stats"]["crit_basis_points"]    = 500;
+        QCOMPARE(active.first, amounts().first);
+        team["shared"]   = true;
+        leader           = raid::Member("lhj", 6);
+        dps              = raid::Member("tx", 7);
+        dps["macro"]     = "/cast 三环套月";
+        team["dist"]     = 5;
+        const auto melee = amounts();
+        QVERIFY(melee.first > 0 && melee.second == 0);
+        team["dist"] = 5.1;
+        QCOMPARE(amounts().first, 0);
+        leader            = raid::Member("ztg", 6);
+        dps               = raid::Member("zxg", 7);
+        dps["macro"]      = "/cast 四象轮回";
+        team["dist"]      = 22;
+        const auto ranged = amounts();
+        QVERIFY(ranged.first > 0 && ranged.second == 0);
+    }
+
+    void raidThunderSources()
+    {
+        namespace raid = JX3DPS::raid;
+        auto team      = raid::Preset(0);
+        team["sec"]    = 45;
+        auto &party    = team["party"];
+        for (int i = 0; i < 25; ++i) {
+            party[i]                            = raid::Member("tl", i + 1);
+            party[i]["macro"]                   = "/cast 龙吟";
+            party[i]["emit"]["jing"]["enabled"] = false;
+        }
+        party[6]      = raid::Member("axzy", 7);
+        auto simulate = [&](bool own, bool ally) {
+            party[6]["macro"] = own ? "/scast 撼如雷\n/cast 穿云" : "/cast 穿云";
+            party[7]["macro"] = ally ? "/scast 撼如雷" : "/cast 龙吟";
+            raid::Control control;
+            return raid::Run(raid::Request(team), 8, 2, true, control);
+        };
+        const auto none     = simulate(false, false);
+        const auto external = simulate(false, true);
+        const auto personal = simulate(true, false);
+        const auto both     = simulate(true, true);
+        QVERIFY(external["members"][0][1] > none["members"][0][1]);
+        QVERIFY(external["members"][0][2] == none["members"][0][2]);
+        QVERIFY(both["members"] == personal["members"]);
+        QVERIFY(std::ranges::none_of(both["first"]["effectiveFields"], [](const auto &e) {
+            return e[0] == 8 && (e[4].template get<int>() & 64);
+        }));
+    }
+
+    void raidTalentSources()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t = raid::Preset(0);
+        t["sec"] = 12;
+        auto &p = t["party"][5];
+        p = raid::Member("tx", 6);
+        p["tal"] = raid::Json::array();
+        p["talentIds"] = {"", "", "", "", "18799", "", "", "", ""};
+        raid::UpgradeFormations(t);
+        QVERIFY(p["tal"] == raid::Json::array({"故长"}));
+        auto emitted = [&](int key) {
+            const auto trace = raid::Trace(raid::Request(t));
+            return std::ranges::any_of(trace.at("emissions"), [&](const auto &e) { return e[0] == 6 && e[1] == key; });
+        };
+        p["macro"] = "/cast 碎星辰";
+        QVERIFY(!emitted(17));
+        p["talentIds"][4] = "";
+        QVERIFY(emitted(17));
+        p = raid::Member("xz", 6);
+        p["macro"] = "/cast 宫";
+        p["opt"]["fang"] = 0;
+        QVERIFY(!emitted(14));
+        p["opt"]["fang"] = 1;
+        QVERIFY(emitted(14));
+        p = raid::Member("axzy", 6);
+        p["macro"] = "/cast 撼如雷";
+        p["tal"] = raid::Json::array();
+        QVERIFY(!emitted(79));
+        p["tal"] = {"激雷"};
+        QVERIFY(emitted(79));
+    }
+
+    void raidSameFrameHealing()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t = raid::Preset(0);
+        t["sec"] = 10;
+        auto &p = t["party"][5];
+        for (const auto code : {"lj", "xz"}) {
+            const bool needle = std::string_view(code) == "lj";
+            p = raid::Member(code, 6);
+            p["opt"]["target"] = 8;
+            if (needle) {
+                p["opt"]["inkBook"] = 0;
+                p["macro"] = "/scast 彼针\n/scast 握针";
+            } else {
+                p["opt"]["fang"] = 0;
+                p["macro"] = "/scast 商\n/scast 角\n/scast 宫\n/scast 商";
+            }
+            const auto trace = raid::Trace(raid::Request(t));
+            const auto &events = trace.at("emissions");
+            const int tick = needle ? 25 : 77;
+            auto recipients = [&](std::string_view skill) {
+                for (const auto &e : events)
+                    if (e[0] == 6 && e[2] == tick && e[6] == skill) return e[4].get<int>();
+                return 0;
+            };
+            QVERIFY(recipients(needle ? "彼针" : "宫") & (1 << 6));
+            QCOMPARE(recipients(needle ? "握针" : "商"), 1 << 7);
+        }
+        p = raid::Member("ztg", 6);
+        p["tal"] = {"蛰微", "风萦", "一阳来复"};
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, raid::UpgradeFormations(t));
+        p = raid::Member("xs", 6);
+        t["phases"] = {{1, 29}};
+        p["macro"] = "/cast [buff:普渡四方] 拿云式\n/cast 普渡四方";
+        p["talentIds"] = {"", "", "", "", "", "17750", "5929", "", ""};
+        auto execute = [&] {
+            const auto trace = raid::Trace(raid::Request(t));
+            return std::ranges::any_of(trace.at("casts"), [](const auto &c) { return c[1] == 6 && c[3] == "拿云式"; });
+        };
+        QVERIFY(!execute());
+        p["talentIds"][2] = "24891";
+        QVERIFY(execute());
+    }
+
+    void raidDynamicCritAndRoot()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t = raid::Preset(0);
+        t["sec"] = 30;
+        for (auto &m : t["party"]) {
+            for (auto &effect : m["emit"]) effect["enabled"] = false;
+        }
+        auto &leader = t["party"][5];
+        leader = raid::Member("tlgd", 6);
+        leader["macro"] = "/cast 蚀肌弹";
+        auto &ally = t["party"][6];
+        ally = raid::Member("wsj", 7);
+        ally["macro"] = "/scast 平湖断月\n/cast 听雷";
+        ally["stats"]["crit"] = 0;
+        ally["stats"]["crit_basis_points"] = 6500;
+        for (auto key : {"tal", "recipes", "equipment"}) ally[key] = raid::Json::array();
+        auto stats = [&] {
+            raid::Control control;
+            auto result = raid::Run(raid::Request(t), 16, 2, true, control);
+            for (auto &row : result["members"]) {
+                if (row[0] == 7) return row;
+            }
+            return raid::Json();
+        };
+        const auto boosted = stats();
+        leader["emit"]["tianluo"]["enabled"] = false;
+        const auto plain = stats();
+        ally["stats"]["crit_basis_points"] = 7000;
+        const auto flat = stats();
+        QVERIFY(boosted[3]["断潮"] == flat[3]["断潮"]);
+        QVERIFY(boosted[3]["断潮"][1] > plain[3]["断潮"][1]);
+        for (auto code : {"zxg", "txj"}) {
+            ally = raid::Member(code, 7);
+            // 隔离火离定身分支。鬼遁战前已布三灯时，起卦会强制水坎。
+            if (std::string_view(code) == "txj") ally["precombat"] = false;
+            ally["macro"] = std::string_view(code) == "zxg" ? "/cast 六合独尊" : "/cast 起火卦\n/cast 祝由·火离";
+            t["mechanics"] = raid::Json::array();
+            const auto normal = stats();
+            t["mechanics"] = {{0, "定身", 480}};
+            const auto rooted = stats();
+            QVERIFY(rooted[1] > normal[1] && rooted[2] > normal[2]);
+        }
+    }
+
+    void raidBaselineReuse()
+    {
+        namespace raid = JX3DPS::raid;
+        auto t         = raid::Preset(3);
+        t["sec"]       = 25;
+        raid::Control       control;
+        raid::BaselineCache cache;
+        auto                verify = [&](int reused) {
+            const auto q    = raid::Request(t);
+            const auto hot  = raid::Run(q, 4, 2, true, control, &cache);
+            const auto cold = raid::Run(q, 4, 1, true, control);
+            QVERIFY(hot.at("reusedBaselines") == reused);
+            QVERIFY(hot.at("members") == cold.at("members"));
+            QVERIFY(hot.at("coverage") == cold.at("coverage"));
+            QVERIFY(hot.at("first") == cold.at("first"));
+        };
+        verify(0);
+        t["leaders"][1] = 7;
+        t["party"][6]["x"] = 19;
+        verify(19);
+        t["party"][6]["stats"]["attack_base"] = 6000;
+        verify(18);
+        t["seed"] = 21;
+        verify(0);
+        t["mechanics"] = {{0, "定身", 200}};
+        verify(0);
+        verify(19);
+    }
+
+    void raidMemberDistanceAndValidation()
+    {
+        namespace raid             = JX3DPS::raid;
+        auto team                  = raid::Preset(0);
+        team["sec"]                = 30;
+        team["shared"]             = false;
+        team["party"][16]["macro"] = "/cast 宫";
+        team["party"][5]["x"]      = 20;
+        const auto near            = raid::Trace(raid::Request(team));
+        team["party"][5]["x"]      = 21;
+        const auto far             = raid::Trace(raid::Request(team));
+        QVERIFY(near["values"] == far["values"]);
+        QVERIFY(std::ranges::any_of(far["values"], [](const auto &row) { return row[0] == 17 && row[1] > 0; }));
+
+        team["party"][0]                        = raid::Member("bt", 1);
+        team["party"][0]["opt"]["talentAction"] = 0;
+        auto debug                              = raid::Request(team);
+        debug["watch"]                          = 1;
+        const auto rejected                     = raid::Trace(debug);
+        QVERIFY(rejected["debug"][0][4] == 8);
+        team["party"][0] = raid::Member("tl", 1);
+        team["phases"]   = {
+            { 0, 80 }
+        };
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, raid::Validate(team));
+        team["phases"] = {
+            { 1, 0.55 }
+        };
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, raid::Validate(team));
+        team["phases"] = {
+            { 1, 1 }
+        };
+        raid::Validate(team);
+        team["party"][0]["supportBooks"] = raid::Json::array();
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, raid::Validate(team));
+        team["party"][0] = raid::Member("tg", 1);
+        auto &opt        = team["party"][0]["opt"];
+        opt["fort"]      = 0;
+        opt["block"]     = 175;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, raid::Validate(team));
+        opt["fort"] = 1;
+        raid::Validate(team);
+    }
+
+    void raidPrayerCoverage()
+    {
+        namespace raid                   = JX3DPS::raid;
+        auto team                        = raid::Preset(0);
+        team["sec"]                      = 20;
+        auto &weak                       = team["party"][0];
+        weak                             = raid::Member("mz", 1);
+        weak["opt"]["prayer"]            = 0;
+        weak["macro"]                    = "/cast [tnobuff:戒火] 戒火斩\n/cast 朝圣言";
+        auto &strong                     = team["party"][1];
+        strong["macro"]                  = "/cast 朝圣言";
+        strong["emit"]["sheng"]["scope"] = "p17";
+        const auto  result               = raid::BatchSession(raid::Request(team)).RunBlock(0, 1, false);
+        const auto &first                = result.at("first");
+        int         self = 0, other = 0, end = 0;
+        for (const auto &e : first.at("effectivePrayers")) {
+            if (e[0] == 2) {
+                end = e[3];
+            } else if (e[0] == 1) {
+                const int duration = e[3].get<int>() - e[2].get<int>();
+                if (e[4].get<int>() & (1 << 16)) {
+                    QVERIFY(end > 0 && e[2] >= end);
+                    self += duration;
+                }
+                if (e[4].get<int>() & (1 << 17)) {
+                    other += duration;
+                }
+            }
+        }
+        QVERIFY(self > 0 && self < other);
+        QCOMPARE(other, 128);
+    }
+
+    void raidBatchMatchesSerial()
+    {
+        namespace raid        = JX3DPS::raid;
+        auto team             = raid::Preset(3);
+        team["sec"]           = 60;
+        const auto    request = raid::Request(team);
+        raid::Control a, b;
+        const auto    serial   = raid::Run(request, 8, 1, true, a);
+        const auto    parallel = raid::Run(request, 8, 4, true, b);
+        QCOMPARE(b.completed.load(), 8);
+        QVERIFY(serial.at("members") == parallel.at("members"));
+        QVERIFY(serial.at("coverage") == parallel.at("coverage"));
+        QVERIFY(serial.at("first") == parallel.at("first"));
+        QCOMPARE(parallel.at("first").at("values").size(), size_t(19));
+        QVERIFY(!parallel.at("first").at("links").empty());
+    }
+
+    void raidRotationEquivalence()
+    {
+        namespace raid = JX3DPS::raid;
+        for (int preset : { 0, 1, 3, 5 }) {
+            auto team      = raid::Preset(preset);
+            team["sec"]    = 90;
+            team["phases"] = {
+                { 35, 60 },
+                { 68, 18 }
+            };
+            team["mechanics"] = {
+                { 45,  "被会心", 7   },
+                { 114, "闪避",   19  },
+                { 60,  "定身",   140 }
+            };
+            if (preset == 1) {
+                // Pollen timing now depends on a teammate's actual macro.
+                team["party"][21]["macro"] = "/cast [buff:团·圣浴明心] 逐云寒蕊\n/cast 白芷含芳";
+            }
+            const auto         request = raid::Request(team);
+            raid::BatchSession compiled(request);
+            raid::BatchSession ordinary(request, ~0u, false);
+            // Workers can start away from zero. The plan must not depend
+            // on which iteration was assigned to the worker first.
+            for (int start : { 29, 0, 73 }) {
+                const auto reference = ordinary.RunBlock(start, 4, true);
+                const auto actual    = compiled.RunBlock(start, 4, true);
+                QVERIFY(actual == reference);
+            }
+            const auto    reference = ordinary.RunBlock(0, 12, true);
+            raid::Control control;
+            const auto    shared = raid::Run(request, 12, 3, true, control);
+            QVERIFY(shared.at("first") == reference.at("first"));
+            QVERIFY(shared.at("members") == reference.at("stats").at("members"));
+            QVERIFY(shared.at("coverage") == reference.at("stats").at("coverage"));
+        }
+    }
+
+    void raidMemberSettings()
+    {
+        namespace raid = JX3DPS::raid;
+        // Mixed-school weapon hits use target defense. Character buffs still
+        // follow the school's own attack type.
+        const auto &catalog = raid::Catalog();
+        for (const auto &rule : catalog.at("rules")) {
+            if (rule["k"] == "jing" || rule["k"] == "sui") {
+                for (auto code : {"yjj", "fysj"}) {
+                    QCOMPARE(raid::MatchesSchool(rule, catalog["roles"][code]), rule["k"] == "jing");
+                }
+            }
+        }
+        auto food = JX3DPS::engine::Scenario("gfj");
+        food.base_major = 2491;
+        food.permanents = {{"食品辅助", "云芝竹沥羹·精（主属）"}};
+        const auto prepared = JX3DPS::runtime::season50::Prepare(food, true);
+        QCOMPARE(prepared->effective_major, 2649);
+        QCOMPARE(food.base_major.value(), 2491);
+        SimulationOptions editor(nullptr, SimulationOptions::Mode::Member);
+        auto zhe = JX3DPS::engine::Scenario("ztg");
+        zhe.talents = {"蛰微", "神封", "玉枕", "涣风", "摧烟", "一阳来复", "茫缈", "封府", "清然"};
+        editor.LoadMember(zhe, {});
+        QVERIFY(editor.MemberConfig().talents == zhe.talents);
+        QCOMPARE(editor.MemberTalents().at(0).toString(), QStringLiteral("38490"));
+        QCOMPARE(editor.MemberTalents().at(5).toString(), QStringLiteral("38511"));
+        for (const auto &book : JX3DPS::runtime::season50::Books()) {
+            auto cfg = JX3DPS::engine::Scenario(book.code);
+            editor.LoadMember(cfg, {});
+            const auto saved = editor.MemberConfig();
+            QVERIFY2(std::is_permutation(cfg.talents.begin(), cfg.talents.end(), saved.talents.begin(), saved.talents.end()),
+                     book.code.data());
+            QVERIFY2(std::is_permutation(cfg.recipes.begin(), cfg.recipes.end(), saved.recipes.begin(), saved.recipes.end()),
+                     book.code.data());
+            QVERIFY(saved.equipment == cfg.equipment);
+            QCOMPARE(saved.attributes.attack_base, cfg.attributes.attack_base);
+            QCOMPARE(saved.attributes.haste, cfg.attributes.haste);
+        }
+        auto raw = JX3DPS::engine::Scenario("tx");
+        editor.LoadMember(raw, {});
+        editor.findChild<QToolButton *>("memberRecommended")->click();
+        auto equipped = editor.MemberConfig();
+        QVERIFY(!equipped.permanents.empty() && !equipped.permanents.contains("阵法"));
+        QCOMPARE(equipped.attributes.attack_base, raw.attributes.attack_base);
+        auto roster        = raid::Preset(5);
+        roster["party"][5] = raid::FromSolo(equipped, roster["party"][5]["macro"], 6);
+        const auto request = raid::Request(roster);
+        QVERIFY(request["party"][5]["config"]["permanents"].size() > 3);
+        QVERIFY(!request["party"][6]["config"].contains("permanents"));
+        editor.findChild<QToolButton *>("memberClear")->click();
+        QVERIFY(editor.MemberConfig().permanents.empty());
+        roster["party"][0]["permanents"] = {
+            { "食品增强", "藤椒鱼片·精（加速)"    },
+            { "食品辅助", "云芝竹沥羹·精（主属）" }
+        };
+        auto supp = raid::Request(roster)["party"][0];
+        QVERIFY(supp["opt"]["primary"] == 9758);
+        QVERIFY(supp["config"]["attributes"]["haste"] == 158);
+        QVERIFY(roster["party"][0]["opt"]["haste"] == 0);
+    }
+
+    void raidCoreTalentDependencies()
+    {
+        namespace raid = JX3DPS::raid;
+        auto check = [](const char *code, int childSlot, const char *child) {
+            auto team = raid::Preset(0);
+            auto &member = team["party"][6];
+            member = raid::Member(code, 7);
+            member["talentIds"] = std::vector<std::string>(9);
+            if (std::string_view(code) == "txj") {
+                member["talentIds"][0] = "25026";
+                member["talentIds"][5] = "25383";
+            } else if (std::string_view(code) == "baj") {
+                member["talentIds"][0] = "25095";
+                member["talentIds"][3] = "44396";
+            } else {
+                member["talentIds"][0] = "41740";
+                member["talentIds"][4] = "37558";
+            }
+            try {
+                const auto request = raid::Request(team);
+                QVERIFY(!request.empty());
+            } catch (...) {
+                QFAIL("合法核心奇穴组合不应被拒绝");
+            }
+            member["talentIds"][childSlot] = child;
+            if (std::string_view(code) == "txj") member["talentIds"][0] = "";
+            if (std::string_view(code) == "baj") member["talentIds"][0] = "";
+            if (std::string_view(code) == "fsj") member["talentIds"][0] = "";
+            QVERIFY_THROWS_EXCEPTION(std::invalid_argument, raid::Request(team));
+        };
+        // The valid arrays above include the core and dependent talent. Removing
+        // the core must fail with a dependency error in the saved-slot path.
+        check("txj", 5, "25383");
+        check("baj", 3, "44396");
+        check("fsj", 4, "37558");
+    }
+
+    void raidModule()
+    {
+        Workbench window;
+        window.resize(1440, 900);
+        window.show();
+        auto      *editor   = window.findChild<MacroEditor *>("macroEditor");
+        const auto original = editor->toPlainText();
+        window.findChild<QPushButton *>("nav_raid")->click();
+        auto *page = window.findChild<desktop::RaidPage *>("raidPage");
+        QVERIFY(page);
+        QTRY_VERIFY_WITH_TIMEOUT(!page->Running(), 10000);
+        auto *count = page->findChild<QSpinBox *>("raidRounds");
+        auto *tabs  = page->findChild<QTabBar *>("raidTabs");
+        auto *run   = page->findChild<QPushButton *>("raidRun");
+        auto *stop  = page->findChild<QPushButton *>("raidCancel");
+        auto *rank  = page->findChild<QTableWidget *>("raidRanking");
+        QVERIFY(count && tabs && run && stop && rank);
+        QCOMPARE(count->maximum(), 100000);
+        QCOMPARE(rank->rowCount(), 19);
+        count->setValue(100000);
+        run->click();
+        QVERIFY(page->Running());
+        stop->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!page->Running(), 10000);
+        QCOMPARE(rank->rowCount(), 19);
+        count->setValue(qEnvironmentVariableIntValue("JX3DPS_RAID_BENCH") == 100000 ? 100000 : 8);
+        QElapsedTimer clock;
+        clock.start();
+        run->click();
+        const auto shot = [&](const QString &name) {
+            if (!qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
+                return;
+            }
+            QTest::qWait(420);
+            QVERIFY(window.grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-" + name + ".png"));
+        };
+        shot("running");
+        QTRY_VERIFY_WITH_TIMEOUT(!page->Running(), 480000);
+        qInfo() << "raid elapsed ms" << clock.elapsed() << page->findChild<QLabel *>("raidElapsed")->text()
+                << page->findChild<QLabel *>("raidDps")->text();
+        QVERIFY(run->isEnabled());
+        QCOMPARE(rank->rowCount(), 19);
+        for (int i = 0; i < 4; ++i) {
+            tabs->setCurrentIndex(i);
+            shot(QString::number(i));
+        }
+        tabs->setCurrentIndex(0);
+        if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT") && count->value() == 8) {
+            QTimer::singleShot(40, page, [page] {
+                auto *menu = page->findChild<QMenu *>("raidFormationMenu");
+                if (!menu) {
+                    return;
+                }
+                menu->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-formation.png");
+                menu->actions().last()->trigger();
+                menu->close();
+            });
+            page->findChild<QPushButton *>("raidFormation3")->click();
+            QTimer capture;
+            int    affected = 0;
+            connect(&capture, &QTimer::timeout, page, [&] {
+                auto *impact = page->findChild<QDialog *>("raidImpact");
+                if (!impact || !impact->isVisible()) {
+                    return;
+                }
+                affected = impact->findChild<QTableWidget *>()->rowCount();
+                impact->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-impact.png");
+                impact->accept();
+            });
+            capture.start(40);
+            QTRY_COMPARE_WITH_TIMEOUT(affected, 5, 10000);
+        }
+        auto *firstParty = page->findChild<QPushButton *>("raidFormation1");
+        auto *lastParty  = page->findChild<QPushButton *>("raidFormation5");
+        QVERIFY(firstParty && lastParty);
+        QVERIFY(firstParty->text().startsWith("铁牢阵"));
+        const auto lastTitle = lastParty->text();
+        QTimer::singleShot(40, page, [page] {
+            auto *menu = page->findChild<QMenu *>("raidFormationMenu");
+            if (!menu) {
+                return;
+            }
+            if (qEnvironmentVariableIsSet("JX3DPS_TEST_SCREENSHOT")) {
+                menu->grab().save(qEnvironmentVariable("JX3DPS_TEST_SCREENSHOT") + "-menu.png");
+            }
+            auto *pick = menu->findChild<QPushButton *>("raidLeader3");
+            if (pick) {
+                pick->click();
+            } else {
+                menu->close();
+            }
+        });
+        firstParty->click();
+        QVERIFY(firstParty->text().startsWith("云裳阵"));
+        QCOMPARE(lastParty->text(), lastTitle);
+        page->findChild<QPushButton *>("raidUndo")->click();
+        QVERIFY(firstParty->text().startsWith("铁牢阵"));
+        window.resize(1120, 768);
+        shot("compact");
+        window.findChild<QPushButton *>("nav_simulation")->click();
+        QCOMPARE(editor->toPlainText(), original);
+        QVERIFY(editor->isVisible());
     }
 
     void magpieShellNavigation()

@@ -1,0 +1,6 @@
+#pragma once
+namespace JX3DPS::raid {
+constexpr char Definition[] = R"team(@RAID_CATALOG@)team";
+constexpr char SupportDefinition[] = R"team(@RAID_SUPPORT@)team";
+constexpr char TalentDefinition[] = R"team(@RAID_TALENTS@)team";
+}

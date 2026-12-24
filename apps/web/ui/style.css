@@ -74,6 +74,32 @@ header {
 header > strong {
     font-size: 14px;
 }
+.raid-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--green);
+    text-decoration: none;
+    transition: background 150ms ease, transform 120ms ease;
+}
+.raid-link::after {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-top: 1.5px solid;
+    border-right: 1.5px solid;
+    transform: rotate(45deg);
+}
+.raid-link:hover, .raid-link:focus-visible {
+    background: #edf5ed;
+}
+.raid-link:active {
+    transform: scale(.97);
+}
 .engine {
     margin-left: auto;
     font:
@@ -628,6 +654,13 @@ progress {
     }
 }
 @media (max-width: 650px) {
+    header > strong, header > .divider {
+        display: none;
+    }
+    .raid-link {
+        padding: 7px 3px;
+        font-size: 12px;
+    }
     header {
         height: 56px;
         padding: 0 15px;

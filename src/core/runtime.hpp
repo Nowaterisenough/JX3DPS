@@ -89,6 +89,21 @@ struct State
     std::vector<tick_t>   target_buff_expires_at;
     std::vector<tick_t>   target_buff_tick_at;
     std::vector<int>      target_buff_stacks;
+    // A shared target debuff can satisfy a local prerequisite. It must not
+    // refresh the owner's timer or publish another copy to the raid.
+    std::vector<tick_t>   external_target_expires_at;
+
+    tick_t TargetExpiry(Slot slot) const
+    {
+        return external_target_expires_at.empty() ? target_buff_expires_at[slot]
+            : std::max(target_buff_expires_at[slot], external_target_expires_at[slot]);
+    }
+
+    int TargetStacks(Slot slot) const
+    {
+        return !external_target_expires_at.empty() && external_target_expires_at[slot] > now
+            ? std::max(1, target_buff_stacks[slot]) : target_buff_stacks[slot];
+    }
 
     void Resize(std::size_t skill_count, std::size_t buff_count)
     {
@@ -103,6 +118,7 @@ struct State
         target_buff_expires_at.assign(buff_count, 0);
         target_buff_tick_at.assign(buff_count, 0);
         target_buff_stacks.assign(buff_count, 0);
+        external_target_expires_at.clear();
         last_skill      = INVALID_SLOT;
         preparing_skill = INVALID_SLOT;
         casting_skill   = INVALID_SLOT;
@@ -134,6 +150,7 @@ struct State
         std::fill(target_buff_expires_at.begin(), target_buff_expires_at.end(), 0);
         std::fill(target_buff_tick_at.begin(), target_buff_tick_at.end(), 0);
         std::fill(target_buff_stacks.begin(), target_buff_stacks.end(), 0);
+        std::fill(external_target_expires_at.begin(), external_target_expires_at.end(), 0);
     }
 
     tick_t SkillReadyAt(Slot slot) const

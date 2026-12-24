@@ -80,7 +80,7 @@ void ValidateEncounter(const Encounter &plan)
             throw std::invalid_argument("请检查团队增益和生效时间");
 }
 
-Preparation Prepare(const Config &input)
+Preparation Prepare(const Config &input, bool liveTeam, int formationMajorBonus)
 {
     if (!input.book) {
         throw std::invalid_argument("missing specialization");
@@ -111,7 +111,9 @@ Preparation Prepare(const Config &input)
     if (config.gear_score && (*config.gear_score < 0 || *config.gear_score > 1000000))
         throw std::invalid_argument("invalid gear score");
     if (config.raid_full) config.permanents.merge(FullRaidPermanents(*config.book));
-    ApplyPermanents(*config.book, config.attributes, config.base_major.value_or(config.book->default_major), config.permanents, config.raid_full);
+    int majorWithSleeve = 0;
+    const int effective_major = ApplyPermanents(*config.book, config.attributes,
+        config.base_major.value_or(config.book->default_major), config.permanents, config.raid_full, formationMajorBonus, &majorWithSleeve);
     if (config.target.level < 50 || config.target.level > 54 || config.target.shield < 0 || config.target.shield > 100000 ||
         !std::isfinite(config.target.life) || config.target.life < 0.01 || config.target.life > 1 ||
         !std::isfinite(config.target.distance) || config.target.distance < 0 || config.target.distance > 1000)
@@ -128,10 +130,7 @@ Preparation Prepare(const Config &input)
     }
     if (config.delay < 0 || config.delay > 160 || config.target.vulnerable < 0 || config.target.vulnerable > 10000 ||
         !std::isfinite(config.player_life) || config.player_life < 0 || config.player_life > 1 ||
-        a.ignore_shield < 0 || a.ignore_shield > 1024 ||
-        (config.initial_qidian &&
-         (config.book->resources.empty() || *config.initial_qidian < config.book->resources.front().low ||
-          *config.initial_qidian > config.book->resources.front().high)))
+        a.ignore_shield < 0 || a.ignore_shield > 1024)
     {
         throw std::invalid_argument("invalid initial combat settings");
     }
@@ -184,6 +183,10 @@ Preparation Prepare(const Config &input)
                std::ranges::find(config.equipment, choice) != config.equipment.end();
     };
     auto p       = std::make_shared<Prepared>();
+    if (auto it = config.permanents.find("阵法"); it != config.permanents.end())
+        p->cast_reach = CastReach::FromFormation(it->second);
+    p->effective_major = effective_major;
+    p->major_with_sleeve = majorWithSleeve;
     // Flat item ratings are added before percentage modifiers. Lock the necklace and crown choices on entering combat.
     const int belt_rating = enabled("残阳深") ? 219 : enabled("腰带·双属性188") ? 188 : 0;
     config.attributes.overcome += belt_rating;
@@ -207,7 +210,8 @@ Preparation Prepare(const Config &input)
     if (enabled("护腕·巽4档")) p->bracer_hit = hit_slot("巽·4档");
     if (enabled("护腕·巽7档")) p->bracer_hit = hit_slot("巽·7档");
     p->team_windows = RaidWindows(config);
-    if (!p->team_windows.empty()) {
+    if (liveTeam || !p->team_windows.empty()) {
+        if (liveTeam) p->raid_mist = hit_slot("逐云寒蕊·破隐");
         p->raid_pollen = hit_slot("逐云寒蕊");
         if (p->raid_pollen >= b.skills.size()) p->raid_pollen = INVALID_SLOT;
         p->raid_pollen_damage = static_cast<int>(100 * std::max(18., config.gear_score.value_or(b.raid.gear_score) * .0020416667 - 22.9166667));
@@ -299,11 +303,11 @@ Preparation Prepare(const Config &input)
     for (const auto &h : b.hits) {
         select(p->pre_damage, h.pre_damage);
         select(p->post_damage, h.post_damage);
+        auto shape = enabled(h.area.choice) ? h.area : Area{};
+        if (!enabled(shape.extra_choice)) shape.extra_damage = 0;
+        if (!enabled(shape.primary_choice)) shape.primary_pve = 0;
+        p->areas.push_back(shape);
         if (encounter.targets.size() > 1) {
-            auto shape = enabled(h.area.choice) ? h.area : Area{};
-            if (!enabled(shape.extra_choice)) shape.extra_damage = 0;
-            if (!enabled(shape.primary_choice)) shape.primary_pve = 0;
-            p->areas.push_back(shape);
             select(p->secondary, h.secondary);
         }
         auto &mods    = p->modifiers.emplace_back();
@@ -321,7 +325,7 @@ Preparation Prepare(const Config &input)
             if (config.raid_full && m.replaced_by_raid)
                 continue; // The maintained raid debuff supersedes the player's copy.
             if (enabled(m.choice)) {
-                if (m.aura == INVALID_SLOT && m.resource == INVALID_SLOT && !m.target_life_below && !m.max_distance &&
+                if (m.aura == INVALID_SLOT && m.resource == INVALID_SLOT && !m.target_life_below && !m.max_distance && !m.requires_root &&
                     m.channel_scale == 1. && m.stats.channel_override < 0) {
                     Add(passive, m.stats);
                 } else {
@@ -332,6 +336,12 @@ Preparation Prepare(const Config &input)
     }
     if (b.adjust) {
         b.adjust(*p);
+    }
+    // Initial resources are checked after each specialization applies its talent-dependent cap.
+    if (config.initial_qidian && !p->resources.empty() &&
+        (*config.initial_qidian < p->resources.front().low || *config.initial_qidian > p->resources.front().high))
+    {
+        throw std::invalid_argument("invalid initial combat settings");
     }
     for (const auto &timing : b.timing_adjustments) {
         if (enabled(timing.choice)) {
@@ -344,7 +354,7 @@ Preparation Prepare(const Config &input)
     // Passive gear is already folded into the prepared stats. Raid windows
     // and activated equipment can still change a hit with no skill modifiers.
     p->has_gear_or_raid_effects =
-        config.raid_full || !encounter.targets.empty() || !encounter.windows.empty() || p->legendary_strain_per_stack ||
+        liveTeam || config.raid_full || !encounter.targets.empty() || !encounter.windows.empty() || p->legendary_strain_per_stack ||
         p->bracer_hit != INVALID_SLOT || p->ring_crit != INVALID_SLOT || p->ring_overcome != INVALID_SLOT ||
         p->adaptive_crit != INVALID_SLOT || p->attack_trinket != INVALID_SLOT || p->trinket_hit != INVALID_SLOT ||
         p->shoe_crit != INVALID_SLOT || p->shoe_overcome != INVALID_SLOT || p->speed_dot != INVALID_SLOT ||

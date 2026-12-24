@@ -34,10 +34,10 @@ Book 傲血战意()
              { "穿云·3%会心", "穿云·2%会心", "穿云·4%伤害", "穿云·3%伤害", "龙吟·3%伤害", "龙吟·5%伤害", "龙吟·4%伤害", "龙牙·5%伤害", "龙牙·4%伤害", "龙牙·3%伤害", "龙牙·4%会心",
                "战八方·5%伤害（一）", "战八方·5%伤害（二）", "龙吟·调息减1秒", "灭·调息减1秒", "灭·3%会心", "灭·4%伤害", "灭·3%伤害",
                "突·4%伤害", "突·3%伤害", "断魂刺·4%伤害", "断魂刺·3%伤害", "断魂刺·调息减1秒（一）", "断魂刺·调息减1秒（二）" });
-    b.choices({ "龙驭", "破楼兰", "镇远", "牧云", "驰骋", "夜征", "战心", "龙血", "风虎", "青阳" }, {}, { "神兵附伤" });
+    b.choices({ "龙驭", "破楼兰", "镇远", "牧云", "驰骋", "夜征", "战心", "龙血", "风虎", "青阳", "激雷" }, {}, { "神兵附伤" });
     b.default_talents({ "龙驭", "破楼兰", "镇远", "牧云", "驰骋", "夜征", "战心", "龙血", "风虎" });
     b.resource({ "战意", 5, 0, 5 });
-    b.state({ 0, "激雷", 96, 0, 1 }, false, false, false);
+    b.state({ 6363, "激雷", 96, 0, 1 }, false, false, false);
     b.state({ 0, "流血", 224, 32, 2 }, true, true, true);
     b.state({ 0, "骑御", 0, 0, 1 }, false);
     b.state({ 0, "龙驭", 0, 0, 25 }, false);
@@ -47,37 +47,39 @@ Book 傲血战意()
     b.state({ 0, "夜征", 192, 0, 1 }, false);
     b.state({ 0, "破楼兰机会", 128, 0, 1 }, false);
     b.state({ 0, "破风", 224, 0, 1 }, true);
+    b.state({ 362, "撼如雷", 28800, 0, 1 }, false);
     b.damage(0,
              "流血(DOT)",
-             { 1, 0, 962, 0, 7, 32, true, { .pve = 451 }, { { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, "" } } });
+             { 1, 0, 962, 0, 7, 32, true, { .pve = 451 } });
     b.damage(14887,
              "战八方·一",
-             { 9, 1, 290, 1024, 0, 0, true, { .pve = 451 }, { { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, "" } } });
+             { 9, 1, 290, 1024, 0, 0, true, { .pve = 451 } });
     b.damage(46148,
              "战八方·二三",
-             { 9, 1, 290, 0, 0, 0, true, { .pve = 451 }, { { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, "" } } });
+             { 9, 1, 290, 0, 0, 0, true, { .pve = 451 } });
     b.damage(18603,
              "龙吟",
-             { 19, 1, 639, 1024, 0, 0, true, { .pve = 451 }, { { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, "" } } });
+             { 19, 1, 639, 1024, 0, 0, true, { .pve = 451 } });
     b.damage(18208,
              "穿云·一",
-             { 16, 1, 427, 1024, 0, 0, true, { .pve = 451 }, { { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, "" } } });
+             { 16, 1, 427, 1024, 0, 0, true, { .pve = 451 } });
     b.damage(18207,
              "穿云·二",
-             { 16, 1, 427, 1024, 0, 0, true, { .pve = 451 }, { { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, "" } } });
+             { 16, 1, 427, 1024, 0, 0, true, { .pve = 451 } });
     b.damage(18773,
              "龙牙",
-             { 22, 1, 851, 1024, 0, 0, true, { .pve = 451 }, { { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, "" } } });
+             { 22, 1, 851, 1024, 0, 0, true, { .pve = 451 } });
     b.damage(15002,
              "龙牙·龙血",
-             { 2, 1, 255, 1024, 0, 0, true, { .pve = 451 }, { { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, "" } } });
+             { 2, 1, 255, 1024, 0, 0, true, { .pve = 451 } });
     b.secondary_damage(
         25772,
         "龙牙·神兵",
-        { 0, 2, 50, 0, 0, 0, true, { .pve = 451 }, { { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, "" } } });
+        { 0, 2, 50, 0, 0, 0, true, { .pve = 451 } });
     b.dot("流血", "流血(DOT)");
     b.cast("撼如雷", 480, 0, 0, {}, { b.apply("激雷", 1) });
     b.variant("撼如雷", "夜征", 480, 0, {}, { b.apply("夜征") });
+    b.post_cast("撼如雷", { b.apply("撼如雷") });
     b.cast("任驰骋", 640, 24, 12, { .forbidden = b.buff("骑御"), .charges = 2 },
            { b.apply("骑御"), b.apply("驰骋"), b.reset("断魂刺"), b.selected("龙驭", b.apply("龙驭", 6)) });
     b.charge_variant("任驰骋", "龙驭", 544, 2);
@@ -111,11 +113,8 @@ Book 傲血战意()
     b.recipe("龙牙", "龙牙·4%会心", { .critical = 400 }, { "龙牙", "龙牙·龙血" });
     b.recipe("龙牙", "龙牙·4%伤害", { .damage = 41 }, { "龙牙", "龙牙·龙血" });
     b.recipe("龙牙", "龙牙·5%伤害", { .damage = 51 }, { "龙牙", "龙牙·龙血" });
-    const std::vector<Modifier> thunder{
-        { b.buff("激雷"), 0, { .attack = 205, .critical = 3000, .overcome = 205 }, {} }
-    };
-    b.damage(702, "灭", { 20, 1, 418, 1024, 0, 0, true, { .pve = 451 }, thunder });
-    b.damage(701, "灭·斩杀", { 20, 1, 628, 1024, 0, 0, true, { .pve = 451 }, thunder });
+    b.damage(702, "灭", { 20, 1, 418, 1024, 0, 0, true, { .pve = 451 } });
+    b.damage(701, "灭·斩杀", { 20, 1, 628, 1024, 0, 0, true, { .pve = 451 } });
     // 灭和破楼兰读取自身气血。目标进入斩杀阶段不改变这两个伤害档。
     const auto strike = [&](std::string_view normal, std::string_view low) {
         return Step{.op = Op::School, .slot = b.effect(normal), .extra = b.effect(low),
@@ -132,13 +131,13 @@ Book 傲血战意()
     b.set_bonus({ .damage = 51 }, { "龙牙·龙血", "龙牙" });
     b.state({ 0, "破军", 64, 0, 1 }, true);
     b.state({ 0, "风虎", 0, 0, 5 }, false);
-    b.damage(44364, "破罡", { 16, 31, 300, 0, 0, 0, true, { .pve = 451 }, thunder });
-    b.damage(24009, "破军", { 16, 31, 84, 1024, 0, 0, true, { .pve = 451 }, thunder });
-    b.damage(431, "突", { 3, 1, 16, 1024, 0, 0, true, { .pve = 451 }, thunder });
-    b.damage(409, "断魂刺", { 3, 1, 16, 1024, 0, 0, true, { .pve = 451 }, thunder });
-    b.damage(0, "夜征", { 22, 1, 553, 1024, 0, 0, true, { .pve = 451 }, thunder });
-    b.damage(6525, "灭·破楼兰·一", { 11, 1, 628, 1024, 0, 0, true, { .pve = 451 }, thunder });
-    b.damage(6526, "灭·破楼兰·二", { 5, 6, 418, 256, 0, 0, true, { .pve = 451 }, thunder });
+    b.damage(44364, "破罡", { 16, 31, 300, 0, 0, 0, true, { .pve = 451 } });
+    b.damage(24009, "破军", { 16, 31, 84, 1024, 0, 0, true, { .pve = 451 } });
+    b.damage(431, "突", { 3, 1, 16, 1024, 0, 0, true, { .pve = 451 } });
+    b.damage(409, "断魂刺", { 3, 1, 16, 1024, 0, 0, true, { .pve = 451 } });
+    b.damage(0, "夜征", { 22, 1, 553, 1024, 0, 0, true, { .pve = 451 } });
+    b.damage(6525, "灭·破楼兰·一", { 11, 1, 628, 1024, 0, 0, true, { .pve = 451 } });
+    b.damage(6526, "灭·破楼兰·二", { 5, 6, 418, 256, 0, 0, true, { .pve = 451 } });
     b.pre_cast("龙吟", { b.selected("牧云", b.apply("牧云")), b.apply("破风") });
     // 机会标记每次翻转，原先没有机会时重置灭的调息。
     b.post_cast("灭", { b.selected("战心", b.apply("破风")),
@@ -169,7 +168,7 @@ Book 傲血战意()
             b.pre_damage(n, { b.buff("风虎"), i, { .damage = (i * 1024 + 10) / 20 }, "风虎" });
         }
     }
-    b.damage(12, "梅花枪法", { 0, 0, 27, 1024, 0, 0, true, { .pve = 451 }, thunder });
+    b.damage(12, "梅花枪法", { 0, 0, 27, 1024, 0, 0, true, { .pve = 451 } });
     b.state({ 0, "梅花枪法计时", 0, 27, 1 }, false, true, true);
     b.tick_schedule("梅花枪法计时", 0, 1);
     b.defer_swing("任驰骋", "梅花枪法计时");
@@ -177,17 +176,7 @@ Book 傲血战意()
     for (auto action : { "龙吟", "灭", "突", "龙牙", "战八方", "穿云", "断魂刺" }) {
         b.pre_cast(action, { b.when("梅花枪法计时", b.hit("梅花枪法"), true), b.when("梅花枪法计时", b.apply("梅花枪法计时"), true) });
     }
-    b.secondary_damage(31031, "画角闻龙", {496, 52, 615, 0, 0, 0, true, {.pve = 451}, thunder});
-    for (auto hit : { "灭", "灭·斩杀", "灭·破楼兰·一", "灭·破楼兰·二", "龙牙", "龙牙·龙血", "穿云·一", "穿云·二", "龙吟", "突", "断魂刺",
-                      "战八方·一", "战八方·二三", "破军", "破罡", "夜征", "龙牙·神兵", "画角闻龙", "流血(DOT)", "梅花枪法" }) {
-        b.passive(hit, {}, { .attack = 51 });
-        // 团队满增益已维护破风减防时，公共结算跳过个人这份 280 点减防。
-        b.pre_damage(hit, { .aura = b.buff("破风"), .stats = { .shield_flat = -280 }, .replaced_by_raid = true });
-        b.pre_damage(hit, { b.buff("牧云"), 0, { .critical = 600, .power = 256, .strain_rating = 204 } });
-        b.pre_damage(hit, { b.buff("驰骋"), 0, { .attack = 154 } });
-        b.pre_damage(hit, { b.buff("驰骋"), 0, { .attack = 153 }, "驰骋" });
-        b.pre_damage(hit, { b.buff("夜征"), 0, { .critical = 3000, .ignore = 717 } });
-    }
+    b.secondary_damage(31031, "画角闻龙", {496, 52, 615, 0, 0, 0, true, {.pve = 451}});
     b.recipe("战八方", "战八方·5%伤害（一）", { .damage = 51 }, { "战八方·一", "战八方·二三" });
     b.recipe("战八方", "战八方·5%伤害（二）", { .damage = 51 }, { "战八方·一", "战八方·二三" });
     b.recipe("灭", "灭·3%会心", { .critical = 300 }, { "灭", "灭·斩杀", "灭·破楼兰·一", "灭·破楼兰·二" });
@@ -202,6 +191,15 @@ Book 傲血战意()
     b.timing_recipe("灭", "灭·调息减1秒", "灭", -16, 0);
     b.timing_recipe("龙吟", "龙吟·调息减1秒", "龙吟", -16, 0);
     b.adjust([](Prepared &p) {
+        p.extendRange("镇远", 2, {"穿云", "龙吟", "龙牙"});
+        p.extendRange("龙血", 2, {"龙牙"});
+        if (std::ranges::contains(p.config.talents, "夜征") && std::ranges::contains(p.config.talents, "激雷"))
+            throw std::invalid_argument("夜征与激雷不能同时选择");
+        if (p.config.raid_full) {
+            const auto &buffs = p.config.book->buffs;
+            const auto thunder = std::ranges::find(buffs, "撼如雷", &BuffDescriptor::name) - buffs.begin();
+            p.opening.push_back({ Op::Add, static_cast<Slot>(thunder) });
+        }
         if (!std::ranges::contains(p.config.talents, "驰骋")) {
             const auto &book = *p.config.book;
             auto slot = std::ranges::find(book.skills, "灭", &SkillDescriptor::name) - book.skills.begin();
@@ -216,9 +214,23 @@ Book 傲血战意()
     b.legendary_damage({ "穿云·一", "穿云·二", "龙吟" });
     // 灭命中时读取已有流血，每层打一段青阳；本次战心追加的流血要等灭本体结算后才挂。
     b.secondary_damage(32909, "青阳", {7, 1, 156, 0, 0, 0, true, {.pve = 451}});
+    // 包含青阳等追击。6363 二级只提高会心，夜征改用四级。
+    b.school_modifier({ .aura = b.buff("破风"), .stats = { .shield_flat = -280 }, .replaced_by_raid = true });
+    b.school_modifier({ b.buff("牧云"), 0, { .critical = 600, .power = 256, .strain_rating = 204 } });
+    b.school_modifier({ b.buff("驰骋"), 0, { .attack = 154 } });
+    b.school_modifier({ b.buff("驰骋"), 0, { .attack = 153 }, "驰骋" });
+    b.school_modifier({ b.buff("激雷"), 0, { .critical = 3000 } });
+    b.school_modifier({ b.buff("激雷"), 0, { .attack = 205, .overcome = 205 }, "激雷" });
+    b.school_modifier({ b.buff("夜征"), 0, { .critical = 3000, .ignore = 717 } });
+    b.school_modifier({ .aura = b.buff("撼如雷"), .stats = { .attack = 51 } });
     b.passive("流血(DOT)", "青阳", {.damage = 102});
     for (auto hit : {"灭", "灭·斩杀"}) b.post_damage(hit, {b.selected("青阳", b.hits_per_stack("青阳", "流血"))});
     b.area({"战八方·一", "战八方·二三"}, {AreaCenter::Caster, 6, 5});
+    b.cast_range(4, {"穿云", "龙牙", "灭"});
+    b.cast_range(6, {"战八方"});
+    b.cast_range(8, {"龙吟"});
+    b.cast_range(20, {"突", "断魂刺"});
+    b.impact_range(4, {"梅花枪法"});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

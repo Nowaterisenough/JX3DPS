@@ -478,6 +478,8 @@ Json handle(jx3dps_engine &session, const Json &j)
             for (const auto &resource : book.resources) {
                 resources.push_back(resource.name);
             }
+            Json recipeGroups = Json::object();
+            for (const auto &[recipe, group] : book.recipe_groups) recipeGroups[recipe] = group;
             Json equipmentSlots = Json::object();
             for (auto gear : book.equipment) {
                 const auto slot = rt::season50::EquipmentSlot(book, gear);
@@ -495,6 +497,7 @@ Json handle(jx3dps_engine &session, const Json &j)
                 { "items",     std::move(items)     },
                 { "talents",   book.talents         },
                 { "recipes",   book.recipes         },
+                { "recipeGroups", std::move(recipeGroups) },
                 { "equipment", book.equipment       },
                 { "attributes", book.default_attributes },
                 { "defaultRecipes", book.default_recipes },

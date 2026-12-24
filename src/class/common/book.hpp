@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <map>
 #include <memory>
 #include <span>
@@ -105,6 +106,10 @@ class EffectContext;
 enum class Op
 {
     Hit,
+    LinkedHit,      // Strike the enemy remembered by the link, independent of current selection.
+    HitRecipient,   // The aura already selected its victims at application.
+    ApplyInArea,    // Apply a target aura without synthesizing a damage event.
+    Aim,            // Lock the position for the next field pulse.
     HitsPerPoint,
     HitsPerStack,
     SpendStackGroups,
@@ -181,6 +186,8 @@ struct Step
     Slot             blocked_by = INVALID_SLOT;
     void (*effect)(EffectContext &, const Step &) = nullptr;
     Slot range_origin = INVALID_SLOT; // Active placement from which to measure this step's range.
+    bool place_at_caster = false; // Pre-pull deployment may use the caster instead of the enemy.
+    bool same_target = false; // Match the target of the last application of condition.
     bool consume_rank = false; // Clear each recipient's captured stacks after the last scheduled strike.
 };
 
@@ -214,6 +221,10 @@ struct Stats
     int    strain_flat                     = 0;
     int    target_shield_percent           = 0;
     int    target_index                    = 0;
+    int    weapon_flat                     = 0;
+    int    target_resist                   = 0;
+    int    spunk_layers                    = 0; // Keep the local tier for replay with live primary-stat buffs.
+    int    critical_rating_bonus          = 0; // Raw rating only, separate from critical chance in basis points.
     bool   operator==(const Stats &) const = default;
 };
 
@@ -229,6 +240,7 @@ struct Modifier
     bool             replaced_by_raid = false;
     int              max_distance = 0;
     int              target_life_below = 0; // Exclusive threshold in basis points, zero disables the condition.
+    bool             requires_root = false;
 };
 
 enum class AreaCenter { Caster, Target, Ground };
@@ -248,6 +260,22 @@ struct Area
     bool repeat_triggers = false;
     std::string_view choice{}, extra_choice{}, primary_choice{};
     Slot bounce_exclusion = INVALID_SLOT;
+    bool exclude_primary = false;
+    Slot double_limit_aura = INVALID_SLOT;
+    int secondary_channel = -1; // A separate attack coefficient, preserving the flat base.
+    bool mark_on_cast = false; // Channel recipients can leave, but cannot join after the first cast.
+    bool post_after_area = false; // Apply primary hit effects once all recipients have taken this pulse.
+    int rear_radius = -1; // Optional asymmetric reach along the encounter axis.
+    Slot field_condition = INVALID_SLOT; // Use field as the origin only while this stance is active.
+};
+
+// Resolve the component after selecting a victim, before rolling that hit.
+struct RecipientHit
+{
+    Slot effect;
+    Slot aura = INVALID_SLOT;
+    int stacks = 0;
+    int beyond = 0;
 };
 
 struct Hit
@@ -272,6 +300,9 @@ struct Hit
 
     Area area;
     std::vector<Step> secondary;
+    int impact_range = 0; // Independent swings, pets and recurring attacks check on each hit.
+    int critical_rating_divisor = 0; // Nonzero for direct conversion of snapshot rating to damage.
+    std::vector<RecipientHit> recipient_hits;
     int Channel(int rank) const { return rank_channels.empty() ? channel : rank_channels.at(rank - 1); }
 };
 
@@ -291,6 +322,12 @@ struct Aura
     bool              separate_stack_hits = false;
     std::vector<Step> expire;
     int scheduled_pulses = 0; // On application: pulse now and queue this many subsequent pulses.
+    bool unique_target = false; // Reapplying this DOT moves it to the new recipient.
+    bool lock_target = false;   // Self timer that resolves its pulse or expiry on the original enemy.
+    Slot placement_source = INVALID_SLOT; // Ground effect retains the original trap position.
+    Slot pulse_origin = INVALID_SLOT;
+    int pulse_range = 0;
+    bool aimed_pulse = false; // Fire at placed_at, even if the original target moved.
     bool accelerating_field = false; // Each stack adds one pulse per base interval.
 };
 
@@ -352,6 +389,19 @@ struct Action
     Slot              range_aura = INVALID_SLOT;
     int               aura_range = 0;
     Slot              range_origin = INVALID_SLOT;
+    std::array<Slot, 3> required_any{ INVALID_SLOT, INVALID_SLOT, INVALID_SLOT };
+    Slot nearby_placement = INVALID_SLOT;
+    int placement_reach = 0;
+    Slot compatible_channel = INVALID_SLOT;
+    Slot required_link = INVALID_SLOT;
+    bool self_cast = false; // Does not require the selected enemy to be present.
+    Slot instant_threshold_aura = INVALID_SLOT; // Gate only the resource-based instant cast.
+    bool allows_during(Slot channel) const
+    {
+        return cast_while_channeling && (compatible_channel == INVALID_SLOT || compatible_channel == channel);
+    }
+    // Additional resolved skill/aura references for a compound school action.
+    std::array<Slot, 3> effect_slots{ INVALID_SLOT, INVALID_SLOT, INVALID_SLOT };
 };
 
 // School-specific compound effects issue the same logged actions as built-in steps.
@@ -365,11 +415,12 @@ public:
     virtual int Stacks(Slot) const = 0;
     virtual int Resource(Slot) const = 0;
     virtual void ChangeResource(Slot, int delta) = 0;
-    virtual void SetAura(Slot, int delta, tick_t duration = 0) = 0;
+    virtual void SetAura(Slot, int delta, tick_t duration = 0, int dot_bonus = 0) = 0;
     virtual void Hit(Slot, int rank = 1) = 0;
     virtual void HitWithBonus(Slot, int rank, int final_damage) = 0;
     virtual bool TryStartGcd(Slot group, tick_t frames) = 0;
     virtual void StartCooldown(Slot) = 0;
+    virtual void ShortenCooldown(Slot, tick_t) = 0;
     virtual uint64_t Roll() = 0;
     virtual int PanelCritBasisPoints() const = 0;
     virtual void RecordDistinct(const Step &, int id) = 0;
@@ -401,9 +452,10 @@ inline constexpr std::string_view BeltEnchant = "伤腰·不稳定增伤", WindP
 
 struct LegendaryTier { std::string_view name; int strain_per_stack; };
 inline constexpr LegendaryTier LegendaryWeapons[]{
-    {"橙武·960品", 57}, {"橙武·1030品", 64}, {"橙武·1110品", 72}, {"橙武·1170品", 77}, {"橙武·1240品", 84}
+    {"橙武·960品", 57}, {"橙武·1030品", 64}, {"橙武·1110品", 72}, {"橙武·1170品", 77}, {"橙武·1240品", 84},
+    {"橙武·34000品（旧版）", 15} // 29608 第 17 档，保留当季团本中的旧武器。
 };
-inline constexpr std::string_view Legendary = "50级橙武"; // Internal choice shared by all five item tiers.
+inline constexpr std::string_view Legendary = "50级橙武"; // Internal choice shared by the weapon tiers.
 
 // The event and its rank identify an effect. Several items share a proc,
 // while identically named items may carry different ranks. Existing scenario
@@ -518,7 +570,14 @@ struct Book
     std::vector<TimingAdjustment>                                  timing_adjustments;
     std::map<std::string_view, std::string_view>                single_target_recipe_notes;
     std::vector<Slot>                                          initial_auras;
+    Slot                                                       tether = INVALID_SLOT;
+    int                                                        tether_range = 0;
+    Slot                                                       pursuit_hit = INVALID_SLOT;
+    Slot                                                       pursuit_bonus = INVALID_SLOT;
+    int                                                        pursuit_limit = 0;
     Slot                                                       haste_stance = INVALID_SLOT;
+    Slot                                                       enhanced_haste_stance = INVALID_SLOT;
+    int                                                        enhanced_haste = 0;
     int                                                        stance_haste = 0;
     void (*adjust)(Prepared &) = nullptr;
 
@@ -568,10 +627,38 @@ const Book           *Find(std::string_view code);
 
 void ValidateEncounter(const Encounter &encounter);
 
+// Applies only to the button's target check, never a pulse, impact or area radius.
+struct CastReach
+{
+    int yards = 0;
+    int percent = 0;
+
+    static CastReach FromFormation(std::string_view name)
+    {
+        if (name == "蓬莱阵") return {1, 0};
+        if (name == "段氏阵" || name == "段氏阵（常驻）") return {0, 103};
+        return {};
+    }
+
+    double apply(int range) const { return range * (1024 + percent) / 1024. + yards; }
+    bool active() const { return yards || percent; }
+};
+
 struct Prepared
 {
+    CastReach cast_reach;
+    int effective_major = 0, major_with_sleeve = 0;
+
+    void extendRange(std::string_view talent, int yards, std::initializer_list<std::string_view> names)
+    {
+        if (!std::ranges::contains(config.talents, talent)) return;
+        for (auto name : names) {
+            const auto it = std::ranges::find(skills, name, &SkillDescriptor::name);
+            ranges.at(it - skills.begin()) += yards;
+        }
+    }
     std::vector<TeamWindow> team_windows;
-    Slot raid_pollen = INVALID_SLOT;
+    Slot raid_pollen = INVALID_SLOT, raid_mist = INVALID_SLOT, mist_alias = INVALID_SLOT;
     int raid_pollen_damage = 0, raid_hanxiao_stacks = 100;
     Config                             config;
     std::vector<const Action *>        actions;
@@ -608,5 +695,5 @@ struct Prepared
 };
 
 using Preparation = std::shared_ptr<const Prepared>;
-Preparation Prepare(const Config &);
+Preparation Prepare(const Config &, bool liveTeam = false, int formationMajorBonus = 0);
 } // namespace JX3DPS::runtime::season50

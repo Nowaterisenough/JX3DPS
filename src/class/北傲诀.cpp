@@ -73,7 +73,7 @@ Book 北傲诀()
                "破釜沉舟·3%伤害", "碎江天·5%伤害", "碎江天·4%会心", "碎江天·4%伤害", "碎江天·3%伤害",
                "擒龙六斩·5%伤害", "擒龙六斩·回气劲", "擒龙六斩·4%伤害", "擒龙六斩·回狂意",
                "醉斩白蛇·5%伤害", "醉斩白蛇·4%会心", "醉斩白蛇·4%伤害", "醉斩白蛇·3%伤害" });
-    b.choices({ "斩狂枭", "冥鼓", "分疆", "霜云", "碎影", "见尘", "临江", "龙息", "疏狂", "辟易" }, {}, {});
+    b.choices({ "横断山河", "斩狂枭", "冥鼓", "分疆", "霜云", "碎影", "见尘", "临江", "龙息", "疏狂", "辟易" }, {}, {});
     b.default_talents({ "斩狂枭", "冥鼓", "分疆", "霜云", "碎影", "见尘", "临江", "龙息", "疏狂" });
     b.resource({ "狂意", 100, 0, 100 });
     b.resource({ "刀魂", 100, 0, 100 });
@@ -213,14 +213,18 @@ Book 北傲诀()
     b.state({11241, "上将连续命中", 35, 0, 6}, true);
     constexpr std::string_view cuts[]{"上将军印", "上将军印·连续1", "上将军印·连续2", "上将军印·连续3",
                                       "上将军印·连续4", "上将军印·连续5", "上将军印·连续6"};
-    std::vector<Step> body_hits;
+    // 先选实际命中的目标，再逐人按已有的连续层数选刀。临江只延迟本体，
+    // 见尘和下一刀的层数都在命中时结算，不能在召唤时锁定。
+    const auto consecutive = b.buff("上将连续命中");
+    const auto mark = b.apply("上将连续命中");
+    const auto follow = b.selected("见尘", b.when("闹须弥", b.hit("上将军印·见尘")));
+    auto &variants = school.hits[b.effect("上将军印")].recipient_hits;
     for (int i = 0; i < 7; ++i) {
-        b.post_damage(cuts[i], {b.selected(Legendary, b.proc("上将军印·神兵", 102))});
-        const auto hit = b.hit(cuts[i]);
-        body_hits.push_back(b.within(10, i ? b.stacks("上将连续命中", i, hit) : b.when("上将连续命中", hit, true)));
+        if (i) variants.push_back({b.effect(cuts[i]), consecutive, i});
+        b.post_damage(cuts[i], {b.selected(Legendary, b.proc("上将军印·神兵", 102)), mark, follow});
+        b.area({cuts[i]}, {.center=AreaCenter::Caster, .radius=10, .limit=5, .repeat_triggers=true}, {mark, follow});
     }
-    body_hits.push_back(b.within(10, b.apply("上将连续命中")));
-    body_hits.push_back(b.within(10, b.selected("见尘", b.when("闹须弥", b.hit("上将军印·见尘")))));
+    const std::vector<Step> body_hits{b.hit("上将军印")};
     const auto spend = b.selected("斩狂枭", { .op = Op::School, .slot = b.buff("斩狂枭"), .amount = 0, .effect = 延长斩狂枭 });
     Action body{.resource = 0, .cost = 10, .required = b.buff("秀明尘身"), .pulses = 5, .spacing = 8,
                 .pre_cast = {b.gain(0, -10), spend}, .fixed_cast_time = true};
@@ -232,9 +236,7 @@ Book 北傲诀()
     // 临江在施展时召唤灵体，排定的刀数不受角色后续动作影响。
     const auto summon = [&](std::initializer_list<int> offsets, std::string_view other = {}) {
         std::vector<Step> steps{b.gain(0, -10), b.apply("临江"), spend};
-        int stage = 0;
-        for (int frame : offsets) steps.push_back(b.later(cuts[stage++], frame));
-        for (int frame : offsets) steps.push_back(b.selected("见尘", b.when("闹须弥", b.later("上将军印·见尘", frame))));
+        for (int frame : offsets) steps.push_back(b.later("上将军印", frame));
         b.variant("上将军印", "临江", 240, 0, {.resource = 0, .cost = 10, .required = b.buff("秀明尘身")}, std::move(steps), other);
     };
     summon({4, 12, 20, 24, 28});
@@ -251,8 +253,12 @@ Book 北傲诀()
                             b.remove("擒龙连段", 6), b.remove("龙息") });
     }
     b.damage(17006, "西楚悲歌", { 11, 2, 86, 1024, 0, 0, true, { .pve = 174 } });
-    b.cast("西楚悲歌", 960, 16, 0, { .required = b.buff("秀明尘身"), .choice = "疏狂", .lock = 16, .charges = 2, .gcd_group = 4 },
-           { b.apply("疏狂"), b.later("西楚悲歌", 2) });
+    // 基础西楚为 50 秒调息、6 尺。疏狂替换为两层充能，使用独立调息组。
+    b.cast("西楚悲歌", 800, 24, 0, {.required = b.buff("秀明尘身")}, {b.later("西楚悲歌", 2)});
+    b.variant("西楚悲歌", "疏狂", 960, 0,
+              {.required = b.buff("秀明尘身"), .lock = 16, .charges = 2, .gcd_group = 4},
+              {b.apply("疏狂"), b.later("西楚悲歌", 2)});
+    school.variants.back().skill.gcd = 16;
     b.damage(16787, "坚壁清野·直伤", { 43, 2, 319, 0, 0, 0, true, { .pve = 174 } });
     b.damage(16794, "坚壁清野·残留", { 25, 2, 295, 0, 0, 0, true, { .pve = 174 } });
     b.cast("坚壁清野", 480, 24, 0, { .resource = 2, .cost = 10, .required = b.buff("雪絮金屏") },
@@ -260,6 +266,15 @@ Book 北傲诀()
     b.repeat_hits("坚壁清野", "坚壁清野·残留", 16, 16, 10);
     b.damage(16615, "醉斩白蛇", { 25, 2, 191, 0, 0, 0, true, { .pve = 174 } });
     b.cast("醉斩白蛇", 240, 24, 0, { .resource = 2, .cost = 20, .required = b.buff("雪絮金屏"), .pulses = 4, .spacing = 5, .channel_duration = 21, .weapon_free_cost = b.buff("悬翎在握") }, { b.hit("醉斩白蛇") });
+    // 按每次命中时受击者的气血选档。坚壁的残留刀气不随血线变化。
+    for (const auto &[hit, channels] : {
+             std::pair{"刀啸风吟", std::array{970, 1055, 1139, 1224}},
+             std::pair{"醉斩白蛇", std::array{210, 228, 246, 264}},
+             std::pair{"坚壁清野·直伤", std::array{345, 372, 399, 425}}}) {
+        for (int i = 0; i < 4; ++i)
+            b.pre_damage(hit, {.aura = INVALID_SLOT, .stats = {.channel_override = channels[i]},
+                               .target_life_below = (4 - i) * 2000});
+    }
     b.pre_cast("醉斩白蛇", { b.when("悬翎在握", b.gain(2, -20), true) });
     b.cast("擒龙六斩", 0, 24, 0, { .resource = 1, .cost = 5, .required = b.buff("松烟竹雾"), .choice = "龙息" },
            { b.gain(1, -5), b.apply("擒龙连段"), b.apply("叠霜"), b.apply("龙息"), b.selected("擒龙六斩·回狂意", b.gain(0, 9)), b.selected("擒龙六斩·回气劲", b.gain(2, 9)) });
@@ -303,6 +318,10 @@ Book 北傲诀()
     b.adjust([](Prepared &p) {
         const auto &book = *p.config.book;
         const auto aura = [&](std::string_view n) { return static_cast<Slot>(std::ranges::find(book.buffs, n, &BuffDescriptor::name) - book.buffs.begin()); };
+        if (!std::ranges::contains(p.config.talents, "疏狂")) {
+            const auto slot = std::ranges::find(p.skills, "西楚悲歌", &SkillDescriptor::name) - p.skills.begin();
+            p.areas[slot].radius = 6;
+        }
         if (p.config.precombat) p.opening = { { Op::Remove, aura("秀明尘身") }, { Op::Add, aura("松烟竹雾") } };
         for (size_t i = 0; i < book.hits.size(); ++i) {
             if (!book.hits[i].channel) continue;
@@ -328,11 +347,14 @@ Book 北傲诀()
     b.legendary_damage({ "醉斩白蛇" });
     // 辟易直接缩短破釜的调息，普通与充能恢复都读取改后的帧数。
     b.timing_adjustment("辟易", "破釜沉舟", -64);
-    b.area({"上将军印", "上将军印·连续1", "上将军印·连续2", "上将军印·连续3", "上将军印·连续4",
-            "上将军印·连续5", "上将军印·连续6"}, {AreaCenter::Caster, 10, 5});
     b.area({"龙骧虎步·大刀一", "龙骧虎步·大刀二", "龙骧虎步·双刀", "破釜沉舟", "楚歌"}, {AreaCenter::Caster, 6, 5});
     b.area({"坚壁清野·直伤", "坚壁清野·残留"}, {AreaCenter::Caster, 20, 10});
     b.area({"西楚悲歌"}, {AreaCenter::Caster, 12, 5});
+    b.cast_range(4, {"闹须弥", "碎江天"});
+    b.cast_range(6, {"破釜沉舟", "龙骧虎步", "雷走风切", "擒龙六斩"});
+    b.cast_range(10, {"上将军印"});
+    b.cast_range(20, {"刀啸风吟", "坚壁清野", "醉斩白蛇", "四面楚歌"});
+    b.impact_range(4, {"霜风刀法"});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

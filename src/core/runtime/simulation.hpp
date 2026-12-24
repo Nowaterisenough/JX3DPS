@@ -60,7 +60,7 @@ public:
         for (auto i = first; i < past; ++i) {
             const auto &entry = entries_[i];
             const auto deadline = entry.kind == ValueKind::SKILL_COOLDOWN ? state.SkillReadyAt(entry.slot)
-                                : (entry.target ? state.target_buff_expires_at : state.self_buff_expires_at)[entry.slot];
+                                : (entry.target ? state.TargetExpiry(entry.slot) : state.self_buff_expires_at[entry.slot]);
             if (deadline > state.now) {
                 const auto frame = static_cast<std::int64_t>(deadline) - entry.offset;
                 if (frame > state.now && frame <= std::numeric_limits<tick_t>::max() && (!next || frame < *next)) {
@@ -173,6 +173,27 @@ public:
         while (!finished_) {
             Pump(false);
         }
+    }
+
+    // Run all actions at the next scheduled frame before exchanging events
+    // with other actors. GetState().now then points at the next wake or end.
+    void RunFrame()
+    {
+        const auto frame = state_.now;
+        // In a coordinated fight the queue stays at its last dispatched
+        // deadline while the actor sleeps. A teammate can wake it earlier.
+        queue_.Advance(frame - queue_.Now());
+        while (!finished_ && state_.now == frame) Pump<true>(false);
+    }
+
+    void WakeBefore(tick_t frame)
+    {
+        if (frame >= state_.now) return;
+        if (frame <= queue_.Now()) throw std::logic_error("external event is not in the future");
+        state_.now = frame;
+        dispatch_ = true;
+        finished_ = false;
+        actions_at_frame_ = 0;
     }
 
     bool StepInto()
@@ -306,6 +327,7 @@ public:
     }
 
 private:
+    template <bool Coordinated = false>
     void Pump(bool honor_breakpoints)
     {
         const PhaseScope<Measure> FRAME("Simulation::Pump");
@@ -417,8 +439,12 @@ private:
             finished_  = true;
             return;
         }
-        queue_.Advance(*next);
-        state_.now        = queue_.Now();
+        if constexpr (Coordinated) {
+            state_.now += *next;
+        } else {
+            queue_.Advance(*next);
+            state_.now = queue_.Now();
+        }
         dispatch_         = true;
         actions_at_frame_ = 0;
     }

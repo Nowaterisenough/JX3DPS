@@ -120,10 +120,10 @@ public:
         RecordMutation(frame, MutationKind::SKILL_COOLDOWN, slot, false, ready_at);
     }
 
-    void RecordResources(tick_t frame, int qidian, int energy, int rage)
+    void RecordResources(tick_t frame, int qidian, int energy, int rage, Slot action = INVALID_SLOT)
     {
         const PhaseScope<Measure> TIMER(FightPhase::RECORD, "DamageIntentLog::RecordResources");
-        RecordMutation(frame, MutationKind::RESOURCES, INVALID_SLOT, false, qidian, energy, rage);
+        RecordMutation(frame, MutationKind::RESOURCES, action, false, qidian, energy, rage);
     }
 
     void RecordGcd(tick_t frame, Slot group, tick_t ready_at)

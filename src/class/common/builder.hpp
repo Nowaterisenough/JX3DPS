@@ -109,6 +109,31 @@ public:
         b_.hits[slot]      = std::move(h);
     }
 
+    // Applied after variants are declared. A specialization's Prepare
+    // callback may still adjust this reach for talents and equipped recipes.
+    void cast_range(int yards, std::initializer_list<std::string_view> names)
+    {
+        for (const auto name : names) {
+            const auto it = std::ranges::find(b_.skills, name, &SkillDescriptor::name);
+            const auto slot = static_cast<Slot>(it - b_.skills.begin());
+            if (it == b_.skills.end() || !std::ranges::contains(b_.castable, slot))
+                throw std::logic_error("unknown ranged action: " + std::string(name));
+            if (!b_.actions[slot].range) b_.actions[slot].range = yards;
+            for (auto &variant : b_.variants) {
+                if (variant.slot == slot && !variant.action.range) variant.action.range = yards;
+            }
+        }
+    }
+
+    void impact_range(int yards, std::initializer_list<std::string_view> names)
+    {
+        for (const auto name : names) {
+            const auto it = std::ranges::find(b_.skills, name, &SkillDescriptor::name);
+            if (it == b_.skills.end()) throw std::logic_error("unknown ranged hit: " + std::string(name));
+            b_.hits[it - b_.skills.begin()].impact_range = yards;
+        }
+    }
+
     void area(std::initializer_list<std::string_view> effects, Area shape, std::initializer_list<Step> secondary = {})
     {
         for (auto name : effects) {
@@ -493,6 +518,11 @@ public:
         bracer.fixed_equipment_damage = true;
         secondary_damage(40789, "巽·晚山青", bracer);
         secondary_damage(29541, "逐云寒蕊", {.fixed_equipment_damage = true});
+        // 普通逐云按攻击者心法结算破隐伤害，不走飘黄的装分附伤。
+        const auto kind = b_.info.damage;
+        const int mist = b_.code == "tlgd" ? 29537 : kind == "Physics" ? 29536 : kind == "Poison" ? 29535
+                       : kind == "Neutral" ? 29534 : kind == "Solar" ? 29533 : 29532;
+        secondary_damage(mist, "逐云寒蕊·破隐", {3, 1, kind == "Physics" ? 30 : 32, 0, 0, 0, kind == "Physics"});
         state({ 15455, "腰大附魔·1%", 128, 0, 1 }, false);
         state({ 15455, "腰大附魔·5%", 128, 0, 1 }, false);
         state({ 29268, "风·灭虚", 240, 0, 1 }, false);

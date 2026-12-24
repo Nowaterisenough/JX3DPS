@@ -46,7 +46,7 @@ Book 紫霞功()
         { 0, 2, 65, 0, 0, 0, false, { .pve = 686 }, {} });
     b.damage(3439,
              "两仪化形·一",
-             { 27, 2, 51, 0, 0, 0, false, { .pve = 686 }, {} });
+             { 27, 0, 51, 0, 0, 0, false, { .pve = 686 }, {} });
     b.damage(3440,
              "两仪化形·二",
              { 54, 5, 103, 0, 0, 0, false, { .pve = 686 }, {} });
@@ -177,12 +177,14 @@ Book 紫霞功()
         "五方行尽·一", "五方行尽·二", "五方行尽·三", "五方行尽·四", "五方行尽·五",
         "五方行尽·六", "五方行尽·七", "五方行尽·八", "五方行尽·九", "五方行尽·十"
     };
-    constexpr int bases[]{ 5, 1, 1, 2, 2, 3, 3, 4, 4, 5 }, channels[]{ 11, 22, 33, 44, 56, 67, 78, 89, 100, 112 };
+    constexpr int bases[]{ 1, 1, 1, 2, 2, 3, 3, 4, 4, 5 }, channels[]{ 11, 22, 33, 44, 56, 67, 78, 89, 100, 112 };
     for (int i = 0; i < 10; ++i) {
         b.damage(i < 5 ? 327 + i : 461 + i - 5, tiers[i], { bases[i], 0, channels[i], 0, 0, 0, false, { .pve = 686 }, {} });
     }
-    b.cast("破苍穹", 0, 24, 16, { .choice = "归元" }, { b.apply("破苍穹") });
-    b.cast("五方行尽", 320, 24, 0, { .resource = 0, .cost = 1 }, { b.tier(tiers.front(), 0), b.gain(0, -10) });
+    b.cast("破苍穹", 160, 24, 16, {}, { b.apply("破苍穹") });
+    b.variant("破苍穹", "抱阳", 160, 16, {}, { b.apply_for("破苍穹", 576) });
+    b.timing_adjustment("归元", "破苍穹", -160);
+    b.cast("五方行尽", 240, 24, 0, { .resource = 0, .cost = 1 }, { b.tier(tiers.front(), 0), b.gain(0, -10) });
     b.variant("五方行尽",
               "正气",
               320,
@@ -199,6 +201,7 @@ Book 紫霞功()
     // 同尘在六合独尊每段命中后叠一层，下一段才读到新层数。
     // 每层提高 512/1024 伤害，收招清层后重新挂一层。
     b.state({ 0, "同尘", 48, 0, 4 }, false);
+    b.pre_damage("六合独尊", {.aura = INVALID_SLOT, .stats = {.damage = 102}, .choice = "同尘", .requires_root = true});
     b.post_cast("六合独尊", { b.remove("同尘", 4), b.selected("同尘", b.apply("同尘")) });
     for (int i = 1; i <= 4; ++i) {
         b.pre_damage("六合独尊", { b.buff("同尘"), i, { .damage = i * 512 }, "同尘" });
@@ -233,7 +236,7 @@ Book 紫霞功()
     }
     b.post_cast("四象轮回", { b.selected("心固", b.gain(0, 3)) });
     b.set_bonus({ .damage = 102 }, { "飞剑·一", "飞剑·二", "飞剑·三", "飞剑·四", "飞剑·五", "万世不竭·一" });
-    b.damage(46296, "破势", { 10, 1, 762, 0, 0, 0, false, { .pve = 2734 } });
+    b.damage(46296, "破势", { 10, 1, 884, 0, 0, 0, false, { .pve = 2734 } });
     b.cast("破势", 960, 0, 0, { .required = b.buff("飞剑"), .choice = "破势" }, { b.remove("飞剑"), b.apply("破势二段", 3) });
     b.cast("破势二段", 0, 24, 0, { .required = b.buff("破势二段") }, { b.remove("破势二段"), b.hit("破势") });
     b.damage(2299, "太极无极", { 53, 46, 88, 0, 0, 0, false, { .pve = 686 } });
@@ -242,8 +245,8 @@ Book 紫霞功()
     // 五方行尽在起手按气点决定会神持续时长：每两点加一秒，单数向上取整，再加基础五秒。
     for (int points = 1; points <= 10; ++points) b.pre_cast("五方行尽", { b.at(0, points, points, b.apply_for("会神", (5 + (points + 1) / 2) * 16)) });
     b.school_modifier({ b.buff("会神"), 0, { .uncapped_power = 328 } });
-    b.school_modifier({ b.buff("破苍穹"), 0, { .critical = 500, .power = 102 } });
-    b.school_modifier({ b.buff("破苍穹"), 0, { .critical = 500, .power = 102 }, "抱阳" });
+    b.school_modifier({ b.buff("破苍穹"), 0, { .critical = 500, .power = 100 } });
+    b.school_modifier({ b.buff("破苍穹"), 0, { .critical = 500, .power = 104 }, "抱阳" });
     b.school_modifier({ b.buff("破苍穹"), 0, { .ignore = 615 }, "归元" });
     b.school_modifier({ b.buff("紫气东来"), 0, { .attack = 256, .critical = 2500, .uncapped_power = 256 } });
     b.school_modifier({ b.buff("紫气东来"), 0, { .strain_rating = 307 }, "固本" });
@@ -251,9 +254,15 @@ Book 紫霞功()
         if (p.config.precombat) {
             const auto &buffs = p.config.book->buffs;
             auto aura = [&](std::string_view n) { return static_cast<Slot>(std::ranges::find(buffs, n, &BuffDescriptor::name) - buffs.begin()); };
-            p.opening = { { .op = Op::Add, .slot = aura("破苍穹"), .amount = 2, .duration = 320 }, { .op = Op::Add, .slot = aura("飞剑"), .duration = 384 } };
+            const int remaining = std::ranges::contains(p.config.talents, "抱阳") ? 512 : 320;
+            p.opening = { { .op = Op::Add, .slot = aura("破苍穹"), .amount = 2, .duration = remaining }, { .op = Op::Add, .slot = aura("飞剑"), .duration = 384 } };
         }
         auto skill = [&](std::string_view name) -> auto & { return *std::ranges::find(p.skills, name, &SkillDescriptor::name); };
+        // 同尘附着于原目标。浮生延迟的各跳也要按目标当帧位置重新选人。
+        if (std::ranges::contains(p.config.talents, "同尘")) {
+            const auto pulse = std::ranges::find(p.skills, "六合独尊", &SkillDescriptor::name) - p.skills.begin();
+            p.areas[pulse].center = AreaCenter::Target;
+        }
         if (std::ranges::contains(p.config.talents, "心固")) skill("四象轮回").cast_time -= 4;
         if (!std::ranges::contains(p.config.talents, "固本")) skill("紫气东来").cooldown = 1200;
     });
@@ -272,10 +281,12 @@ Book 紫霞功()
     b.pre_damage("万世不竭·一", {b.buff("赤瞳照业"), 0, {.damage = 512}});
     b.post_cast("万世不竭二段", {b.when("赤瞳照业", b.apply("飞剑")), b.remove("赤瞳照业")});
     b.legendary_damage({ "四象轮回", "太极无极" });
-    b.area({"六合独尊"}, {AreaCenter::Ground, 8, 6});
+    b.area({"六合独尊"}, {.center=AreaCenter::Ground, .radius=8, .limit=6, .post_after_area=true});
     b.area({"颠越苍穹击"}, {AreaCenter::Ground, 8, 5, b.buff("颠越苍穹")});
     b.area({"破势"}, {AreaCenter::Target, 6, 5});
     for (auto name : tiers) b.area({name}, {AreaCenter::Ground, 8, 6});
+    b.cast_range(20, {"四象轮回", "两仪化形", "五方行尽", "万世不竭", "万世不竭二段", "破势二段", "太极无极"});
+    b.impact_range(20, {"飞剑·一", "飞剑·二", "飞剑·三", "飞剑·四", "飞剑·五"});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

@@ -60,6 +60,7 @@ inline CompileOptions CatalogMacroOptions(SkillCatalog catalog, bool debug = tru
         // Cooldown and last-action conditions also accept the displayed item name.
         return catalog.ItemSlot(name);
     };
+    options.legacy_target_alias = [catalog](Slot slot) { return catalog.buffs[slot].legacy_target_alias; };
     options.resolve_buff = [catalog](std::string_view name) {
         for (std::size_t slot = 0; slot < catalog.buffs.size() && slot < INVALID_SLOT; ++slot) {
             if (name == catalog.buffs[slot].name || name == catalog.buffAliases[slot]) {

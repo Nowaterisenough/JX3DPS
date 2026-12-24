@@ -24,6 +24,15 @@ inline int CriticalBasisPoints(const Attributes &a)
     return static_cast<int>(a.crit * 10000. / (9.609 * RatingScale(Level))) + a.crit_basis_points;
 }
 
+// 唐门气魄 3254。按当前元气先求整点增量，再分别折算面板。
+inline Stats SpunkBonus(int major, int layers, const SchoolInfo &info)
+{
+    const auto gain = major * layers * 20 / 1024;
+    return { .critical = static_cast<int>((gain * info.crit_from_major / 1024) * 10000. / (9.609 * RatingScale(Level))),
+             .overcome_flat = gain * 6 / 100, .attack_flat = gain * 19 / 100,
+             .class_attack_flat = gain * info.attack_from_major / 1024, .spunk_layers = layers };
+}
+
 // Keep the grouping key and the reducer's inputs identical. This ruleset reads no
 // event times, random keys or target IDs once snapshot and live versions are known.
 struct DamageGrouping
@@ -67,6 +76,10 @@ struct DamageFactors
     int     channel_override, damage, pve, fragile, final_damage;
     int     critical_chance;
     int     target_level;
+    int     weapon_flat, target_resist;
+    int     critical_rating;
+
+    bool operator==(const DamageFactors &) const = default;
 };
 
 inline DamageFactors PrepareDamageFactors(const Config &cfg, const Stats &stats)
@@ -83,7 +96,8 @@ inline DamageFactors PrepareDamageFactors(const Config &cfg, const Stats &stats)
     const int strain = 1024 + Rating((a.strain + stats.strain_flat) * (1024 + stats.strain_rating) / 1024, 7.117) + stats.strain;
     return { attack, overcome - overcome * reduction / 1024, power, strain,
              stats.channel_override, stats.damage, stats.pve, stats.fragile + t.vulnerable - cfg.target.vulnerable, stats.final_damage,
-             std::clamp(CriticalBasisPoints(a) + stats.critical, 0, 10000), t.level };
+             std::clamp(CriticalBasisPoints(a) + stats.critical, 0, 10000), t.level, stats.weapon_flat, stats.target_resist,
+             static_cast<int>(a.crit) + stats.critical_rating_bonus };
 }
 
 // Preserve every per-hit integer division, including both separate critical terms.
@@ -93,14 +107,15 @@ inline value_t Damage(const Config &cfg, const DamageGrouping::Key &hit, const D
     const auto &a     = cfg.attributes;
     if (skill.fixed_equipment_damage) {
         const auto level_adjusted = hit.base * (100 - 5 * (live.target_level - Level)) / 100;
-        return level_adjusted * (1024 + live.fragile) / 1024;
+        const auto amount = level_adjusted * (1024 + live.fragile) / 1024;
+        return live.target_resist ? amount * (1024 - live.target_resist) / 1024 : amount;
     }
     const double divisor = skill.physical ? 89.92 : 97.04;
     const int channel = buffs.channel_override >= 0 ? buffs.channel_override : skill.Channel(hit.level);
     const double coefficient = skill.ticks ? DotAttackCoefficient(channel, skill.ticks, skill.interval, divisor)
                                           : DirectAttackCoefficient(channel, divisor);
     const auto attack = buffs.attack * skill.inherited_attack_bp / 10000;
-    const auto weapon = skill.light_weapon ? a.weapon - a.light_weapon_gap : a.weapon;
+    const auto weapon = a.weapon + buffs.weapon_flat - (skill.light_weapon ? a.light_weapon_gap : 0);
     value_t raw = hit.base + static_cast<value_t>(attack * coefficient) + weapon * skill.weapon / 1024;
     raw = raw * (1024 + buffs.damage) / 1024 * hit.sub;
     raw = raw * live.mitigation / 1024;
@@ -113,7 +128,12 @@ inline value_t Damage(const Config &cfg, const DamageGrouping::Key &hit, const D
     raw = raw * (100 - 5 * (live.target_level - Level)) / 100;
     raw = raw * buffs.strain / 1024;
     raw = raw * (1024 + buffs.pve) / 1024;
-    return raw * (1024 + live.fragile) / 1024 * (1024 + buffs.final_damage) / 1024;
+    raw = raw * (1024 + live.fragile) / 1024 * (1024 + buffs.final_damage) / 1024;
+    if (const int divisor = skill.critical_rating_divisor) {
+        // Preserve integer truncation without multiplying a large raw hit by up to a million rating.
+        raw += raw / divisor * buffs.critical_rating + raw % divisor * buffs.critical_rating / divisor;
+    }
+    return live.target_resist ? raw * (1024 - live.target_resist) / 1024 : raw;
 }
 
 inline value_t Damage(const Config &cfg, const DamageIntent &hit, const Stats &buffs, const Stats &live)
@@ -125,6 +145,7 @@ inline void Add(Stats &to, const Stats &from)
 {
     to.attack             += from.attack;
     to.critical           += from.critical;
+    to.critical_rating_bonus += from.critical_rating_bonus;
     to.power              += from.power;
     to.damage             += from.damage;
     to.pve                += from.pve;
@@ -142,5 +163,8 @@ inline void Add(Stats &to, const Stats &from)
     to.attack_flat        += from.attack_flat;
     to.class_attack_flat  += from.class_attack_flat;
     to.strain_flat        += from.strain_flat;
+    to.weapon_flat        += from.weapon_flat;
+    to.target_resist      += from.target_resist;
+    to.spunk_layers       += from.spunk_layers;
 }
 } // namespace JX3DPS::runtime::season50

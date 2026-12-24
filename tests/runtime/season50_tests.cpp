@@ -568,7 +568,7 @@ void CheckConditionalTalentEffects()
         CHECK(venom.hits("蝎心(DOT)").size() == (selected ? 6 : 0));
         if (selected) CHECK(venom.frames("蝎心(DOT)").front() == 32);
     }
-    Fight refresh("txj", "/scast 起火卦\n/scast 祝由·火离\n/scast 奇门飞宫\n/scast 鬼星开穴");
+    Fight refresh("txj", "/scast 起火卦\n/scast 祝由·火离\n/scast 奇门飞宫\n/scast 奇门飞宫\n/scast 奇门飞宫\n/scast 鬼星开穴");
     refresh.cfg.talents.clear();
     refresh.prepare();
     refresh.run(480);
@@ -652,7 +652,7 @@ void CheckResources()
 void CheckUpdatedLegacySchools()
 {
     Fight lamps("txj", "/cast [tnobuff:连极阵] 连极阵");
-    lamps.cfg.talents       = { "连极阵", "知微" };
+    lamps.cfg.talents       = { "踏斗", "连极阵", "知微" };
     lamps.cfg.target_events = {
         { 60,  {}, 4000 },
         { 100, {}, 400  }
@@ -1523,7 +1523,7 @@ void CheckPermanents()
     const auto prepared = s50::Prepare(cfg);
     CHECK(prepared->config.attributes.crit == cfg.attributes.crit + 203);
     CHECK(prepared->config.attributes.overcome_percent == 256);
-    CHECK(prepared->config.attributes.strain_percent == 20);
+    CHECK(prepared->config.attributes.strain_percent == 21); // 刀宗阵常驻气劲 24578
     CHECK(prepared->config.attributes.attack_percent == 50);
     cfg.book      = s50::Find("mw");
     bool rejected = false;
@@ -2065,6 +2065,22 @@ void CheckInputReplay(std::string_view                       code,
     }
     auto [compiled, errors] = rt::MacroCompiler::Compile(macro, rt::CatalogMacroOptions(book.Catalog()));
     CHECK(errors.empty());
+    // The 3.0.5 reference trace banks both free changes indefinitely. Check the
+    // native 34429 window first, then replay the original trace with its own timer.
+    std::optional<s50::Book> publishedStars;
+    if (code == "txj") {
+        rt::Simulation<InputReplay> native(compiled.program, InputReplay(PreparePublishedReplay(cfg), inputs, true));
+        native.Start(last + 1, 42);
+        native.Run();
+        CHECK(native.GetRules().consumed() == inputs.size() && native.GetRules().rejected() == 0);
+        const auto stars = std::ranges::count_if(native.Log().Intents(), [&](const auto &h) {
+            return book.skills[h.skill].name == "御前星";
+        });
+        CHECK(stars == 113);
+        publishedStars = book;
+        std::ranges::find(publishedStars->buffs, "免费变卦", &rt::BuffDescriptor::name)->duration = 0;
+        cfg.book = &*publishedStars;
+    }
     auto replay = PreparePublishedReplay(cfg);
     s50::Action published_thread;
     if (code == "yly") {

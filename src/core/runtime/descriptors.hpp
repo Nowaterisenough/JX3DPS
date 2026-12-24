@@ -21,6 +21,7 @@ struct BuffDescriptor
     tick_t           duration;
     tick_t           interval;
     int              max_stacks;
+    bool             legacy_target_alias = false; // Older macros addressed this self buff via tbuff.
 };
 
 template <typename Descriptor, std::size_t Count>

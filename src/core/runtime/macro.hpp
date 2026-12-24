@@ -139,6 +139,7 @@ struct CompileOptions
 
     std::array<ResourceName, 3> resources{};
     std::function<Slot(std::string_view)> resolve_item;
+    std::function<bool(Slot)>             legacy_target_alias;
 };
 
 class MacroCompiler
@@ -342,6 +343,8 @@ private:
             if (condition.slot == INVALID_SLOT) {
                 return false;
             }
+            if (buff_slot && condition.target && options_.legacy_target_alias && options_.legacy_target_alias(condition.slot))
+                condition.target = false;
         }
         return true;
     }
@@ -594,13 +597,12 @@ inline double ReadValue(const State &state, const Condition &c)
         case ValueKind::SKILL_COOLDOWN: return std::max<tick_t>(0, state.SkillReadyAt(c.slot) - state.now);
         case ValueKind::BUFF_DURATION:
         {
-            const auto &expiry = c.target ? state.target_buff_expires_at : state.self_buff_expires_at;
-            return std::max<tick_t>(0, expiry[c.slot] - state.now);
+            const auto expiry = c.target ? state.TargetExpiry(c.slot) : state.self_buff_expires_at[c.slot];
+            return std::max<tick_t>(0, expiry - state.now);
         }
         case ValueKind::BUFF_STACKS:
         {
-            const auto &stacks = c.target ? state.target_buff_stacks : state.self_buff_stacks;
-            return stacks[c.slot];
+            return c.target ? state.TargetStacks(c.slot) : state.self_buff_stacks[c.slot];
         }
     }
     return 0;

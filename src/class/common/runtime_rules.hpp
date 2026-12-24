@@ -3,6 +3,7 @@
 #include <bit>
 #include <queue>
 #include <type_traits>
+#include <utility>
 
 #include "src/core/runtime/combat_rolls.hpp"
 #include "src/core/runtime/simulation.hpp"
@@ -12,8 +13,44 @@
 
 namespace JX3DPS::runtime::season50 {
 
+// A raid owns one receiver per actor. A solo fight keeps using its configured
+// windows, including all existing snapshot and live-damage rules.
+struct LiveTeam
+{
+    virtual void Apply(tick_t now, bool physical, Stats &stats) const = 0;
+    virtual int PollenAge(tick_t now) const = 0;
+    virtual bool InMist(tick_t) const { return false; }
+    virtual int TakeDirectCrit(tick_t, Slot) const { return 0; }
+    virtual bool Rooted(tick_t) const { return false; }
+protected:
+    ~LiveTeam() = default;
+};
+
+// Single-target batch compilation. A timestamp belongs to a snapshot
+// occurrence, not to an interned value: identical local stats at two times
+// can see different raid effects, especially when a DOT is refreshed.
+struct LocalSnapshot
+{
+    tick_t frame;
+    bool physical;
+    Stats stats;
+};
+
 class Rules
 {
+    std::vector<LocalSnapshot> *next_capture_ = nullptr;
+    std::vector<LocalSnapshot> *capture_ = nullptr;
+    bool variable_rotation_ = false;
+
+    // Any random draw other than the strike roll and base spread can
+    // influence the action stream. The full simulator remains authoritative.
+    uint64_t DecisionRoll()
+    {
+        variable_rotation_ = true;
+        return rng_.Next();
+    }
+
+    const LiveTeam *team_ = nullptr;
     using Timer = DeadlineQueue::TimerId;
 
     struct AuraTimers
@@ -25,6 +62,7 @@ class Rules
         tick_t   last_pulse = 0;
         int      interval_remainder = 0;
         tick_t   placed_frame = 0;
+        Slot     placed_target = INVALID_SLOT;
         double   placed_at = 0.; // Target position along the encounter's distance axis at application.
         std::vector<tick_t> pending_pulses{};
     };
@@ -55,6 +93,8 @@ class Rules
 
     std::priority_queue<Deferred, std::vector<Deferred>, std::greater<Deferred>> delayed_;
     unsigned                                                                     delay_sequence_ = 0;
+    // A return into range must not revive delayed shots from a broken pursuit.
+    std::array<unsigned, MaxEncounterTargets> cancelled_before_{};
     std::vector<unsigned>                                                        combo_;
     std::vector<tick_t>                                                          combo_until_;
     std::vector<Stats>                                                           versions_;
@@ -77,7 +117,7 @@ class Rules
     tick_t wrist_ready_ = 0, shoe_ready_ = 0, belt_ready_ = 0;
     tick_t bracer_ready_ = 0, adaptive_ready_ = 0, trinket_ready_ = 0;
     tick_t speed_dot_ready_ = 0, trial_shoe_ready_ = 0;
-    tick_t pollen_ready_ = 0;
+    tick_t pollen_ready_ = 0, mist_ready_ = 0;
     int pollen_window_ = -1, pollen_hits_ = 0;
 
     const Book &book() const { return *data_->config.book; }
@@ -96,6 +136,7 @@ class Rules
     double pulse_origin_ = -1.;
     double cast_origin_ = 0.;
     Slot cast_target_ = 0;
+    std::uint32_t channel_recipients_ = 0;
     Timer switchTimer_{};
     size_t nextSwitch_ = 0;
     std::vector<std::pair<Timer, tick_t>> changes_;
@@ -143,6 +184,11 @@ class Rules
                                            e.Timers().Create({TimerKind::BUFF_INTERVAL, slot, true, i}, 10)};
                 }
             }
+            // A linked target can leave while a different enemy is selected.
+            if (book().tether != INVALID_SLOT && tracks[i].leave > 0) {
+                const auto end = static_cast<Slot>(tracks[i].events.size());
+                changes_.emplace_back(e.Timers().Create({TimerKind::TARGET_CHANGE, end, true, i}), tracks[i].leave);
+            }
             for (Slot j = 0; j < tracks[i].events.size(); ++j)
                 changes_.emplace_back(e.Timers().Create({TimerKind::TARGET_CHANGE, j, true, i}), tracks[i].events[j].frame);
         }
@@ -185,6 +231,7 @@ class Rules
         auto &s = e.MutableState();
         const auto &plan = data_->config.encounter;
         if (h.slot != INVALID_SLOT) {
+            if (h.slot == plan.targets[h.owner].events.size()) return; // Leave event, no movement.
             const auto &event = plan.targets[h.owner].events[h.slot];
             if (h.owner != active_) {
                 auto &target = targets_[h.owner];
@@ -229,6 +276,8 @@ class Rules
 
     tick_t StanceTime(const State &s, tick_t frames) const
     {
+        if (book().enhanced_haste_stance != INVALID_SLOT && Stacks(s, book().enhanced_haste_stance))
+            return frames ? std::max(1, static_cast<int>(frames / (data_->haste + book().enhanced_haste / 1024.))) : 0;
         if (book().haste_stance == INVALID_SLOT || !Stacks(s, book().haste_stance)) {
             return Hasted(frames);
         }
@@ -255,7 +304,7 @@ class Rules
 
     int Stacks(const State &s, Slot b) const
     {
-        return book().auras[b].target ? s.target_buff_stacks[b] : s.self_buff_stacks[b];
+        return book().auras[b].target ? s.TargetStacks(b) : s.self_buff_stacks[b];
     }
 
     // Stats is an integer-only value type. Hash words, never padding, and
@@ -305,11 +354,15 @@ class Rules
         return version_slots_[slot] - 1;
     }
 
-    int EquipmentCritBonus(const State &s) const
+    int EquipmentCritRating(const State &s) const
     {
         const auto active = [&](Slot aura) { return aura != INVALID_SLOT && Stacks(s, aura); };
-        const int extra = (active(data_->ring_crit) ? data_->ring_crit_amount : 0) + (active(data_->adaptive_crit) ? 595 : 0) +
-                          (active(data_->shoe_crit) ? 974 : 0);
+        return (active(data_->ring_crit) ? data_->ring_crit_amount : 0) + (active(data_->adaptive_crit) ? 595 : 0) +
+               (active(data_->shoe_crit) ? 974 : 0);
+    }
+
+    int EquipmentCritBonus(int extra) const
+    {
         if (!extra) return 0;
         const auto base = data_->config.attributes.crit;
         const auto rate = [](value_t rating) { return static_cast<int>(rating * 10000. / (9.609 * 990)); };
@@ -327,11 +380,13 @@ class Rules
                 stats.target_shield_percent -= 51;
             } else stats.target_shield_percent -= 154;
         }
-        if (!data_->team_windows.empty())
+        if (!team_ && !data_->team_windows.empty())
             ApplyTeamWindows(data_->team_windows, s.now, physical, data_->raid_hanxiao_stacks, stats);
         if (data_->legendary_strain_per_stack) stats.strain_flat += data_->legendary_strain_per_stack * Stacks(s, book().legendary_strain);
         const auto active = [&](Slot aura) { return aura != INVALID_SLOT && Stacks(s, aura); };
-        stats.critical += EquipmentCritBonus(s);
+        const int extra = EquipmentCritRating(s);
+        stats.critical_rating_bonus += extra;
+        stats.critical += EquipmentCritBonus(extra);
         if (active(data_->ring_overcome)) stats.overcome_flat += data_->ring_overcome_amount;
         if (active(data_->adaptive_overcome)) stats.overcome_flat += 595;
         if (active(data_->shoe_overcome)) stats.overcome_flat += 974;
@@ -341,17 +396,24 @@ class Rules
         }
     }
 
-    unsigned Snapshot(const State &s, Slot effect, int rank = 1)
+    unsigned Snapshot(const State &s, Slot effect, int rank = 1, int damage_bonus = 0)
     {
         auto &last = last_snapshot_[effect];
         if (!data_->has_gear_or_raid_effects && data_->modifiers[effect].empty()) {
+            if (damage_bonus) {
+                auto stats = data_->passive[effect];
+                stats.damage += damage_bonus;
+                return Version(stats);
+            }
             if (last >= versions_.size()) last = Version(data_->passive[effect]);
             return last;
         }
         auto stats = data_->passive[effect];
+        stats.damage += damage_bonus;
         stats.target_index = active_;
         if (data_->has_gear_or_raid_effects) ApplyGearAndRaidStats(s, effect, stats);
         for (const auto &m : data_->modifiers[effect]) {
+            if (m.requires_root && (!team_ || !team_->Rooted(s.now))) continue;
             if (m.max_distance && s.target_distance > m.max_distance) continue;
             if (m.target_life_below && s.target_life * 10000 >= m.target_life_below) continue;
             if (m.resource != INVALID_SLOT) {
@@ -366,6 +428,17 @@ class Rules
                 const int channel = stats.channel_override >= 0 ? stats.channel_override : book().hits[effect].Channel(rank);
                 stats.channel_override = static_cast<int>(channel * m.channel_scale);
             }
+        }
+        // Apply the live team to the same fully local stats in normal and replay paths.
+        if (team_) {
+            const bool physical = book().hits[effect].physical;
+            if (capture_) capture_->push_back({s.now, physical, stats});
+            team_->Apply(s.now, physical, stats);
+        }
+        if (capture_) {
+            versions_.push_back(stats);
+            factors_.push_back(PrepareDamageFactors(data_->config, stats));
+            return static_cast<unsigned>(versions_.size() - 1);
         }
         if (last < versions_.size() && versions_[last] == stats) return last;
         last = Version(stats);
@@ -393,7 +466,20 @@ class Rules
     {
         const auto now = e.GetState().now;
         const auto &s = e.GetState();
-        const int pollen = data_->raid_pollen == INVALID_SLOT ? -1 : TeamAge(data_->team_windows, TeamEffect::Pollen, now);
+        if (team_ && now >= mist_ready_ && data_->raid_mist != INVALID_SLOT && team_->InMist(now)) {
+            mist_ready_ = now + 32; // 20857 是角色的破隐限制，不能由第二名灵素绕过。
+            // 持续伤害可以先于同帧的下一条宏执行，破隐时同步清除个人可见状态。
+            if (data_->mist_alias != INVALID_SLOT) {
+                auto &actor = e.MutableState();
+                actor.self_buff_stacks[data_->mist_alias] = 0;
+                actor.self_buff_expires_at[data_->mist_alias] = 0;
+            }
+            const bool primary_critical = last_critical_;
+            Strike(e, data_->raid_mist);
+            last_critical_ = primary_critical;
+        }
+        const int pollen = data_->raid_pollen == INVALID_SLOT ? -1 :
+                           team_ ? team_->PollenAge(now) : TeamAge(data_->team_windows, TeamEffect::Pollen, now);
         if (pollen >= 0 && now >= pollen_ready_) {
             if (pollen_window_ != now - pollen) {
                 pollen_window_ = now - pollen;
@@ -442,7 +528,7 @@ class Rules
         if (!periodic && data_->water != INVALID_SLOT) {
             SetAura(e, data_->water, 1);
         }
-        if (!periodic && data_->wrist_proc != INVALID_SLOT && now >= wrist_ready_ && rng_.Next() % 100 < 10) {
+        if (!periodic && data_->wrist_proc != INVALID_SLOT && now >= wrist_ready_ && DecisionRoll() % 100 < 10) {
             wrist_ready_ = now + 160;
             EquipmentHit(e, data_->wrist_proc);
         }
@@ -450,9 +536,9 @@ class Rules
             shoe_ready_ = now + 160;
             EquipmentHit(e, data_->shoe_proc);
         }
-        if (!periodic && data_->belt_low != INVALID_SLOT && now >= belt_ready_ && rng_.Next() % 100 < 20) {
+        if (!periodic && data_->belt_low != INVALID_SLOT && now >= belt_ready_ && DecisionRoll() % 100 < 20) {
             belt_ready_ = now + 480;
-            SetAura(e, rng_.Next() % 100 < 30 ? data_->belt_low : data_->belt_high, 1);
+            SetAura(e, DecisionRoll() % 100 < 30 ? data_->belt_low : data_->belt_high, 1);
         }
     }
 
@@ -465,13 +551,19 @@ class Rules
         int size = 0;
     };
 
-    Recipients InRange(const State &s, const Area &area, double placement) const
+    Slot CasterOrigin(const State &s, const Area &area) const
+    {
+        return area.field_condition == INVALID_SLOT || Stacks(s, area.field_condition) ? area.field : INVALID_SLOT;
+    }
+
+    Recipients InRange(const State &s, const Area &area, double placement, std::uint32_t allowed = ~0u) const
     {
         Recipients result;
         double center = area.center == AreaCenter::Caster ? 0. : s.target_distance;
         int radius = area.radius;
-        if (area.center == AreaCenter::Caster && area.field != INVALID_SLOT && Stacks(s, area.field))
-            center = timers_[area.field].placed_at;
+        if (const auto origin = CasterOrigin(s, area);
+            area.center == AreaCenter::Caster && origin != INVALID_SLOT && Stacks(s, origin))
+            center = timers_[origin].placed_at;
         if (area.center == AreaCenter::Ground) {
             if (placement >= 0) {
                 center = placement;
@@ -485,12 +577,27 @@ class Rules
             }
         }
         const auto &tracks = data_->config.encounter.targets;
+        const auto inReach = [&](double position) {
+            const int reach = position < center && area.rear_radius >= 0 ? area.rear_radius : radius;
+            return std::abs(position - center) <= reach + 1e-8;
+        };
+        // An implicit boss occupies slot zero too. Use the same origin, radius
+        // and required stacks whether or not bystanders were configured.
+        if (tracks.size() <= 1) {
+            if ((allowed & 1u) && !area.exclude_primary && Present(s.now) && inReach(s.target_distance) &&
+                (area.required == INVALID_SLOT || s.TargetStacks(area.required) >= area.layers)) {
+                result.ids[result.size++] = active_;
+            }
+            return result;
+        }
         std::array<double, MaxEncounterTargets> distances;
         for (Slot i = 0; i < tracks.size(); ++i) {
-            if (s.now < tracks[i].enter || s.now >= tracks[i].leave) continue;
+            if (!(allowed & (1u << i)) || s.now < tracks[i].enter || s.now >= tracks[i].leave) continue;
             const bool primary = i == active_;
-            const double d = std::abs((primary ? s.target_distance : targets_[i].distance) - center);
-            if (d > radius + 1e-8) continue;
+            if (primary && area.exclude_primary) continue;
+            const double position = primary ? s.target_distance : targets_[i].distance;
+            if (!inReach(position)) continue;
+            const double d = std::abs(position - center);
             if (!primary && area.bounce_exclusion != INVALID_SLOT && targets_[i].stacks[area.bounce_exclusion]) continue;
             if (area.required != INVALID_SLOT) {
                 const auto &stacks = primary ? s.target_buff_stacks : targets_[i].stacks;
@@ -514,21 +621,36 @@ class Rules
     void Strike(E &e, Slot effect, int rank = 1, std::optional<unsigned> dot_snapshot = {}, int multiplier = 1,
                 int final_bonus = 0, double placement = -1.)
     {
-        if (data_->areas.empty() || dot_snapshot || data_->areas[effect].limit <= 1) {
+        const auto &shape = data_->areas[effect];
+        const bool expand = shape.double_limit_aura != INVALID_SLOT && Stacks(e.GetState(), shape.double_limit_aura);
+        if (dot_snapshot || (shape.limit <= 1 && !expand)) {
             StrikeOne(e, effect, rank, dot_snapshot, multiplier, final_bonus);
             return;
         }
-        auto area = data_->areas[effect];
-        const auto victims = InRange(e.GetState(), area, placement);
+        auto area = shape;
+        if (expand) area.limit *= 2;
+        if (area.mark_on_cast) area.required = INVALID_SLOT;
+        const auto victims = InRange(e.GetState(), area, placement, area.mark_on_cast ? channel_recipients_ : ~0u);
         const auto original = active_;
-        bool primary_crit = false;
+        bool primary_crit = false, primary_hit = false;
         for (int i = 0; i < victims.size; ++i) {
             const auto target = victims.ids[i];
             if (area.bounce_exclusion != INVALID_SLOT && i > 1)
                 area.secondary_scale = area.secondary_scale * data_->areas[effect].secondary_scale / 1024;
             OnTarget(e, target, [&] {
-                StrikeOne(e, effect, rank, {}, multiplier, final_bonus, &area, target != original, victims.size);
-                if (target == original) primary_crit = last_critical_;
+                auto component = effect;
+                const auto &s = e.GetState();
+                for (const auto &variant : book().hits[effect].recipient_hits) {
+                    if (variant.aura != INVALID_SLOT && Stacks(s, variant.aura) != variant.stacks) continue;
+                    if (variant.beyond && s.target_distance <= variant.beyond) continue;
+                    component = variant.effect;
+                    break;
+                }
+                const bool landed = StrikeOne(e, component, rank, {}, multiplier, final_bonus, &area, target != original, victims.size);
+                if (target == original && landed) {
+                    primary_hit = true;
+                    primary_crit = last_critical_;
+                }
             });
         }
         if (area.bounce_exclusion != INVALID_SLOT && victims.size > 1) {
@@ -536,30 +658,51 @@ class Rules
             StrikeOne(e, effect, rank, {}, multiplier, final_bonus, &area, true, victims.size);
         }
         last_critical_ = primary_crit;
+        if (area.post_after_area && primary_hit) {
+            Apply(e, effect, data_->post_damage[effect]);
+            last_critical_ = primary_crit;
+        }
     }
 
 
     template <class E>
-    void StrikeOne(E &e, Slot effect, int rank, std::optional<unsigned> dot_snapshot, int multiplier, int final_bonus,
+    bool StrikeOne(E &e, Slot effect, int rank, std::optional<unsigned> dot_snapshot, int multiplier, int final_bonus,
                    const Area *area = nullptr, bool secondary = false, int recipients = 1)
     {
-        if (!Present(e.GetState().now)) return;
+        if (!Present(e.GetState().now)) return false;
+        const int reach = book().hits[effect].impact_range;
+        if (!dot_snapshot && reach && e.GetState().target_distance > reach) return false;
         if (!data_->pre_damage[effect].empty()) Apply(e, effect, data_->pre_damage[effect]);
         const bool periodic = dot_snapshot.has_value();
         unsigned snapshot = periodic ? *dot_snapshot : Snapshot(e.GetState(), effect, rank);
-        if (final_bonus || (area && (area->extra_damage || secondary))) {
+        const auto &hit = book().hits[effect];
+        // Consume at the actual direct strike, never during DOT snapshotting
+        // or a panel lookup. Post-hit follow-ups may run on the same frame.
+        const int single_crit = team_ && !periodic && !hit.ticks && hit.physical &&
+            !hit.fixed_equipment_damage && !hit.expected_critical ? team_->TakeDirectCrit(e.GetState().now, effect) : 0;
+        if (single_crit || final_bonus || (area && ((recipients > 1 && area->extra_damage) || secondary))) {
             auto stats = versions_[snapshot];
+            stats.critical += single_crit;
             stats.final_damage += final_bonus;
             if (area) {
                 stats.damage += std::min(3, recipients - 1) * area->extra_damage;
                 if (secondary) {
                     stats.pve -= area->primary_pve;
+                    if (area->secondary_channel >= 0) stats.channel_override = area->secondary_channel;
                     stats.final_damage = (stats.final_damage + 1024) * area->secondary_scale / 1024 - 1024;
                 }
             }
-            snapshot = Version(stats);
+            if (capture_) {
+                // An extra version has no standalone local snapshot. Finish
+                // this fight normally and opt this actor out of compilation.
+                variable_rotation_ = true;
+                versions_.push_back(stats);
+                factors_.push_back(PrepareDamageFactors(data_->config, stats));
+                snapshot = static_cast<unsigned>(versions_.size() - 1);
+            } else {
+                snapshot = Version(stats);
+            }
         }
-        const auto &hit    = book().hits[effect];
         const auto  roll   = rng_.Next();
         const auto  chance = factors_[snapshot].critical_chance;
         // Keep the RNG sequence aligned even on skills that fold the chance into damage.
@@ -583,12 +726,14 @@ class Rules
         if (data_->has_gear_or_raid_effects && hit.triggers_equipment) {
             TriggerEquipment(e, periodic, last_critical_, versions_[live].overcome);
         }
+        if (area && area->post_after_area && !secondary) return true;
         const auto &after = secondary && !area->repeat_triggers ? data_->secondary[effect] : data_->post_damage[effect];
         if (!after.empty()) {
             const bool critical = last_critical_;
             Apply(e, effect, after);
             last_critical_ = critical;
         }
+        return true;
     }
 
     template <class E>
@@ -638,7 +783,46 @@ class Rules
     }
 
     template <class E>
-    void ChangeResource(E &e, Slot slot, int delta)
+    void ShortenCooldown(E &e, Slot slot, tick_t refund)
+    {
+        auto &s = e.MutableState();
+        const auto charges = data_->actions[slot]->charges;
+        if (charges > 1) {
+            if (s.skill_energy[slot] >= charges) return;
+            // A refund advances the entire serial recharge queue, including the
+            // following charge if the first one finishes during the refund.
+            tick_t credit = refund;
+            while (s.skill_energy[slot] < charges) {
+                const auto left = std::max<tick_t>(0, recharge_at_[slot] - s.now);
+                if (credit < left) {
+                    recharge_at_[slot] -= credit;
+                    if (!s.skill_energy[slot]) {
+                        s.skill_ready_at[slot] = recharge_at_[slot];
+                        e.Log().RecordSkillCooldown(s.now, slot, recharge_at_[slot]);
+                    }
+                    e.Timers().ArmAt(cooldown_[slot], recharge_at_[slot]);
+                    break;
+                }
+                credit -= left;
+                e.Timers().Cancel(cooldown_[slot]);
+                Recharge(e, slot);
+            }
+            return;
+        }
+        const auto ready = std::max(s.now, s.skill_ready_at[slot] - refund);
+        if (s.skill_ready_at[slot] > s.now) {
+            s.skill_ready_at[slot] = ready;
+            if (ready == s.now) {
+                e.Timers().Cancel(cooldown_[slot]);
+            } else {
+                e.Timers().ArmAt(cooldown_[slot], ready);
+            }
+            e.Log().RecordSkillCooldown(s.now, slot, ready);
+        }
+    }
+
+    template <class E>
+    void ChangeResource(E &e, Slot slot, int delta, Slot action = INVALID_SLOT)
     {
         auto       &s     = e.MutableState();
         const auto &r     = data_->resources[slot];
@@ -653,7 +837,7 @@ class Rules
         if (r.mana) {
             s.mana = static_cast<double>(next) / r.high;
         }
-        e.Log().RecordResources(s.now, s.qidian, s.energy, s.rage);
+        e.Log().RecordResources(s.now, s.qidian, s.energy, s.rage, spent > 0 ? action : INVALID_SLOT);
         if (r.spent_hit != INVALID_SLOT && spent > 0) {
             for (int i = 0; i < spent / r.spent_per_point; ++i) {
                 Strike(e, r.spent_hit);
@@ -667,11 +851,17 @@ class Rules
     }
 
     template <class E>
-    void SetAura(E &e, Slot slot, int change, tick_t duration_override = 0)
+    void SetAura(E &e, Slot slot, int change, tick_t duration_override = 0, int dot_bonus = 0)
     {
         auto       &s       = e.MutableState();
         const auto &a       = book().auras[slot];
         const auto &def     = book().buffs[slot];
+        if (change > 0 && a.unique_target && targets_.size() > 1) {
+            for (Slot other = 0; other < targets_.size(); ++other) {
+                if (other == active_ || !targets_[other].stacks[slot]) continue;
+                OnTarget(e, other, [&] { SetAura(e, slot, -Stacks(s, slot)); });
+            }
+        }
         auto       &timer   = timers_[slot];
         auto       &stacks  = (a.target ? s.target_buff_stacks : s.self_buff_stacks)[slot];
         auto       &expires = (a.target ? s.target_buff_expires_at : s.self_buff_expires_at)[slot];
@@ -687,13 +877,16 @@ class Rules
             e.Timers().Cancel(timer.expiry);
             e.Timers().Cancel(timer.tick);
         } else if (refresh) {
-            timer.placed_at = s.target_distance;
+            const auto origin = a.placement_source;
+            timer.placed_at = origin != INVALID_SLOT && timers_[origin].placed_target != INVALID_SLOT
+                                  ? timers_[origin].placed_at : s.target_distance;
             timer.placed_frame = s.now;
+            timer.placed_target = active_;
             timer.interval_remainder = 0;
             const int interval = PulseInterval(s, slot);
             tick_t    duration = duration_override ? duration_override : def.duration;
             if (data_->dot_effects[slot] != INVALID_SLOT) {
-                timer.snapshot = Snapshot(s, data_->dot_effects[slot]);
+                timer.snapshot = Snapshot(s, data_->dot_effects[slot], 1, dot_bonus);
                 timer.remaining =
                     a.max_remaining_ticks ? std::min(a.max_remaining_ticks, timer.remaining + data_->dot_ticks[slot])
                                           : data_->dot_ticks[slot];
@@ -760,7 +953,10 @@ class Rules
         int Stacks(Slot slot) const override { return rules.Stacks(state, slot); }
         int Resource(Slot slot) const override { return ResourceAt(engine.MutableState(), slot); }
         void ChangeResource(Slot slot, int delta) override { rules.ChangeResource(engine, slot, delta); }
-        void SetAura(Slot slot, int delta, tick_t duration) override { rules.SetAura(engine, slot, delta, duration); }
+        void SetAura(Slot slot, int delta, tick_t duration, int dot_bonus) override
+        {
+            rules.SetAura(engine, slot, delta, duration, dot_bonus);
+        }
         void Hit(Slot slot, int rank) override { rules.Strike(engine, slot, rank); }
         void HitWithBonus(Slot slot, int rank, int bonus) override
         {
@@ -775,8 +971,15 @@ class Rules
             return true;
         }
         void StartCooldown(Slot slot) override { rules.StartCooldown(engine, slot, rules.data_->skills[slot].cooldown); }
-        uint64_t Roll() override { return rules.rng_.Next(); }
-        int PanelCritBasisPoints() const override { return rules.data_->crit_basis_points + rules.EquipmentCritBonus(state); }
+        void ShortenCooldown(Slot slot, tick_t frames) override { rules.ShortenCooldown(engine, slot, frames); }
+        uint64_t Roll() override { return rules.DecisionRoll(); }
+        int PanelCritBasisPoints() const override
+        {
+            // 断潮 checks the current physical panel, before skill-specific modifiers.
+            Stats bonus{};
+            if (rules.team_) rules.team_->Apply(state.now, true, bonus);
+            return rules.data_->crit_basis_points + rules.EquipmentCritBonus(rules.EquipmentCritRating(state)) + bonus.critical;
+        }
         void RecordDistinct(const Step &step, int id) override { rules.RecordDistinct(engine, step, id); }
     };
 
@@ -786,7 +989,7 @@ class Rules
         auto &s = e.MutableState();
         for (const auto &step : steps) {
             // An area pulse can still hit bystanders after its anchor moves.
-            const bool areaPulse = step.op == Op::Hit && !data_->areas.empty() && data_->areas[step.slot].limit > 1;
+            const bool areaPulse = step.op == Op::Hit && data_->areas[step.slot].limit > 1;
             if (step.range && !areaPulse) {
                 const double distance = TargetDistance(s, step.range_origin);
                 if ((step.range > 0 && distance > step.range) || (step.range < 0 && distance <= -step.range)) continue;
@@ -803,6 +1006,7 @@ class Rules
             {
                 continue;
             }
+            if (step.same_target && timers_[step.condition].placed_target != active_) continue;
             if (step.minimum_aura_time && s.self_buff_expires_at[step.condition] - s.now < step.minimum_aura_time) continue;
             if (step.resource != INVALID_SLOT &&
                 (ResourceAt(s, step.resource) < step.minimum || ResourceAt(s, step.resource) > step.maximum))
@@ -853,6 +1057,26 @@ class Rules
                     }
                     break;
                 }
+                case Op::LinkedHit:
+                {
+                    const auto linked = timers_[step.condition].placed_target;
+                    if (linked != INVALID_SLOT) OnTarget(e, linked, [&] { Strike(e, slot); });
+                    break;
+                }
+                case Op::HitRecipient:
+                    StrikeOne(e, slot, 1, {}, 1, 0);
+                    break;
+                case Op::ApplyInArea:
+                {
+                    const auto victims = InRange(s, data_->areas[action], -1.);
+                    for (int i = 0; i < victims.size; ++i)
+                        OnTarget(e, victims.ids[i], [&] { SetAura(e, slot, n, step.duration); });
+                    break;
+                }
+                case Op::Aim:
+                    timers_[slot].placed_target = active_;
+                    timers_[slot].placed_at = s.target_distance;
+                    break;
                 case Op::HitsPerPoint:
                 case Op::HitsPerStack:
                 case Op::Hit:
@@ -867,7 +1091,7 @@ class Rules
                 }
                 case Op::DelayedHit:
                 {
-                    if (step.extra != INVALID_SLOT && !data_->areas.empty() && data_->areas[slot].limit > 1) {
+                    if (step.extra != INVALID_SLOT && data_->areas[slot].limit > 1) {
                         // A stack-based volley snapshots the rank on each target at release.
                         const auto victims = InRange(s, data_->areas[slot], -1.);
                         for (int i = 0; i < victims.size; ++i) {
@@ -894,15 +1118,19 @@ class Rules
                     break;
                 }
                 case Op::ProcHit:
-                    if (static_cast<int>(rng_.Next() & 1023) < n) {
+                    if (static_cast<int>(DecisionRoll() & 1023) < n) {
                         Strike(e, slot);
                     }
                     break;
-                case Op::Add: SetAura(e, slot, n, step.duration); break;
+                case Op::Add:
+                    SetAura(e, slot, n, step.duration);
+                    if (step.place_at_caster) timers_[slot].placed_at = 0.;
+                    break;
                 case Op::RefreshExisting:
                     if (Stacks(s, slot)) SetAura(e, slot, 1);
                     break;
                 case Op::AddOnCrit:
+                    variable_rotation_ = true;
                     if (last_critical_) {
                         SetAura(e, slot, n);
                     }
@@ -922,7 +1150,7 @@ class Rules
                     break;
                 }
                 case Op::Remove: SetAura(e, slot, -n); break;
-                case Op::Resource: ChangeResource(e, slot, n); break;
+                case Op::Resource: ChangeResource(e, slot, n, action); break;
                 case Op::Burst:
                 {
                     auto     &t      = timers_[slot];
@@ -1017,6 +1245,7 @@ class Rules
                     break;
                 }
                 case Op::ProlongOnCrit:
+                    variable_rotation_ = true;
                     if (!last_critical_) break;
                     [[fallthrough]];
                 case Op::ProlongAura:
@@ -1050,20 +1279,21 @@ class Rules
                     }
                     const Slot field    = static_cast<Slot>(slot + index);
                     const int  interval = book().buffs[field].interval;
+                    const bool targeted = book().auras[field].target;
+                    auto &field_end = (targeted ? s.target_buff_expires_at : s.self_buff_expires_at)[field];
                     if (step.op == Op::SpawnField) {
                         SetAura(e, field, 1, step.duration);
                     } else {
-                        const auto next = s.target_buff_tick_at[field];
+                        const auto next = (targeted ? s.target_buff_tick_at : s.self_buff_tick_at)[field];
                         if (!Stacks(s, field) || next <= s.now) {
                             break;
                         }
-                        auto &end = s.target_buff_expires_at[field];
-                        end       = std::min(end + step.duration, next + (step.maximum - 1) * interval);
-                        e.Timers().ArmAt(timers_[field].expiry, end);
-                        e.Log().RecordBuff(s.now, true, field, end, next, 1);
+                        field_end = std::min(field_end + step.duration, next + (step.maximum - 1) * interval);
+                        e.Timers().ArmAt(timers_[field].expiry, field_end);
+                        e.Log().RecordBuff(s.now, targeted, field, field_end, next, 1);
                     }
                     const auto &ends = book().auras[step.extra].target ? s.target_buff_expires_at : s.self_buff_expires_at;
-                    const auto end = std::max(ends[step.extra], s.target_buff_expires_at[field]);
+                    const auto end = std::max(ends[step.extra], field_end);
                     SetAura(e, step.extra, 1, end - s.now);
                     break;
                 }
@@ -1129,7 +1359,7 @@ class Rules
                     break;
                 }
                 case Op::ChanceAura:
-                    if (static_cast<int>(rng_.Next() % 10000) < n) {
+                    if (static_cast<int>(DecisionRoll() % 10000) < n) {
                         SetAura(e, slot, 1);
                     }
                     break;
@@ -1180,45 +1410,11 @@ class Rules
                             break;
                         }
                     }
-                    const auto charges = data_->actions[slot]->charges;
-                    if (charges > 1) {
-                        if (s.skill_energy[slot] >= charges) {
-                            break;
-                        }
-                        // A refund advances the entire serial recharge queue, including the
-                        // following charge if the first one finishes during the refund.
-                        tick_t credit = refund;
-                        while (s.skill_energy[slot] < charges) {
-                            const auto left = std::max<tick_t>(0, recharge_at_[slot] - s.now);
-                            if (credit < left) {
-                                recharge_at_[slot] -= credit;
-                                if (!s.skill_energy[slot]) {
-                                    s.skill_ready_at[slot] = recharge_at_[slot];
-                                    e.Log().RecordSkillCooldown(s.now, slot, recharge_at_[slot]);
-                                }
-                                e.Timers().ArmAt(cooldown_[slot], recharge_at_[slot]);
-                                break;
-                            }
-                            credit -= left;
-                            e.Timers().Cancel(cooldown_[slot]);
-                            Recharge(e, slot);
-                        }
-                        break;
-                    }
-                    const auto ready = std::max(s.now, s.skill_ready_at[slot] - refund);
-                    if (s.skill_ready_at[slot] > s.now) {
-                        s.skill_ready_at[slot] = ready;
-                        if (ready == s.now) {
-                            e.Timers().Cancel(cooldown_[slot]);
-                        } else {
-                            e.Timers().ArmAt(cooldown_[slot], ready);
-                        }
-                        e.Log().RecordSkillCooldown(s.now, slot, ready);
-                    }
+                    ShortenCooldown(e, slot, refund);
                     break;
                 }
                 case Op::RollResetCd:
-                    if (s.skill_ready_at[slot] <= s.now || static_cast<int>(rng_.Next() % 10000) >= n) {
+                    if (s.skill_ready_at[slot] <= s.now || static_cast<int>(DecisionRoll() % 10000) >= n) {
                         break;
                     }
                     [[fallthrough]];
@@ -1255,7 +1451,20 @@ class Rules
     }
 
 public:
-    explicit Rules(Preparation p) : data_(std::move(p)) { }
+    tick_t MistReady() const { return mist_ready_; }
+
+    explicit Rules(Preparation p, const LiveTeam *team = nullptr) : team_(team), data_(std::move(p)) { }
+
+    bool FixedRotation() const { return !variable_rotation_; }
+
+    void CaptureLocalSnapshots(std::vector<LocalSnapshot> &out)
+    {
+        if (!team_ || !data_->has_gear_or_raid_effects || data_->config.encounter.targets.size() > 1)
+            throw std::logic_error("local snapshots require a live single-target raid");
+        next_capture_ = &out;
+    }
+
+    const auto &Factors() const { return factors_; }
 
     const Prepared &Data() const { return *data_; }
 
@@ -1327,12 +1536,15 @@ public:
         }
         for (auto &t : timers_) {
             t.remaining  = 0;
+            t.placed_target = INVALID_SLOT;
+            t.placed_at = 0.;
             t.pending_pulses.clear();
             t.newest     = -1;
             t.last_pulse = 0;
             t.snapshot   = 0;
         }
         pending_       = INVALID_SLOT;
+        channel_recipients_ = 0;
         pulses_left_   = 0;
         last_critical_ = false;
         versions_.clear();
@@ -1343,7 +1555,7 @@ public:
         bracer_ready_ = adaptive_ready_ = trinket_ready_ = 0;
         speed_dot_ready_ = trial_shoe_ready_ = 0;
         pollen_window_ = -1;
-        pollen_ready_ = pollen_hits_ = 0;
+        pollen_ready_ = pollen_hits_ = mist_ready_ = 0;
         captured_                                = false;
         finish_cd_                               = 0;
         deferred_swing_due_ = -1;
@@ -1351,6 +1563,7 @@ public:
             delayed_.pop();
         }
         delay_sequence_ = 0;
+        if (book().pursuit_hit != INVALID_SLOT) cancelled_before_.fill(0);
         distinct_until_.fill(0);
         std::ranges::fill(combo_, 0);
         std::ranges::fill(combo_until_, 0);
@@ -1359,6 +1572,10 @@ public:
         for (const auto aura : book().initial_auras) {
             SetAura(e, aura, 1);
         }
+        variable_rotation_ = data_->wrist_proc != INVALID_SLOT || data_->shoe_proc != INVALID_SLOT ||
+                             data_->belt_low != INVALID_SLOT;
+        capture_ = std::exchange(next_capture_, nullptr);
+        if (capture_) capture_->clear();
         rng_.Reset(seed);
         Apply(e, INVALID_SLOT, data_->opening);
         for (auto [slot, elapsed] : data_->opening_auras_elapsed) {
@@ -1385,7 +1602,7 @@ public:
     {
         const auto slot = line.action_slot;
         const auto &a = *data_->actions[slot];
-        if (pending_ != INVALID_SLOT && !a.cast_while_channeling && !IsForceCast(line.command)) {
+        if (pending_ != INVALID_SLOT && !a.allows_during(pending_) && !IsForceCast(line.command)) {
             return false;
         }
         if (s.skill_ready_at[slot] > s.now && a.bypass_cooldown_aura == INVALID_SLOT) {
@@ -1407,22 +1624,26 @@ public:
             }
             return false;
         };
-        if (!Present(s.now)) return reject(ActionBlockReason::DISTANCE);
+        const auto &cast_area = data_->areas[slot];
+        if (!a.self_cast && !cast_area.mark_on_cast && !Present(s.now)) return reject(ActionBlockReason::DISTANCE);
         if (!data_->enabled_actions[slot]) {
             return reject(ActionBlockReason::MISSING_TALENT);
         }
         const int range = a.range_aura != INVALID_SLOT && Stacks(s, a.range_aura) ? a.aura_range : data_->ranges[slot];
         if (range) {
-            const double distance = TargetDistance(s, a.range_origin);
-            if (distance > range) {
+            const auto origin = cast_area.field_condition != INVALID_SLOT ? CasterOrigin(s, cast_area) : a.range_origin;
+            const double distance = TargetDistance(s, origin);
+            if (distance > data_->cast_reach.apply(range)) {
                 // Caster-centered attacks need a recipient in reach, not necessarily
                 // the currently selected enemy. Targeted casts keep the normal gate.
                 const auto reachable = [&](const Step &step) {
-                    if (step.op != Op::Hit && step.op != Op::CycleHit) return false;
+                    if (step.op != Op::Hit && step.op != Op::CycleHit && step.op != Op::DelayedHit) return false;
                     const auto &area = data_->areas[step.slot];
-                    return area.limit > 1 && area.center == AreaCenter::Caster && InRange(s, area, -1.).size > 0;
+                    if (area.limit <= 1 || area.center != AreaCenter::Caster) return false;
+                    const auto targets = InRange(s, area, -1.);
+                    return targets.size > 1 || (targets.size == 1 && targets.ids[0] != active_);
                 };
-                if (data_->areas.empty() || !std::ranges::any_of(data_->impacts[slot], reachable))
+                if (targets_.size() < 2 || !std::ranges::any_of(data_->impacts[slot], reachable))
                     return reject(ActionBlockReason::DISTANCE, distance, range);
             }
         }
@@ -1443,19 +1664,28 @@ public:
         if (d.gcd && s.gcd_ready_at[group] > s.now) {
             return reject(ActionBlockReason::GLOBAL_COOLDOWN, s.gcd_ready_at[group] - s.now);
         }
+        if (cast_area.mark_on_cast && !InRange(s, cast_area, -1.).size)
+            return reject(ActionBlockReason::MISSING_BUFF, 0, cast_area.layers, cast_area.required);
         if ((a.required != INVALID_SLOT && Stacks(s, a.required) < a.required_layers && (a.execute_below < 0 || s.target_life * 10000 >= a.execute_below)) ||
+            (a.required_any.front() != INVALID_SLOT && std::ranges::none_of(a.required_any, [&](Slot aura) {
+                return aura != INVALID_SLOT && Stacks(s, aura);
+            })) ||
             (a.forbidden != INVALID_SLOT && Stacks(s, a.forbidden)) ||
             (a.also_forbidden != INVALID_SLOT && Stacks(s, a.also_forbidden)))
         {
             return reject(ActionBlockReason::MISSING_BUFF);
         }
+        if (a.required_link != INVALID_SLOT && Stacks(s, a.required_link) &&
+            timers_[a.required_link].placed_target != active_) return reject(ActionBlockReason::MISSING_BUFF);
+        if (a.nearby_placement != INVALID_SLOT && timers_[a.nearby_placement].placed_at > a.placement_reach)
+            return reject(ActionBlockReason::DISTANCE, timers_[a.nearby_placement].placed_at, a.placement_reach);
         if (a.minimum_aura_time && s.self_buff_expires_at[a.required] - s.now < a.minimum_aura_time) return reject(ActionBlockReason::MISSING_BUFF);
         if (a.resource != INVALID_SLOT && !weapon_free_cost && ResourceAt(s, a.resource) < a.cost &&
             (a.free_cost == INVALID_SLOT || !Stacks(s, a.free_cost)))
         {
             return reject(ActionBlockReason::QIDIAN, ResourceAt(s, a.resource), a.cost, a.resource);
         }
-        if (pending_ != INVALID_SLOT && a.cast_while_channeling) {
+        if (pending_ != INVALID_SLOT && a.allows_during(pending_)) {
             // These instant, independent buttons keep the current channel clock and captured state.
             if (!bypass_cooldown_aura) StartCooldown(e, slot, d.cooldown);
             if (d.gcd) {
@@ -1511,7 +1741,8 @@ public:
         const bool instant = precast || (a.instant_during_bypass && bypass_cooldown_aura) ||
             (a.instant != INVALID_SLOT && Stacks(s, a.instant) > 0) ||
             (a.alternate_instant != INVALID_SLOT && Stacks(s, a.alternate_instant) > 0) ||
-            (a.instant_at && a.timing_resource != INVALID_SLOT && ResourceAt(s, a.timing_resource) >= a.instant_at);
+            (a.instant_at && a.timing_resource != INVALID_SLOT && ResourceAt(s, a.timing_resource) >= a.instant_at &&
+             (a.instant_threshold_aura == INVALID_SLOT || Stacks(s, a.instant_threshold_aura)));
         const int points   = a.timing_resource == INVALID_SLOT ? 0 : ResourceAt(s, a.timing_resource);
         empowered_channel_ = a.channel_buff != INVALID_SLOT && Stacks(s, a.channel_buff);
         int       pulses   = empowered_channel_   ? a.buff_pulses
@@ -1523,7 +1754,7 @@ public:
         pulses                 += channel_steps_ * a.extra_pulses;
         const auto cast_time    = a.pulses > 1 ? spacing : d.cast_time;
         channel_pulses_         = pulses;
-        const bool distributed  = a.channel_buff != INVALID_SLOT || a.distribute_pulses;
+        const bool distributed  = !a.fixed_cast_time && (a.channel_buff != INVALID_SLOT || a.distribute_pulses);
         channel_duration_       = distributed ? StanceTime(s, spacing * pulses) : Hasted(a.channel_duration);
         cast_origin_ = s.target_distance;
         channel_start_          = s.now;
@@ -1548,6 +1779,11 @@ public:
         Apply(e, slot, data_->pre_cast[slot]);
         if (delay) {
             cast_target_ = active_;
+            if (const auto &area = data_->areas[slot]; area.mark_on_cast) {
+                channel_recipients_ = 0;
+                const auto victims = InRange(s, area, -1.);
+                for (int i = 0; i < victims.size; ++i) channel_recipients_ |= 1u << victims.ids[i];
+            }
             deferred_swing_due_ = -1;
             if (a.defer_swing != INVALID_SLOT && Stacks(s, a.defer_swing)) {
                 auto &next = s.self_buff_tick_at[a.defer_swing];
@@ -1604,9 +1840,16 @@ public:
             return;
         }
         const bool aura = h.kind == TimerKind::BUFF_INTERVAL || h.kind == TimerKind::BUFF_DURATION;
-        if (!targets_.empty() && aura && book().auras[h.slot].target)
-            OnTarget(e, h.owner, [&]{ DispatchTimer(e, h); });
-        else DispatchTimer(e,h);
+        if (!targets_.empty() && aura) {
+            const auto &a = book().auras[h.slot];
+            if (a.target) return OnTarget(e, h.owner, [&] { DispatchTimer(e, h); });
+            if (a.lock_target) {
+                const auto owner = timers_[h.slot].placed_target;
+                if (owner != INVALID_SLOT && e.GetState().now < data_->config.encounter.targets[owner].leave)
+                    return OnTarget(e, owner, [&] { DispatchTimer(e, h); });
+            }
+        }
+        DispatchTimer(e, h);
     }
 
     template<class E>
@@ -1624,6 +1867,7 @@ public:
                 while (!delayed_.empty() && delayed_.top().frame == s.now) {
                     const auto event = delayed_.top();
                     delayed_.pop();
+                    if (event.effect == book().pursuit_hit && event.sequence < cancelled_before_[event.target]) continue;
                     OnTarget(e, event.target, [&] {
                         if (event.locked) StrikeOne(e,event.effect,event.rank,{},1,0);
                         else Strike(e,event.effect,event.rank,{},1,0,event.placement);
@@ -1642,6 +1886,33 @@ public:
                     if (data_->shoe_crit != INVALID_SLOT) SetAura(e, data_->shoe_crit, -1);
                     if (data_->shoe_overcome != INVALID_SLOT) SetAura(e, data_->shoe_overcome, -1);
                 });
+                // Process movement immediately, even between pulses or on a background target.
+                if (pending_ != INVALID_SLOT && data_->areas[pending_].mark_on_cast) {
+                    const auto &area = data_->areas[pending_];
+                    const auto moved = h.target && h.slot != INVALID_SLOT ? h.owner : active_;
+                    const double position = moved == active_ ? s.target_distance : targets_[moved].distance;
+                    if (position > area.radius + 1e-8) channel_recipients_ &= ~(1u << moved);
+                }
+                if (book().pursuit_hit != INVALID_SLOT) {
+                    const Slot moved = h.target && h.slot != INVALID_SLOT ? h.owner : active_;
+                    const double distance = moved == active_ ? s.target_distance : targets_[moved].distance;
+                    if (distance > book().pursuit_limit) {
+                        cancelled_before_[moved] = delay_sequence_;
+                        const auto bonus = book().pursuit_bonus;
+                        if (bonus != INVALID_SLOT && timers_[bonus].placed_target == moved)
+                            SetAura(e, bonus, -Stacks(s, bonus));
+                    }
+                }
+                const auto tether = book().tether;
+                if (tether != INVALID_SLOT && Stacks(s, tether)) {
+                    const auto target = timers_[tether].placed_target;
+                    const double distance = target == active_ ? s.target_distance : targets_[target].distance;
+                    if (distance > book().tether_range || (!targets_.empty() && s.now >= data_->config.encounter.targets[target].leave)) {
+                        // Remaining-time refunds must run before clearing the link timer.
+                        Apply(e, INVALID_SLOT, data_->expires[tether]);
+                        SetAura(e, tether, -Stacks(s, tether));
+                    }
+                }
                 const bool distant = s.target_distance > data_->distant_threshold;
                 if (data_->distant_target_aura != INVALID_SLOT && distant != was_distant)
                     SetAura(e, data_->distant_target_aura, 1, distant ? 0 : data_->distant_linger);
@@ -1681,7 +1952,10 @@ public:
                 if (!t.pending_pulses.empty()) t.pending_pulses.erase(t.pending_pulses.begin());
                 t.last_pulse = s.now;
                 pulse_origin_ = t.placed_at;
-                Apply(e, INVALID_SLOT, data_->pulses[slot]);
+                const double position = a.aimed_pulse ? t.placed_at : s.target_distance;
+                if (!a.pulse_range || ((a.aimed_pulse || Present(s.now)) &&
+                    std::abs(position - timers_[a.pulse_origin].placed_at) <= a.pulse_range + 1e-8))
+                    Apply(e, INVALID_SLOT, data_->pulses[slot]);
                 pulse_origin_ = -1.;
                 if (!Stacks(s, slot)) {
                     break;

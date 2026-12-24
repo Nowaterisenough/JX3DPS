@@ -59,6 +59,7 @@ static void PrepareFenShan(Prepared &p)
         p.pre_cast[skill(action)].push_back({ Op::ApproachTarget, 0, recipe(book) ? 6 : 4 });
     }
     auto press = skill("盾压"), slam = skill("盾猛");
+    p.extendRange("绝霜", 2, {"盾刀", "盾压"});
     p.skills[press].cooldown -= 16 * (recipe("盾压·调息-1秒（一）") + recipe("盾压·调息-1秒（二）"));
     if (talent("残裂")) {
         p.skills[slam].cooldown = 192;
@@ -70,9 +71,15 @@ static void PrepareFenShan(Prepared &p)
         p.skills[skill("血怒")].cooldown = 352;
     }
     const int duration = 16 * (10 + recipe("血怒·延长1秒（一）") + recipe("血怒·延长1秒（二）") + recipe("血怒·延长1秒（三）"));
-    Step extension{ Op::ExtendAura, buff("血怒·惊涌") };
-    extension.duration = duration;
-    p.impacts[skill("血怒")].push_back(extension);
+    auto &rage = p.impacts[skill("血怒")];
+    if (talent("惊涌")) {
+        rage.push_back({.op = Op::ExtendAura, .slot = buff("血怒·惊涌"), .duration = duration});
+    } else {
+        // 普通血怒只在连续施放的两秒窗口中叠层，窗口外从第一层重新计算。
+        rage.push_back({.op = Op::Remove, .slot = buff("血怒"), .amount = 3, .condition = buff("血怒连施"), .absent = true});
+        rage.push_back({.op = Op::Add, .slot = buff("血怒"), .duration = duration});
+        rage.push_back({Op::Add, buff("血怒连施")});
+    }
     const int chance = 3500 + 500 * (recipe("盾压·重置+5%（一）") + recipe("盾压·重置+5%（二）"));
     for (auto action : { slam, skill("盾刀"), skill("盾击") }) {
         p.impacts[action].push_back({ Op::RollResetCd, press, chance });
@@ -125,12 +132,14 @@ Book 分山劲()
                "盾猛·3%会心", "盾猛·3%伤害", "盾猛·4%伤害", "盾猛·6尺内不突进",
                "劫刀·5%伤害", "劫刀·4%会心", "劫刀·4%伤害", "劫刀·怒气消耗-5",
                "盾舞·4%会心", "盾舞·3%会心", "盾舞·5%伤害", "盾舞·4%伤害" });
-    b.choices({ "阵云结晦", "绝霜", "惊涌", "偃守孤旌", "朔荒", "嗜血", "迸甲", "残裂", "斗塞", "锋鸣", "登锋" }, {}, {});
+    b.choices({ "崩血", "阵云结晦", "绝霜", "惊涌", "偃守孤旌", "朔荒", "嗜血", "迸甲", "残裂", "斗塞", "锋鸣", "登锋" }, {}, {});
     b.default_talents({ "阵云结晦", "绝霜", "惊涌", "朔荒", "嗜血", "迸甲", "残裂", "斗塞", "锋鸣" });
     b.resource({ "怒气", 0, 0, 100, 0, 0, 1, 5, "阵云结晦" });
     b.resource({ "武烈值", 40, 0, 40 });
     b.state({ 0, "擎刀", 240, 0, 1 }, false);
     b.state({ 0, "盾飞", 240, 16, 1 }, false);
+    b.state({ 0, "血怒", 160, 0, 3 }, false);
+    b.state({ 0, "血怒连施", 32, 0, 1 }, false);
     b.state({ 0, "血怒·惊涌", 160, 0, 1 }, false);
     b.state({ 0, "嗜血", 192, 0, 1 }, false);
     b.state({ 0, "可释放月照连营", 1440, 0, 1 }, false);
@@ -140,7 +149,7 @@ Book 分山劲()
     b.state({ 8249, "流血", 416, 32, 1 }, true, true, true);
     b.state({ 45804, "斗塞", 480, 0, 8 }, false);
     b.state({ 0, "锋鸣", 480, 0, 1 }, false);
-    b.state({ 0, "虚弱", 384, 0, 1 }, true);
+    b.state({ 8248, "虚弱", 400, 0, 1 }, true);
     b.state({ 0, "朔荒·二段", 1440, 0, 1 }, false);
     b.damage(29188,
              "流血(DOT)",
@@ -366,6 +375,9 @@ Book 分山劲()
     // 两个计时分别在第 2 帧给目标挂虚弱、第 6 帧切擎刀并造成首击；后续盾飞伤害从首击起计时。
     b.state({ 0, "盾飞·虚弱待生效", 2, 0, 1 }, false);
     b.state({ 0, "盾飞·切擎刀", 6, 0, 1 }, false);
+    // 虚弱、首次命中和后续弹射均属于起手目标。原目标退场后才允许转移。
+    for (auto name : {"盾飞·虚弱待生效", "盾飞·切擎刀", "盾飞"})
+        school.auras[b.buff(name)].lock_target = true;
     b.cast("盾飞",
            288,
            16,
@@ -385,7 +397,7 @@ Book 分山劲()
            400,
            8,
            0,
-           { .choice = "惊涌", .lock = 8, .charges = 3, .gcd_group = 2 },
+           { .lock = 8, .charges = 3, .gcd_group = 2 },
            { b.gain(0, 10), b.selected("血怒·回怒+5", b.gain(0, 5)), b.selected("迸甲", b.gain(1, 40)) });
     b.damage(30925, "阵云结晦", { 7, 0, 853, 1024, 0, 0, true, { .pve = 154 }, {} });
     b.damage(30926, "月照连营", { 9, 0, 1074, 1024, 0, 0, true, { .pve = 154 }, {} });
@@ -443,7 +455,6 @@ Book 分山劲()
         b.passive(hit, "惊涌", {.strain_rating = 205});
         b.pre_damage(hit, {b.buff("嗜血"), 0, {.damage = 51}, "嗜血"});
         b.pre_damage(hit, {b.buff("锋鸣"), 0, {.attack = 154}, "锋鸣"});
-        b.pre_damage(hit, { .aura = b.buff("虚弱"), .stats = { .ignore = 51 }, .replaced_by_raid = true });
         b.pre_damage(hit, {b.buff("血怒·惊涌"), 0, {.attack = 102}, "惊涌"});
     }
     b.pre_damage("斩刀", { b.buff("血怒·惊涌"), 0, { .pve = 1024 }, "惊涌" });
@@ -461,7 +472,6 @@ Book 分山劲()
     for (auto hit :
          { "卷雪刀", "盾飞", "盾猛", "盾压", "盾刀·一", "盾刀·二", "盾刀·三", "绝刀", "斩刀", "劫刀", "阵云结晦", "月照连营", "雁门迢递", "流血(DOT)", "裂伤(DOT)" })
     {
-        b.pre_damage(hit, { .aura = b.buff("虚弱"), .stats = { .ignore = 51 }, .replaced_by_raid = true });
         b.pre_damage(hit, { b.buff("血怒·惊涌"), 0, { .attack = 102 }, "惊涌" });
     }
     b.adjust(PrepareFenShan);
@@ -493,6 +503,14 @@ Book 分山劲()
     b.damage(41737, "流血·登锋(DOT)", std::move(enhanced_bleed));
     b.post_damage("盾舞", {b.gain(0, 1)});
     b.area({"盾舞"}, {.center=AreaCenter::Caster, .radius=8, .limit=6, .repeat_triggers=true});
+    for (int layers = 1; layers <= 3; ++layers)
+        b.school_modifier({b.buff("血怒"), layers, {.attack = 102 * layers}});
+    // 8248 一级修正目标外防。队友和自身的同名虚弱共用目标状态，只结算一次。
+    b.school_modifier({ .aura = b.buff("虚弱"), .stats = { .target_shield_percent = -51 }, .replaced_by_raid = true });
+    b.cast_range(4, {"盾刀", "盾压", "劫刀"});
+    b.cast_range(6, {"绝刀"});
+    b.cast_range(20, {"盾飞"});
+    b.cast_range(12, {"阵云结晦", "月照连营", "雁门迢递"});
     return b.finish();
 }
 } // namespace JX3DPS::runtime::season50

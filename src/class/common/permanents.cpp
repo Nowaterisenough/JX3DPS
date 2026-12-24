@@ -14,6 +14,11 @@ std::string_view PermanentFamily(const Book &b)
 
 std::span<const PermanentOption> PermanentOptions(const Book &b)
 {
+    return PermanentOptions(PermanentFamily(b));
+}
+
+std::span<const PermanentOption> PermanentOptions(std::string_view family)
+{
     static const auto catalog = [] {
         std::map<std::string, std::vector<PermanentOption>, std::less<>> families;
         const auto data = nlohmann::ordered_json::parse(PermanentData);
@@ -27,7 +32,7 @@ std::span<const PermanentOption> PermanentOptions(const Book &b)
         }
         return families;
     }();
-    return catalog.at(std::string(PermanentFamily(b)));
+    return catalog.at(std::string(family));
 }
 
 std::map<std::string, std::string> FullRaidPermanents(const Book &b)
@@ -43,12 +48,14 @@ std::map<std::string, std::string> FullRaidPermanents(const Book &b)
             {"家园香水", b.raid.penetration_perfume ? "煦风·宁为秋霜（破防）" : "煦风·燕燕于飞（会心）"}};
 }
 
-int ApplyPermanents(const Book &b, Attributes &a, int base_major, const std::map<std::string, std::string> &selected, bool raid_full)
+int ApplyPermanents(const Book &b, Attributes &a, int base_major, const std::map<std::string, std::string> &selected,
+                    bool raid_full, int formationMajorBonus, int *majorWithSleeve)
 {
     if (base_major < 0 || base_major > 1000000) {
         throw std::invalid_argument("invalid base major attribute");
     }
-    if (selected.empty() && !raid_full) {
+    if (selected.empty() && !raid_full && !formationMajorBonus) {
+        if (majorWithSleeve) *majorWithSleeve = base_major + 45;
         return base_major;
     }
     const auto                    options = PermanentOptions(b);
@@ -82,7 +89,11 @@ int ApplyPermanents(const Book &b, Attributes &a, int base_major, const std::map
         return static_cast<int>(std::lround(stats[key]));
     };
     const int  added = flat("major") + flat(major);
-    const int  total = base_major + added;
+    // Convert the difference from the already folded panel exactly once.
+    const int  beforeFormation = base_major + added;
+    const auto withFormation = [&](int value) { return value + value * formationMajorBonus / 1024; };
+    const int total = withFormation(beforeFormation);
+    if (majorWithSleeve) *majorWithSleeve = withFormation(beforeFormation + 45);
     const auto delta = [&](int ratio) {
         return total * ratio / 1024 - base_major * ratio / 1024;
     };

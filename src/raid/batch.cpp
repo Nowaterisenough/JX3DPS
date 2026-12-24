@@ -831,7 +831,7 @@ struct Actor : Receiver
             if (code == "axzy" && n == "撼如雷") {
                 ownThunder = i;
             }
-            if (code == "axzy" && n == "激雷" && std::ranges::contains(in.at("config").at("talents"), "激雷")) {
+            if (code == "axzy" && n == "激雷" && std::ranges::contains(in.at("config").at("talents"), J("激雷"))) {
                 ownSurge = i;
             }
             if (code == "fsj" && n == "虚弱") {

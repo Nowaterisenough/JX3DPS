@@ -31,7 +31,8 @@ const Json &Catalog()
         }
         for (int k = 0; k < arena::Num; ++k) {
             if (arena::nativePriority(k)) rules[k]["nativePriority"] = true;
-            if (rules[k]["idx"] != k || rules[k]["name"] != arena::names[k] || rules[k]["frames"] != arena::spans[k] ||
+            const auto &name = rules[k].at("name").get_ref<const std::string &>();
+            if (rules[k]["idx"] != k || name != arena::names[k] || rules[k]["frames"] != arena::spans[k] ||
                 rules[k].value("icd", 0) != arena::lockouts[k])
             {
                 throw std::logic_error("团队增益编号或时长不匹配");
@@ -218,7 +219,7 @@ Json outputTalents(const Json &p)
         {"众嗔", "业因"}, {"一彻", "玄门"}, {"风逝", "玄门"}, {"夜征", "龙驭"}, {"同尘", "浮生"}
     }};
     for (const auto &[child, core] : dependencies) {
-        if (std::ranges::contains(selected, child) && !std::ranges::contains(selected, core))
+        if (contains(selected, child) && !contains(selected, core))
             throw std::invalid_argument("奇穴依赖缺失：" + std::string(child) + " 需要 " + std::string(core));
     }
     return selected;
